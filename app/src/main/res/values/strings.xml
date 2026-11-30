@@ -1,0 +1,44 @@
+<resources>
+    <string name="app_name">InDriverRadarBot</string>
+    <string name="accessibility_service_label">InDriverRadarBot Accesibilidad</string>
+    <string name="accessibility_service_description">Lee las tarjetas de solicitud de viaje en inDriver, evalúa distancia de recogida, distancia del viaje y tarifa/km según tus parámetros, y pulsa Aceptar automáticamente cuando está activado.</string>
+
+    <string name="header_subtitle">Automatización inteligente para inDriver</string>
+    <string name="section_status_title">Estado del Sistema</string>
+    <string name="label_accessibility_status">Accesibilidad:</string>
+    <string name="label_overlay_status">Permiso Overlay:</string>
+    <string name="label_accepted_session">Aceptados en sesión:</string>
+    <string name="status_active">ACTIVO</string>
+    <string name="status_inactive">INACTIVO</string>
+    <string name="status_granted">CONCEDIDO</string>
+    <string name="status_pending">PENDIENTE</string>
+
+    <string name="section_bot_master">Control General del Bot</string>
+    <string name="switch_bot_enabled">Activar Bot automático (ON / OFF)</string>
+
+    <string name="section_params_title">Parámetros de Filtrado y Retraso</string>
+    <string name="hint_max_pickup">Recogida máxima (metros)</string>
+    <string name="hint_min_trip">Trayecto mínimo (metros)</string>
+    <string name="hint_max_trip">Trayecto máximo (metros)</string>
+    <string name="hint_min_rate">Tarifa mínima por km ($)</string>
+    <string name="hint_max_rate">Tarifa máxima por km ($)</string>
+    <string name="hint_min_delay">Retraso mínimo humano (ms)</string>
+    <string name="hint_max_delay">Retraso máximo humano (ms)</string>
+
+    <string name="btn_save_config">Guardar Configuración</string>
+    <string name="btn_open_accessibility">Abrir Ajustes de Accesibilidad</string>
+    <string name="btn_open_overlay">Permitir Mostrar sobre Apps (Overlay)</string>
+    <string name="btn_start_bubble">Iniciar Burbuja Flotante</string>
+    <string name="btn_stop_bubble">Detener Burbuja Flotante</string>
+
+    <string name="bubble_on">BOT ON</string>
+    <string name="bubble_off">BOT OFF</string>
+    <string name="bubble_counter_format">Aceptados: %1$d</string>
+    <string name="bubble_close_cd">Cerrar burbuja</string>
+
+    <string name="notif_channel_name">Control Flotante InDriverRadarBot</string>
+    <string name="notif_channel_desc">Mantiene activo el botón flotante ON/OFF sobre la pantalla.</string>
+    <string name="notif_title">InDriverRadarBot activo</string>
+    <string name="notif_text_on">Bot ENCENDIDO • Aceptados: %1$d</string>
+    <string name="notif_text_off">Bot APAGADO • Aceptados: %1$d</string>
+</resources>

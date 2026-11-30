@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.InDriverRadarBot" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/radar_lime</item>
+        <item name="colorOnPrimary">@color/radar_lime_dark</item>
+        <item name="colorSecondary">@color/radar_cyan</item>
+        <item name="android:windowBackground">@color/radar_bg</item>
+        <item name="colorSurface">@color/radar_surface</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorOutline">@color/radar_outline</item>
+    </style>
+</resources>

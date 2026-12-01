@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>InDriverRadarBot — Acceso y Descarga APK</title>
-  <meta name="description" content="Portal oficial de acceso con Google y descarga del APK de InDriverRadarBot para Android." />
+  <title>ANTHI — Acceso y Descarga APK</title>
+  <meta name="description" content="Portal oficial de acceso con Google y descarga del APK de ANTHI para Android." />
   <style>
     :root {
       --bg: #0a0e14;
@@ -406,9 +406,9 @@
   <main class="container">
     <header class="header">
       <div class="brand">
-        <div class="brand-badge" aria-hidden="true">IR</div>
+        <div class="brand-badge" aria-hidden="true">AN</div>
         <div>
-          <div class="brand-title">InDriverRadarBot</div>
+          <div class="brand-title">ANTHI</div>
           <div class="brand-sub">Automatización inteligente para conductores en Android</div>
         </div>
       </div>
@@ -422,7 +422,7 @@
       <article class="card">
         <h1>Filtra y acepta viajes rentables <span class="highlight">en milisegundos</span>.</h1>
         <p class="lead">
-          InDriverRadarBot analiza en tiempo real las tarjetas de solicitud de inDriver mediante
+          ANTHI analiza en tiempo real las tarjetas de solicitud de inDriver mediante
           el Servicio de Accesibilidad de Android y automatiza tu respuesta solo cuando la oferta
           cumple tus reglas exactas.
         </p>
@@ -488,7 +488,7 @@
         <div id="loggedInView" class="hidden">
           <div>
             <h2 class="panel-title">Sesión verificada</h2>
-            <p class="panel-desc">Ya puedes descargar el paquete APK más reciente de InDriverRadarBot.</p>
+            <p class="panel-desc">Ya puedes descargar el paquete APK más reciente de ANTHI.</p>
 
             <div class="user-card">
               <img id="userPhoto" class="avatar hidden" alt="Foto de perfil de Google" />
@@ -528,7 +528,7 @@
         <div class="step-card">
           <span class="step-num">PASO 2</span>
           <h3>Activar Accesibilidad</h3>
-          <p>Dentro de InDriverRadarBot, toca <em>Abrir Ajustes de Accesibilidad</em> y habilita el servicio para leer ofertas de inDriver.</p>
+          <p>Dentro de ANTHI, toca <em>Abrir Ajustes de Accesibilidad</em> y habilita el servicio para leer ofertas de inDriver.</p>
         </div>
 
         <div class="step-card">
@@ -546,7 +546,7 @@
     </section>
 
     <footer class="footer">
-      InDriverRadarBot • Portal de distribución web compatible con GitHub Pages y Firebase Auth
+      ANTHI • Portal de distribución web compatible con GitHub Pages y Firebase Auth
     </footer>
   </main>
 
@@ -556,20 +556,23 @@
       getAuth,
       GoogleAuthProvider,
       signInWithPopup,
+      signInWithRedirect,
+      getRedirectResult,
       signOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
     // =========================================================================
-    // 1. PEGA AQUÍ TU CONFIGURACIÓN DE FIREBASE WEB (Firebase Console > Proyecto)
+    // 1. CONFIGURACIÓN DE FIREBASE WEB ("Bot-Indriver-ANTHI", "BOT INDRIVER")
     // =========================================================================
     const firebaseConfig = {
-      apiKey: "PEGA_AQUI_TU_API_KEY",
-      authDomain: "TU_PROYECTO.firebaseapp.com",
-      projectId: "TU_PROYECTO",
-      storageBucket: "TU_PROYECTO.appspot.com",
-      messagingSenderId: "000000000000",
-      appId: "1:000000000000:web:0000000000000000"
+      apiKey: "AIzaSyDsNc6edhKyw7arILXZGW26ccP9PvowOzU",
+      authDomain: "bot-indriver-2fbe8.firebaseapp.com",
+      projectId: "bot-indriver-2fbe8",
+      storageBucket: "bot-indriver-2fbe8.firebasestorage.app",
+      messagingSenderId: "558183844323",
+      appId: "1:558183844323:web:f2ed6cc52598d4039bf8d6",
+      measurementId: "G-TKJX4XWGST"
     };
 
     // =========================================================================
@@ -661,6 +664,11 @@
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: "select_account" });
 
+      getRedirectResult(auth).catch((error) => {
+        console.error("Error en getRedirectResult:", error);
+        showError(mapAuthError(error));
+      });
+
       onAuthStateChanged(auth, (user) => {
         loadingView.classList.add("hidden");
         clearError();
@@ -703,11 +711,30 @@
       btnGoogleSignIn.addEventListener("click", async () => {
         clearError();
         setLoadingState(true);
+        const isMobileWebView = /\bwv\b|Ionic|Capacitor/i.test(navigator.userAgent) || Boolean(window.Capacitor);
         try {
+          if (isMobileWebView) {
+            await signInWithRedirect(auth, provider);
+            return;
+          }
           await signInWithPopup(auth, provider);
         } catch (error) {
-          console.error("Error en signInWithPopup:", error);
-          showError(mapAuthError(error));
+          const code = error?.code || "";
+          if (
+            code === "auth/popup-blocked" ||
+            code === "auth/operation-not-supported-in-this-environment"
+          ) {
+            try {
+              await signInWithRedirect(auth, provider);
+              return;
+            } catch (redirectError) {
+              console.error("Error en signInWithRedirect:", redirectError);
+              showError(mapAuthError(redirectError));
+            }
+          } else {
+            console.error("Error en signInWithPopup:", error);
+            showError(mapAuthError(error));
+          }
           setLoadingState(false);
         }
       });

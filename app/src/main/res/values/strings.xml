@@ -56,8 +56,8 @@
     <string name="switch_rapid_optional_filters">Activar filtros opcionales (distancia/tarifa)</string>
     <string name="hint_rapid_x">Coordenada X (px)</string>
     <string name="hint_rapid_y">Coordenada Y (px)</string>
-    <string name="hint_rapid_duration">Duración toque (1-5 ms)</string>
-    <string name="hint_rapid_cooldown">Cooldown anti-doble toque (ms)</string>
+    <string name="hint_rapid_duration">Duración toque (1-50 ms, rec. 5 ms)</string>
+    <string name="hint_rapid_cooldown">Anti-rebote entre disparos (ms, ej. 120)</string>
     <string name="hint_rapid_lockout_cooldown">Bloqueo tras NO DISPONIBLE (ms)</string>
     <string name="btn_test_rapid_shot">Probar disparo (3s)</string>
 

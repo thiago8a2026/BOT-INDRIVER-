@@ -40,8 +40,8 @@ data class BotSettings(
     val rapidDirectCoordinateMode: Boolean = false,
     val rapidTapX: Int = 540,
     val rapidTapY: Int = 1800,
-    val rapidGestureDurationMs: Long = 2L,
-    val rapidCooldownMs: Long = 1500L,
+    val rapidGestureDurationMs: Long = BotConfig.DEFAULT_RAPID_GESTURE_DURATION_MS,
+    val rapidCooldownMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
     // Botón de minutos en "Confirmar Servicio": cambiar entre 3, 5 o 7 (por defecto 5)
     val rapidTargetMinutes: Int = BotConfig.DEFAULT_RAPID_TARGET_MINUTES,
     // Bloqueo tras detectar "NO DISPONIBLE" (~30 segundos)
@@ -60,6 +60,8 @@ object BotConfig {
     /** Cambia aquí el botón de minutos por defecto (valores válidos: 3, 5 o 7). */
     const val DEFAULT_RAPID_TARGET_MINUTES = 5
     const val DEFAULT_RAPID_LOCKOUT_MS = 30_000L
+    const val DEFAULT_RAPID_COOLDOWN_MS = 120L
+    const val DEFAULT_RAPID_GESTURE_DURATION_MS = 5L
     val ALLOWED_RAPID_MINUTES = setOf(3, 5, 7)
 
     private const val PREFS_NAME = "indriver_radar_bot_prefs"
@@ -139,7 +141,7 @@ object BotConfig {
             rapidTapX = settings.rapidTapX.coerceAtLeast(0),
             rapidTapY = settings.rapidTapY.coerceAtLeast(0),
             rapidGestureDurationMs = settings.rapidGestureDurationMs.coerceIn(1L, 50L),
-            rapidCooldownMs = settings.rapidCooldownMs.coerceAtLeast(250L),
+            rapidCooldownMs = settings.rapidCooldownMs.coerceAtLeast(0L),
             rapidTargetMinutes = normalizeTargetMinutes(settings.rapidTargetMinutes),
             rapidLockoutCooldownMs = settings.rapidLockoutCooldownMs.coerceAtLeast(5000L),
         )

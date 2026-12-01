@@ -380,11 +380,11 @@ class MainActivity : AppCompatActivity() {
 
         if (tapX == null || tapY == null || durationMs == null || cooldownMs == null ||
             lockoutCooldownMs == null || tapX <= 0 || tapY <= 0 ||
-            durationMs !in 1L..50L || cooldownMs < 250L || lockoutCooldownMs < 5000L
+            durationMs !in 1L..50L || cooldownMs < 0L || lockoutCooldownMs < 5000L
         ) {
             Toast.makeText(
                 this,
-                "Revisa X/Y (> 0), duración (1-50 ms), cooldown (>= 250 ms) y bloqueo NO DISPONIBLE (>= 5000 ms).",
+                "Revisa X/Y (> 0), duración (1-50 ms), anti-rebote (>= 0 ms) y bloqueo NO DISPONIBLE (>= 5000 ms).",
                 Toast.LENGTH_LONG
             ).show()
             return

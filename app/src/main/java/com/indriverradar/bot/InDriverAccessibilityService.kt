@@ -51,6 +51,9 @@ class InDriverAccessibilityService : AccessibilityService() {
     private var rapidDispatchInFlight: Boolean = false
 
     @Volatile
+    private var rapidDispatchStartedAtMs: Long = 0L
+
+    @Volatile
     private var highPriorityArmedUntilMs: Long = 0L
 
     @Volatile
@@ -191,6 +194,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             if (RapidFireEngine.isPreTriggerNotification(notifTexts)) {
                 highPriorityArmedUntilMs = now + HIGH_PRIORITY_WINDOW_MS
                 lastRapidSignature = null
+                lastRapidShotTimestampMs = 0L
                 reportAsync {
                     BotConfig.updateLastOfferSummary("Pre-disparo ARMADO: SERVICIO DISPONIBLE")
                 }
@@ -204,22 +208,26 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (rapidDispatchInFlight) return
+        if (rapidDispatchInFlight && (now - rapidDispatchStartedAtMs) < DISPATCH_IN_FLIGHT_TIMEOUT_MS) {
+            return
+        }
+        rapidDispatchInFlight = false
 
-        // FASE 3: Respetar bloqueo no bloqueante de ~30s cuando apareció "NO DISPONIBLE"
+        // FASE 3: Respetar bloqueo no bloqueante de 30000 ms tras "NO DISPONIBLE"
         if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs)) return
 
         val eventPkg = event.packageName?.toString()
         val root = rootInActiveWindow ?: return
         val rootPkg = root.packageName?.toString()
 
-        // También captura heads-up si SystemUI renderiza la notificación como ventana emergente
+        // Captura heads-up si SystemUI renderiza la notificación como ventana emergente
         if (eventPkg == SYSTEM_UI_PACKAGE && rootPkg == SYSTEM_UI_PACKAGE) {
             val headTexts = mutableListOf<String>()
             runCatching { collectNodeTexts(root, headTexts) }
             if (RapidFireEngine.isPreTriggerNotification(headTexts)) {
                 highPriorityArmedUntilMs = now + HIGH_PRIORITY_WINDOW_MS
                 lastRapidSignature = null
+                lastRapidShotTimestampMs = 0L
                 reportAsync {
                     BotConfig.updateLastOfferSummary("Pre-disparo heads-up: SERVICIO DISPONIBLE")
                 }
@@ -244,7 +252,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             )
         }.getOrNull() ?: return
 
-        // FASE 3: Detección inmediata de estado "NO DISPONIBLE" -> bloqueo limpio de ~30 segundos
+        // FASE 3: Detección inmediata de estado "NO DISPONIBLE" -> bloqueo limpio de 30000 ms
         if (scan.isUnavailable) {
             unavailableLockUntilMs = now + settings.rapidLockoutCooldownMs
             highPriorityArmedUntilMs = 0L
@@ -257,7 +265,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Evita re-disparar dentro del cooldown configurable o sobre la misma tarjeta recién capturada
+        // Deduplicación rápida anti-rebote en milisegundos
         if (!RapidFireEngine.isCooldownElapsed(now, lastRapidShotTimestampMs, settings.rapidCooldownMs)) {
             return
         }
@@ -265,119 +273,108 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        val durationMs = settings.rapidGestureDurationMs.coerceIn(1L, 50L)
-
-        // FASE 2: EJECUCIÓN INMEDIATA EN "Confirmar Servicio" (botón de minutos 3, 5 o 7)
-        if (scan.isConfirmServiceScreen && scan.minuteNode != null) {
-            if (optionalTexts != null && !RapidFireEngine.passesOptionalFilters(optionalTexts, settings)) {
-                lastRapidSignature = scan.signature
-                return
-            }
-
-            val wasPreArmed = now < highPriorityArmedUntilMs
-            rapidDispatchInFlight = true
-            lastRapidShotTimestampMs = now
-            lastRapidSignature = scan.signature
-            highPriorityArmedUntilMs = 0L
-
-            // Camino crítico: clic inmediato sin logs ni tareas secundarias previas
-            val clicked = runCatching {
-                RapidFireEngine.tryClickNodeOrAncestor(scan.minuteNode)
-            }.getOrDefault(false)
-
-            if (clicked) {
-                rapidDispatchInFlight = false
-                reportAsync {
-                    val count = BotConfig.incrementAcceptedCount()
-                    BotConfig.updateLastOfferSummary(
-                        "CAPTURA ${settings.rapidTargetMinutes} min (${if (wasPreArmed) "PRE" else "DIRECTO"}) • Total: $count"
-                    )
-                    Log.i(TAG, "Servicio tomado (${settings.rapidTargetMinutes} min). Total: $count")
-                }
-                return
-            }
-
-            val coords = RapidFireEngine.resolveNodeCenterOrFallback(
-                node = scan.minuteNode,
-                fallbackX = settings.rapidTapX,
-                fallbackY = settings.rapidTapY
-            )
-            if (coords == null) {
-                rapidDispatchInFlight = false
-                return
-            }
-
-            val dispatched = RapidFireEngine.dispatchUltraFastTap(
-                service = this,
-                x = coords.first,
-                y = coords.second,
-                durationMs = durationMs
-            ) { ok ->
-                rapidDispatchInFlight = false
-                if (ok) {
-                    reportAsync {
-                        val count = BotConfig.incrementAcceptedCount()
-                        BotConfig.updateLastOfferSummary(
-                            "CAPTURA ${settings.rapidTargetMinutes} min (${coords.first.toInt()}, ${coords.second.toInt()}) • ${durationMs}ms • Total: $count"
-                        )
-                    }
-                }
-            }
-            if (!dispatched) {
-                rapidDispatchInFlight = false
-            }
-            return
-        }
-
-        // Modo directo por coordenadas (X, Y)
-        if (settings.rapidDirectCoordinateMode) {
-            val tapX = settings.rapidTapX.toFloat()
-            val tapY = settings.rapidTapY.toFloat()
-            if (tapX <= 0f || tapY <= 0f) return
-
-            rapidDispatchInFlight = true
-            lastRapidShotTimestampMs = now
-            lastRapidSignature = scan.signature
-            highPriorityArmedUntilMs = 0L
-
-            val dispatched = RapidFireEngine.dispatchUltraFastTap(this, tapX, tapY, durationMs) { ok ->
-                rapidDispatchInFlight = false
-                if (ok) {
-                    reportAsync {
-                        val count = BotConfig.incrementAcceptedCount()
-                        BotConfig.updateLastOfferSummary(
-                            "Disparo Directo (${tapX.toInt()}, ${tapY.toInt()}) • ${durationMs}ms • Total: $count"
-                        )
-                    }
-                }
-            }
-            if (!dispatched) {
-                rapidDispatchInFlight = false
-            }
-            return
-        }
-
-        // Respaldo genérico por nodo (texto o resource-id) para otras apps externas
-        val targetNode = scan.fallbackNode ?: return
         if (optionalTexts != null && !RapidFireEngine.passesOptionalFilters(optionalTexts, settings)) {
             lastRapidSignature = scan.signature
             return
         }
 
-        rapidDispatchInFlight = true
-        lastRapidShotTimestampMs = now
-        lastRapidSignature = scan.signature
-        highPriorityArmedUntilMs = 0L
+        val wasPreArmed = now < highPriorityArmedUntilMs
+        val durationMs = settings.rapidGestureDurationMs.coerceIn(1L, 50L)
 
-        val clickedDirect = runCatching { RapidFireEngine.tryClickNodeOrAncestor(targetNode) }.getOrDefault(false)
-        if (clickedDirect) {
-            rapidDispatchInFlight = false
-            val label = targetNode.text?.toString()?.take(20) ?: settings.rapidTriggerViewId.ifBlank { "Nodo" }
-            reportAsync {
-                val count = BotConfig.incrementAcceptedCount()
-                BotConfig.updateLastOfferSummary("Disparo Nodo ($label) • Total: $count")
+        // FASE 2A: Si está activo el disparo directo por coordenada (X, Y), dispara DE INMEDIATO
+        // y usa el nodo/botón de minutos ("3", "5", "7") o etiqueta/ID como fallback instantáneo.
+        if (settings.rapidDirectCoordinateMode) {
+            val tapX = settings.rapidTapX.toFloat()
+            val tapY = settings.rapidTapY.toFloat()
+            val fallbackNode = if (scan.isConfirmServiceScreen || wasPreArmed) {
+                scan.minuteNode ?: scan.fallbackNode
+            } else {
+                scan.fallbackNode ?: scan.minuteNode
+            }
+
+            if (tapX > 0f && tapY > 0f) {
+                rapidDispatchInFlight = true
+                rapidDispatchStartedAtMs = now
+                lastRapidShotTimestampMs = now
+                lastRapidSignature = scan.signature
+                highPriorityArmedUntilMs = 0L
+
+                val dispatched = RapidFireEngine.dispatchUltraFastTap(
+                    service = this,
+                    x = tapX,
+                    y = tapY,
+                    durationMs = durationMs
+                ) { ok ->
+                    rapidDispatchInFlight = false
+                    if (ok) {
+                        reportAsync {
+                            val count = BotConfig.incrementAcceptedCount()
+                            BotConfig.updateLastOfferSummary(
+                                "Disparo Directo (${tapX.toInt()}, ${tapY.toInt()}) • ${durationMs}ms • Total: $count"
+                            )
+                        }
+                    } else {
+                        // Fallback instantáneo al nodo/minuto si el gesto en coordenada fue cancelado
+                        fallbackClickFreshTarget(settings, keywords, durationMs, wasPreArmed)
+                    }
+                }
+                if (dispatched) return
+
+                rapidDispatchInFlight = false
+                if (fallbackNode != null &&
+                    executeImmediateNodeOrBoundsClick(fallbackNode, settings, durationMs, wasPreArmed, now, scan.signature)
+                ) {
+                    return
+                }
+                return
+            }
+
+            if (fallbackNode != null) {
+                executeImmediateNodeOrBoundsClick(fallbackNode, settings, durationMs, wasPreArmed, now, scan.signature)
             }
             return
+        }
+
+        // FASE 2B: Modo por nodo — prioridad absoluta al botón de minutos ("3", "5", "7") en "Confirmar Servicio"
+        val primaryNode = when {
+            scan.minuteNode != null && (scan.isConfirmServiceScreen || wasPreArmed) -> scan.minuteNode
+            else -> scan.fallbackNode
+        } ?: return
+
+        executeImmediateNodeOrBoundsClick(primaryNode, settings, durationMs, wasPreArmed, now, scan.signature)
+    }
+
+    private fun executeImmediateNodeOrBoundsClick(
+        targetNode: AccessibilityNodeInfo,
+        settings: BotSettings,
+        durationMs: Long,
+        wasPreArmed: Boolean,
+        now: Long,
+        signature: String,
+    ): Boolean {
+        rapidDispatchInFlight = true
+        rapidDispatchStartedAtMs = now
+        lastRapidShotTimestampMs = now
+        lastRapidSignature = signature
+        highPriorityArmedUntilMs = 0L
+
+        // Camino crítico: clic directo por nodo en 0ms sin esperas ni logs previos
+        val clicked = runCatching {
+            RapidFireEngine.tryClickNodeOrAncestor(targetNode)
+        }.getOrDefault(false)
+
+        if (clicked) {
+            rapidDispatchInFlight = false
+            val targetLabel = targetNode.text?.toString()?.trim()?.take(20)
+                ?.takeIf { it.isNotEmpty() } ?: "${settings.rapidTargetMinutes} min"
+            reportAsync {
+                val count = BotConfig.incrementAcceptedCount()
+                BotConfig.updateLastOfferSummary(
+                    "CAPTURA $targetLabel (${if (wasPreArmed) "PRE" else "DIRECTO"}) • Total: $count"
+                )
+                Log.i(TAG, "Servicio tomado ($targetLabel). Total: $count")
+            }
+            return true
         }
 
         val coords = RapidFireEngine.resolveNodeCenterOrFallback(
@@ -387,7 +384,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         )
         if (coords == null) {
             rapidDispatchInFlight = false
-            return
+            return false
         }
 
         val dispatched = RapidFireEngine.dispatchUltraFastTap(
@@ -401,13 +398,56 @@ class InDriverAccessibilityService : AccessibilityService() {
                 reportAsync {
                     val count = BotConfig.incrementAcceptedCount()
                     BotConfig.updateLastOfferSummary(
-                        "Disparo Respaldo (${coords.first.toInt()}, ${coords.second.toInt()}) • ${durationMs}ms • Total: $count"
+                        "CAPTURA ${settings.rapidTargetMinutes} min (${coords.first.toInt()}, ${coords.second.toInt()}) • ${durationMs}ms • Total: $count"
                     )
                 }
             }
         }
         if (!dispatched) {
             rapidDispatchInFlight = false
+        }
+        return dispatched
+    }
+
+    private fun fallbackClickFreshTarget(
+        settings: BotSettings,
+        keywords: List<String>,
+        durationMs: Long,
+        wasPreArmed: Boolean,
+    ) {
+        val freshRoot = rootInActiveWindow ?: return
+        val freshScan = runCatching {
+            RapidFireEngine.scanFastCaptureWindow(
+                root = freshRoot,
+                targetMinutes = settings.rapidTargetMinutes,
+                configuredViewId = settings.rapidTriggerViewId,
+                keywords = keywords,
+                collectedTextsOut = null
+            )
+        }.getOrNull() ?: return
+        if (freshScan.isUnavailable) return
+
+        val node = freshScan.minuteNode ?: freshScan.fallbackNode ?: return
+        val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(node) }.getOrDefault(false)
+        if (clicked) {
+            reportAsync {
+                val count = BotConfig.incrementAcceptedCount()
+                BotConfig.updateLastOfferSummary(
+                    "Fallback Nodo ${settings.rapidTargetMinutes} min (${if (wasPreArmed) "PRE" else "DIRECTO"}) • Total: $count"
+                )
+            }
+            return
+        }
+        val bounds = RapidFireEngine.resolveNodeCenterOrFallback(node, fallbackX = 0, fallbackY = 0) ?: return
+        RapidFireEngine.dispatchUltraFastTap(this, bounds.first, bounds.second, durationMs) { ok ->
+            if (ok) {
+                reportAsync {
+                    val count = BotConfig.incrementAcceptedCount()
+                    BotConfig.updateLastOfferSummary(
+                        "Fallback Gesto ${settings.rapidTargetMinutes} min • Total: $count"
+                    )
+                }
+            }
         }
     }
 
@@ -494,6 +534,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val SAME_SCREEN_COOLDOWN_MS = 1500L
         private const val DUPLICATE_COOLDOWN_MS = 6000L
         private const val HIGH_PRIORITY_WINDOW_MS = 10_000L
+        private const val DISPATCH_IN_FLIGHT_TIMEOUT_MS = 250L
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
 
         @Volatile

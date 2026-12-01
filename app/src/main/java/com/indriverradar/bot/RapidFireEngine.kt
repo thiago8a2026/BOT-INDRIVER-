@@ -27,7 +27,7 @@ data class FastCaptureScan(
  */
 object RapidFireEngine {
 
-    private const val MAX_TREE_NODES = 90
+    private const val MAX_TREE_NODES = 140
     private const val PRE_TRIGGER_APP_TITLE = "DRIVER TU TAXI BGA"
     private const val PRE_TRIGGER_AVAILABLE = "SERVICIO DISPONIBLE"
     private const val CONFIRM_SERVICE_HEADER = "CONFIRMAR SERVICIO"
@@ -67,7 +67,7 @@ object RapidFireEngine {
 
     fun isCooldownElapsed(nowMs: Long, lastShotMs: Long, cooldownMs: Long): Boolean {
         if (lastShotMs <= 0L) return true
-        val safeCooldown = cooldownMs.coerceAtLeast(250L)
+        val safeCooldown = cooldownMs.coerceAtLeast(0L)
         return (nowMs - lastShotMs) >= safeCooldown
     }
 
@@ -96,9 +96,11 @@ object RapidFireEngine {
         if (clean.isEmpty()) return false
         val num = targetMinutes.toString()
         return clean == num ||
+            clean == "${num}m" ||
             clean == "$num min" ||
             clean == "$num min." ||
             clean == "$num mins" ||
+            clean == "$num minuto" ||
             clean == "$num minutos"
     }
 

@@ -22,10 +22,11 @@ class RapidFireEngineTest {
     }
 
     @Test
-    fun `cooldown prevents rapid re-trigger before configured ms`() {
-        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5000L, lastShotMs = 0L, cooldownMs = 1500L))
-        assertFalse(RapidFireEngine.isCooldownElapsed(nowMs = 5800L, lastShotMs = 5000L, cooldownMs = 1500L))
-        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 6500L, lastShotMs = 5000L, cooldownMs = 1500L))
+    fun `cooldown prevents rapid re-trigger before configured ms without 250ms floor`() {
+        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5000L, lastShotMs = 0L, cooldownMs = 120L))
+        assertFalse(RapidFireEngine.isCooldownElapsed(nowMs = 5080L, lastShotMs = 5000L, cooldownMs = 120L))
+        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5120L, lastShotMs = 5000L, cooldownMs = 120L))
+        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5001L, lastShotMs = 5000L, cooldownMs = 0L))
     }
 
     @Test
@@ -71,8 +72,8 @@ class RapidFireEngineTest {
         val defaults = BotSettings()
         assertEquals(BotProfile.INDRIVER, defaults.activeProfile)
         assertEquals(500, defaults.maxPickupMeters)
-        assertEquals(1500L, defaults.rapidCooldownMs)
-        assertEquals(2L, defaults.rapidGestureDurationMs)
+        assertEquals(120L, defaults.rapidCooldownMs)
+        assertEquals(5L, defaults.rapidGestureDurationMs)
         assertEquals(5, defaults.rapidTargetMinutes)
         assertEquals(30_000L, defaults.rapidLockoutCooldownMs)
         assertFalse(defaults.rapidEnableOptionalFilters)
@@ -104,6 +105,7 @@ class RapidFireEngineTest {
     fun `matchesMinuteLabel strictly matches configured 3 5 or 7 minute buttons`() {
         assertTrue(RapidFireEngine.matchesMinuteLabel("5", null, 5))
         assertTrue(RapidFireEngine.matchesMinuteLabel(" 5 min ", null, 5))
+        assertTrue(RapidFireEngine.matchesMinuteLabel("5m", null, 5))
         assertTrue(RapidFireEngine.matchesMinuteLabel(null, "5 min.", 5))
         assertTrue(RapidFireEngine.matchesMinuteLabel("3 minutos", null, 3))
         assertTrue(RapidFireEngine.matchesMinuteLabel("7", null, 7))

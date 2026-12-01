@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.ScrollView
 import android.widget.TextView
@@ -24,8 +25,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -41,6 +46,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLastOffer: TextView
     private lateinit var switchBotEnabled: MaterialSwitch
 
+    private lateinit var toggleProfileGroup: MaterialButtonToggleGroup
+    private lateinit var cardInDriverParams: MaterialCardView
+    private lateinit var cardRapidFireParams: MaterialCardView
+
     private lateinit var etMaxPickupMeters: TextInputEditText
     private lateinit var etMinTripMeters: TextInputEditText
     private lateinit var etMaxTripMeters: TextInputEditText
@@ -49,12 +58,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etMinDelayMs: TextInputEditText
     private lateinit var etMaxDelayMs: TextInputEditText
 
+    private lateinit var toggleRapidMinutesGroup: MaterialButtonToggleGroup
+    private lateinit var etRapidTargetPackage: TextInputEditText
+    private lateinit var etRapidTriggerText: TextInputEditText
+    private lateinit var etRapidTriggerViewId: TextInputEditText
+    private lateinit var switchRapidDirectMode: MaterialSwitch
+    private lateinit var switchRapidOptionalFilters: MaterialSwitch
+    private lateinit var etRapidTapX: TextInputEditText
+    private lateinit var etRapidTapY: TextInputEditText
+    private lateinit var etRapidGestureDurationMs: TextInputEditText
+    private lateinit var etRapidCooldownMs: TextInputEditText
+    private lateinit var etRapidLockoutCooldownMs: TextInputEditText
+    private lateinit var btnTestRapidShot: MaterialButton
+    private lateinit var btnSaveRapidConfig: MaterialButton
+
     private lateinit var btnSaveConfig: MaterialButton
     private lateinit var btnAccessibilitySettings: MaterialButton
     private lateinit var btnOverlaySettings: MaterialButton
     private lateinit var btnToggleBubble: MaterialButton
 
     private var updatingSwitchProgrammatically = false
+    private var updatingProfileProgrammatically = false
+    private var testShotJob: Job? = null
 
     private val overlayPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -103,6 +128,10 @@ class MainActivity : AppCompatActivity() {
         tvLastOffer = findViewById(R.id.tvLastOffer)
         switchBotEnabled = findViewById(R.id.switchBotEnabled)
 
+        toggleProfileGroup = findViewById(R.id.toggleProfileGroup)
+        cardInDriverParams = findViewById(R.id.cardInDriverParams)
+        cardRapidFireParams = findViewById(R.id.cardRapidFireParams)
+
         etMaxPickupMeters = findViewById(R.id.etMaxPickupMeters)
         etMinTripMeters = findViewById(R.id.etMinTripMeters)
         etMaxTripMeters = findViewById(R.id.etMaxTripMeters)
@@ -110,6 +139,20 @@ class MainActivity : AppCompatActivity() {
         etMaxRatePerKm = findViewById(R.id.etMaxRatePerKm)
         etMinDelayMs = findViewById(R.id.etMinDelayMs)
         etMaxDelayMs = findViewById(R.id.etMaxDelayMs)
+
+        toggleRapidMinutesGroup = findViewById(R.id.toggleRapidMinutesGroup)
+        etRapidTargetPackage = findViewById(R.id.etRapidTargetPackage)
+        etRapidTriggerText = findViewById(R.id.etRapidTriggerText)
+        etRapidTriggerViewId = findViewById(R.id.etRapidTriggerViewId)
+        switchRapidDirectMode = findViewById(R.id.switchRapidDirectMode)
+        switchRapidOptionalFilters = findViewById(R.id.switchRapidOptionalFilters)
+        etRapidTapX = findViewById(R.id.etRapidTapX)
+        etRapidTapY = findViewById(R.id.etRapidTapY)
+        etRapidGestureDurationMs = findViewById(R.id.etRapidGestureDurationMs)
+        etRapidCooldownMs = findViewById(R.id.etRapidCooldownMs)
+        etRapidLockoutCooldownMs = findViewById(R.id.etRapidLockoutCooldownMs)
+        btnTestRapidShot = findViewById(R.id.btnTestRapidShot)
+        btnSaveRapidConfig = findViewById(R.id.btnSaveRapidConfig)
 
         btnSaveConfig = findViewById(R.id.btnSaveConfig)
         btnAccessibilitySettings = findViewById(R.id.btnAccessibilitySettings)
@@ -141,9 +184,40 @@ class MainActivity : AppCompatActivity() {
         etMinDelayMs.setText(settings.minDelayMs.toString())
         etMaxDelayMs.setText(settings.maxDelayMs.toString())
 
+        toggleRapidMinutesGroup.check(minuteButtonIdFor(settings.rapidTargetMinutes))
+        etRapidTargetPackage.setText(settings.rapidTargetPackage)
+        etRapidTriggerText.setText(settings.rapidTriggerText)
+        etRapidTriggerViewId.setText(settings.rapidTriggerViewId)
+        switchRapidDirectMode.isChecked = settings.rapidDirectCoordinateMode
+        switchRapidOptionalFilters.isChecked = settings.rapidEnableOptionalFilters
+        etRapidTapX.setText(settings.rapidTapX.toString())
+        etRapidTapY.setText(settings.rapidTapY.toString())
+        etRapidGestureDurationMs.setText(settings.rapidGestureDurationMs.toString())
+        etRapidCooldownMs.setText(settings.rapidCooldownMs.toString())
+        etRapidLockoutCooldownMs.setText(settings.rapidLockoutCooldownMs.toString())
+
         updatingSwitchProgrammatically = true
         switchBotEnabled.isChecked = settings.botEnabled
         updatingSwitchProgrammatically = false
+
+        applyProfileUi(settings.activeProfile)
+    }
+
+    private fun applyProfileUi(profile: BotProfile) {
+        updatingProfileProgrammatically = true
+        val targetButtonId = if (profile == BotProfile.RAPID_FIRE) {
+            R.id.btnProfileRapidFire
+        } else {
+            R.id.btnProfileInDriver
+        }
+        if (toggleProfileGroup.checkedButtonId != targetButtonId) {
+            toggleProfileGroup.check(targetButtonId)
+        }
+        updatingProfileProgrammatically = false
+
+        val isRapid = profile == BotProfile.RAPID_FIRE
+        cardInDriverParams.visibility = if (isRapid) View.GONE else View.VISIBLE
+        cardRapidFireParams.visibility = if (isRapid) View.VISIBLE else View.GONE
     }
 
     private fun setupListeners() {
@@ -153,8 +227,27 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        toggleProfileGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || updatingProfileProgrammatically) return@addOnButtonCheckedListener
+            val selectedProfile = if (checkedId == R.id.btnProfileRapidFire) {
+                BotProfile.RAPID_FIRE
+            } else {
+                BotProfile.INDRIVER
+            }
+            applyProfileUi(selectedProfile)
+            BotConfig.setActiveProfile(this, selectedProfile)
+        }
+
         btnSaveConfig.setOnClickListener {
             saveFormConfiguration()
+        }
+
+        btnSaveRapidConfig.setOnClickListener {
+            saveFormConfiguration()
+        }
+
+        btnTestRapidShot.setOnClickListener {
+            startTestShotCountdown()
         }
 
         btnAccessibilitySettings.setOnClickListener {
@@ -209,52 +302,131 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveFormConfiguration() {
-        val maxPickup = etMaxPickupMeters.text?.toString()?.trim()?.toIntOrNull()
-        val minTrip = etMinTripMeters.text?.toString()?.trim()?.toIntOrNull()
-        val maxTrip = etMaxTripMeters.text?.toString()?.trim()?.toIntOrNull()
-        val minRate = etMinRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
-        val maxRate = etMaxRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
-        val minDelay = etMinDelayMs.text?.toString()?.trim()?.toLongOrNull()
-        val maxDelay = etMaxDelayMs.text?.toString()?.trim()?.toLongOrNull()
+        val current = BotConfig.getSettings(this)
+        val activeProfile = if (toggleProfileGroup.checkedButtonId == R.id.btnProfileRapidFire) {
+            BotProfile.RAPID_FIRE
+        } else {
+            BotProfile.INDRIVER
+        }
 
-        if (maxPickup == null || minTrip == null || maxTrip == null ||
-            minRate == null || maxRate == null || minDelay == null || maxDelay == null ||
-            !minRate.isFinite() || !maxRate.isFinite()
+        if (activeProfile == BotProfile.INDRIVER) {
+            val maxPickup = etMaxPickupMeters.text?.toString()?.trim()?.toIntOrNull()
+            val minTrip = etMinTripMeters.text?.toString()?.trim()?.toIntOrNull()
+            val maxTrip = etMaxTripMeters.text?.toString()?.trim()?.toIntOrNull()
+            val minRate = etMinRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+            val maxRate = etMaxRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+            val minDelay = etMinDelayMs.text?.toString()?.trim()?.toLongOrNull()
+            val maxDelay = etMaxDelayMs.text?.toString()?.trim()?.toLongOrNull()
+
+            if (maxPickup == null || minTrip == null || maxTrip == null ||
+                minRate == null || maxRate == null || minDelay == null || maxDelay == null ||
+                !minRate.isFinite() || !maxRate.isFinite()
+            ) {
+                Toast.makeText(this, "Completa todos los campos de inDriver con números válidos.", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || minDelay < 0L) {
+                Toast.makeText(
+                    this,
+                    "Los parámetros deben ser mayores o iguales a cero (trayecto mínimo > 0).",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+
+            if (minTrip > maxTrip || minRate > maxRate || minDelay > maxDelay) {
+                Toast.makeText(
+                    this,
+                    "Los valores mínimos no pueden ser mayores que los máximos.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+
+            val updated = current.copy(
+                activeProfile = BotProfile.INDRIVER,
+                maxPickupMeters = maxPickup,
+                minTripMeters = minTrip,
+                maxTripMeters = maxTrip,
+                minRatePerKm = minRate,
+                maxRatePerKm = maxRate,
+                minDelayMs = minDelay,
+                maxDelayMs = maxDelay,
+                botEnabled = switchBotEnabled.isChecked,
+            )
+            BotConfig.saveSettings(this, updated)
+            notifySaveOutcome(updated.botEnabled)
+            return
+        }
+
+        // Guardar únicamente el perfil Disparo Rápido sin alterar los parámetros de inDriver
+        val targetMinutes = selectedMinutesFromGroup()
+        val targetPackage = etRapidTargetPackage.text?.toString()?.trim().orEmpty()
+        val triggerText = etRapidTriggerText.text?.toString()?.trim().orEmpty()
+        val triggerViewId = etRapidTriggerViewId.text?.toString()?.trim().orEmpty()
+        val directMode = switchRapidDirectMode.isChecked
+        val enableOptionalFilters = switchRapidOptionalFilters.isChecked
+        val tapX = etRapidTapX.text?.toString()?.trim()?.toIntOrNull()
+        val tapY = etRapidTapY.text?.toString()?.trim()?.toIntOrNull()
+        val durationMs = etRapidGestureDurationMs.text?.toString()?.trim()?.toLongOrNull()
+        val cooldownMs = etRapidCooldownMs.text?.toString()?.trim()?.toLongOrNull()
+        val lockoutCooldownMs = etRapidLockoutCooldownMs.text?.toString()?.trim()?.toLongOrNull()
+
+        if (targetPackage.isEmpty()) {
+            Toast.makeText(this, "Ingresa el package name de la app objetivo.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (tapX == null || tapY == null || durationMs == null || cooldownMs == null ||
+            lockoutCooldownMs == null || tapX <= 0 || tapY <= 0 ||
+            durationMs !in 1L..50L || cooldownMs < 250L || lockoutCooldownMs < 5000L
         ) {
-            Toast.makeText(this, "Completa todos los campos con números válidos.", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || minDelay < 0L) {
             Toast.makeText(
                 this,
-                "Los parámetros deben ser mayores o iguales a cero (trayecto mínimo > 0).",
+                "Revisa X/Y (> 0), duración (1-50 ms), cooldown (>= 250 ms) y bloqueo NO DISPONIBLE (>= 5000 ms).",
                 Toast.LENGTH_LONG
             ).show()
             return
         }
 
-        if (minTrip > maxTrip || minRate > maxRate || minDelay > maxDelay) {
-            Toast.makeText(
-                this,
-                "Los valores mínimos no pueden ser mayores que los máximos.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-
-        val updated = BotSettings(
-            maxPickupMeters = maxPickup,
-            minTripMeters = minTrip,
-            maxTripMeters = maxTrip,
-            minRatePerKm = minRate,
-            maxRatePerKm = maxRate,
-            minDelayMs = minDelay,
-            maxDelayMs = maxDelay,
+        val updated = current.copy(
+            activeProfile = BotProfile.RAPID_FIRE,
             botEnabled = switchBotEnabled.isChecked,
+            rapidTargetPackage = targetPackage,
+            rapidTriggerText = triggerText,
+            rapidTriggerViewId = triggerViewId,
+            rapidDirectCoordinateMode = directMode,
+            rapidTapX = tapX,
+            rapidTapY = tapY,
+            rapidGestureDurationMs = durationMs,
+            rapidCooldownMs = cooldownMs,
+            rapidTargetMinutes = targetMinutes,
+            rapidLockoutCooldownMs = lockoutCooldownMs,
+            rapidEnableOptionalFilters = enableOptionalFilters,
         )
         BotConfig.saveSettings(this, updated)
-        if (updated.botEnabled && !isAccessibilityServiceEnabled()) {
+        notifySaveOutcome(updated.botEnabled)
+    }
+
+    private fun minuteButtonIdFor(minutes: Int): Int {
+        return when (BotConfig.normalizeTargetMinutes(minutes)) {
+            3 -> R.id.btnRapidMin3
+            7 -> R.id.btnRapidMin7
+            else -> R.id.btnRapidMin5
+        }
+    }
+
+    private fun selectedMinutesFromGroup(): Int {
+        return when (toggleRapidMinutesGroup.checkedButtonId) {
+            R.id.btnRapidMin3 -> 3
+            R.id.btnRapidMin7 -> 7
+            else -> 5
+        }
+    }
+
+    private fun notifySaveOutcome(botEnabled: Boolean) {
+        if (botEnabled && !isAccessibilityServiceEnabled()) {
             Toast.makeText(
                 this,
                 "Configuración guardada. Activa el Servicio de Accesibilidad para usar el bot.",
@@ -262,6 +434,56 @@ class MainActivity : AppCompatActivity() {
             ).show()
         } else {
             Toast.makeText(this, "Configuración guardada correctamente.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startTestShotCountdown() {
+        if (!isAccessibilityServiceEnabled() || !InDriverAccessibilityService.isConnected()) {
+            Toast.makeText(
+                this,
+                "Activa primero el Servicio de Accesibilidad para calibrar el disparo.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val tapX = etRapidTapX.text?.toString()?.trim()?.toIntOrNull()
+        val tapY = etRapidTapY.text?.toString()?.trim()?.toIntOrNull()
+        val durationMs = etRapidGestureDurationMs.text?.toString()?.trim()?.toLongOrNull()?.coerceIn(1L, 50L) ?: 2L
+        if (tapX == null || tapY == null || tapX <= 0 || tapY <= 0) {
+            Toast.makeText(this, "Ingresa coordenadas X e Y válidas (> 0).", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        testShotJob?.cancel()
+        testShotJob = lifecycleScope.launch {
+            btnTestRapidShot.isEnabled = false
+            try {
+                for (seconds in 3 downTo 1) {
+                    btnTestRapidShot.text = "Disparando en ${seconds}s..."
+                    delay(1000L)
+                }
+                val dispatched = InDriverAccessibilityService.triggerTestTap(tapX, tapY, durationMs) { ok ->
+                    runOnUiThread {
+                        val msg = if (ok) {
+                            "Disparo de prueba ejecutado en ($tapX, $tapY) [${durationMs}ms]."
+                        } else {
+                            "El gesto de prueba fue cancelado por el sistema."
+                        }
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                if (!dispatched) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "No se pudo despachar el gesto de prueba.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } finally {
+                btnTestRapidShot.text = getString(R.string.btn_test_rapid_shot)
+                btnTestRapidShot.isEnabled = true
+            }
         }
     }
 

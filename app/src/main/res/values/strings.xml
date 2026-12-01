@@ -33,12 +33,39 @@
 
     <string name="bubble_on">BOT ON</string>
     <string name="bubble_off">BOT OFF</string>
+    <string name="bubble_armed">ARMADO</string>
+    <string name="bubble_paused">PAUSADO</string>
+    <string name="bubble_title_indriver">inDriver</string>
+    <string name="bubble_title_rapid">Disparo Rápido</string>
     <string name="bubble_counter_format">Aceptados: %1$d</string>
+    <string name="bubble_shots_format">Disparos: %1$d</string>
     <string name="bubble_close_cd">Cerrar burbuja</string>
+
+    <string name="section_profile_title">Perfil de Automatización</string>
+    <string name="profile_indriver">inDriver</string>
+    <string name="profile_rapid_fire">Disparo Rápido</string>
+    <string name="section_rapid_title">Parámetros de Disparo Rápido / App Externa</string>
+    <string name="hint_rapid_package">Package name app objetivo (ej. P1000 / Driver Tu Taxi BGA)</string>
+    <string name="label_rapid_minutes">Botón de minutos en Confirmar Servicio</string>
+    <string name="rapid_min_3">3 min</string>
+    <string name="rapid_min_5">5 min</string>
+    <string name="rapid_min_7">7 min</string>
+    <string name="hint_rapid_trigger_text">Texto o etiqueta del botón (ej. Aceptar, Tomar)</string>
+    <string name="hint_rapid_trigger_id">ID de vista opcional (ej. btn_accept)</string>
+    <string name="switch_rapid_direct_mode">Disparo directo por coordenada (X, Y)</string>
+    <string name="switch_rapid_optional_filters">Activar filtros opcionales (distancia/tarifa)</string>
+    <string name="hint_rapid_x">Coordenada X (px)</string>
+    <string name="hint_rapid_y">Coordenada Y (px)</string>
+    <string name="hint_rapid_duration">Duración toque (1-5 ms)</string>
+    <string name="hint_rapid_cooldown">Cooldown anti-doble toque (ms)</string>
+    <string name="hint_rapid_lockout_cooldown">Bloqueo tras NO DISPONIBLE (ms)</string>
+    <string name="btn_test_rapid_shot">Probar disparo (3s)</string>
 
     <string name="notif_channel_name">Control Flotante InDriverRadarBot</string>
     <string name="notif_channel_desc">Mantiene activo el botón flotante ON/OFF sobre la pantalla.</string>
     <string name="notif_title">InDriverRadarBot activo</string>
     <string name="notif_text_on">Bot ENCENDIDO • Aceptados: %1$d</string>
     <string name="notif_text_off">Bot APAGADO • Aceptados: %1$d</string>
+    <string name="notif_text_rapid_armed">Disparo Rápido ARMADO • Disparos: %1$d</string>
+    <string name="notif_text_rapid_paused">Disparo Rápido PAUSADO • Disparos: %1$d</string>
 </resources>

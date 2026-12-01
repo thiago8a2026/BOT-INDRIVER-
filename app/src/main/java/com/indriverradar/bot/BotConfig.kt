@@ -7,9 +7,24 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Modelo inmutable con todos los parámetros configurables del bot.
+ * Perfiles de automatización disponibles sin mezclar configuraciones.
+ */
+enum class BotProfile(val storageValue: String) {
+    INDRIVER("indriver"),
+    RAPID_FIRE("rapid_fire");
+
+    companion object {
+        fun fromStorage(value: String?): BotProfile {
+            return entries.firstOrNull { it.storageValue == value } ?: INDRIVER
+        }
+    }
+}
+
+/**
+ * Modelo inmutable con parámetros independientes para el perfil inDriver y el perfil Disparo Rápido.
  */
 data class BotSettings(
+    val activeProfile: BotProfile = BotProfile.INDRIVER,
     val maxPickupMeters: Int = 500,
     val minTripMeters: Int = 300,
     val maxTripMeters: Int = 15000,
@@ -18,15 +33,37 @@ data class BotSettings(
     val minDelayMs: Long = 350L,
     val maxDelayMs: Long = 650L,
     val botEnabled: Boolean = false,
+    // Configuración exclusiva del perfil Disparo Rápido / App Externa
+    val rapidTargetPackage: String = "",
+    val rapidTriggerText: String = "Aceptar,Tomar",
+    val rapidTriggerViewId: String = "",
+    val rapidDirectCoordinateMode: Boolean = false,
+    val rapidTapX: Int = 540,
+    val rapidTapY: Int = 1800,
+    val rapidGestureDurationMs: Long = 2L,
+    val rapidCooldownMs: Long = 1500L,
+    // Botón de minutos en "Confirmar Servicio": cambiar entre 3, 5 o 7 (por defecto 5)
+    val rapidTargetMinutes: Int = BotConfig.DEFAULT_RAPID_TARGET_MINUTES,
+    // Bloqueo tras detectar "NO DISPONIBLE" (~30 segundos)
+    val rapidLockoutCooldownMs: Long = BotConfig.DEFAULT_RAPID_LOCKOUT_MS,
+    // Filtros opcionales DESACTIVADOS por defecto para máxima velocidad de captura
+    val rapidEnableOptionalFilters: Boolean = false,
 )
 
 /**
- * Repositorio reactivo respaldado por SharedPreferences para persistir la configuración
- * y compartir estado en tiempo real entre MainActivity, FloatingBubbleService y AccessibilityService.
+ * Repositorio reactivo respaldado por SharedPreferences para persistir configuraciones
+ * de ambos perfiles y compartir estado en tiempo real entre MainActivity, FloatingBubbleService
+ * e InDriverAccessibilityService.
  */
 object BotConfig {
 
+    /** Cambia aquí el botón de minutos por defecto (valores válidos: 3, 5 o 7). */
+    const val DEFAULT_RAPID_TARGET_MINUTES = 5
+    const val DEFAULT_RAPID_LOCKOUT_MS = 30_000L
+    val ALLOWED_RAPID_MINUTES = setOf(3, 5, 7)
+
     private const val PREFS_NAME = "indriver_radar_bot_prefs"
+    private const val KEY_ACTIVE_PROFILE = "active_profile"
     private const val KEY_MAX_PICKUP_METERS = "max_pickup_meters"
     private const val KEY_MIN_TRIP_METERS = "min_trip_meters"
     private const val KEY_MAX_TRIP_METERS = "max_trip_meters"
@@ -35,6 +72,18 @@ object BotConfig {
     private const val KEY_MIN_DELAY_MS = "min_delay_ms"
     private const val KEY_MAX_DELAY_MS = "max_delay_ms"
     private const val KEY_BOT_ENABLED = "bot_enabled"
+
+    private const val KEY_RAPID_TARGET_PACKAGE = "rapid_target_package"
+    private const val KEY_RAPID_TRIGGER_TEXT = "rapid_trigger_text"
+    private const val KEY_RAPID_TRIGGER_VIEW_ID = "rapid_trigger_view_id"
+    private const val KEY_RAPID_DIRECT_COORDINATE_MODE = "rapid_direct_coordinate_mode"
+    private const val KEY_RAPID_TAP_X = "rapid_tap_x"
+    private const val KEY_RAPID_TAP_Y = "rapid_tap_y"
+    private const val KEY_RAPID_GESTURE_DURATION_MS = "rapid_gesture_duration_ms"
+    private const val KEY_RAPID_COOLDOWN_MS = "rapid_cooldown_ms"
+    private const val KEY_RAPID_TARGET_MINUTES = "rapid_target_minutes"
+    private const val KEY_RAPID_LOCKOUT_COOLDOWN_MS = "rapid_lockout_cooldown_ms"
+    private const val KEY_RAPID_ENABLE_OPTIONAL_FILTERS = "rapid_enable_optional_filters"
 
     private val _settingsFlow = MutableStateFlow(BotSettings())
     val settingsFlow: StateFlow<BotSettings> = _settingsFlow.asStateFlow()
@@ -71,16 +120,31 @@ object BotConfig {
     }
 
     fun saveSettings(context: Context, settings: BotSettings) {
+        val safeMinTrip = settings.minTripMeters.coerceAtLeast(1)
+        val safeMinRate = settings.minRatePerKm.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+        val safeMaxRate = settings.maxRatePerKm.takeIf { it.isFinite() }?.coerceAtLeast(safeMinRate) ?: safeMinRate
+        val safeMinDelay = settings.minDelayMs.coerceAtLeast(0L)
+
         val normalized = settings.copy(
             maxPickupMeters = settings.maxPickupMeters.coerceAtLeast(0),
-            minTripMeters = settings.minTripMeters.coerceAtLeast(1),
-            maxTripMeters = settings.maxTripMeters.coerceAtLeast(settings.minTripMeters.coerceAtLeast(1)),
-            minRatePerKm = settings.minRatePerKm.coerceAtLeast(0.0),
-            maxRatePerKm = settings.maxRatePerKm.coerceAtLeast(settings.minRatePerKm.coerceAtLeast(0.0)),
-            minDelayMs = settings.minDelayMs.coerceAtLeast(0L),
-            maxDelayMs = settings.maxDelayMs.coerceAtLeast(settings.minDelayMs.coerceAtLeast(0L)),
+            minTripMeters = safeMinTrip,
+            maxTripMeters = settings.maxTripMeters.coerceAtLeast(safeMinTrip),
+            minRatePerKm = safeMinRate,
+            maxRatePerKm = safeMaxRate,
+            minDelayMs = safeMinDelay,
+            maxDelayMs = settings.maxDelayMs.coerceAtLeast(safeMinDelay),
+            rapidTargetPackage = settings.rapidTargetPackage.trim(),
+            rapidTriggerText = settings.rapidTriggerText.trim(),
+            rapidTriggerViewId = settings.rapidTriggerViewId.trim(),
+            rapidTapX = settings.rapidTapX.coerceAtLeast(0),
+            rapidTapY = settings.rapidTapY.coerceAtLeast(0),
+            rapidGestureDurationMs = settings.rapidGestureDurationMs.coerceIn(1L, 50L),
+            rapidCooldownMs = settings.rapidCooldownMs.coerceAtLeast(250L),
+            rapidTargetMinutes = normalizeTargetMinutes(settings.rapidTargetMinutes),
+            rapidLockoutCooldownMs = settings.rapidLockoutCooldownMs.coerceAtLeast(5000L),
         )
         prefs(context).edit()
+            .putString(KEY_ACTIVE_PROFILE, normalized.activeProfile.storageValue)
             .putInt(KEY_MAX_PICKUP_METERS, normalized.maxPickupMeters)
             .putInt(KEY_MIN_TRIP_METERS, normalized.minTripMeters)
             .putInt(KEY_MAX_TRIP_METERS, normalized.maxTripMeters)
@@ -89,10 +153,27 @@ object BotConfig {
             .putLong(KEY_MIN_DELAY_MS, normalized.minDelayMs)
             .putLong(KEY_MAX_DELAY_MS, normalized.maxDelayMs)
             .putBoolean(KEY_BOT_ENABLED, normalized.botEnabled)
+            .putString(KEY_RAPID_TARGET_PACKAGE, normalized.rapidTargetPackage)
+            .putString(KEY_RAPID_TRIGGER_TEXT, normalized.rapidTriggerText)
+            .putString(KEY_RAPID_TRIGGER_VIEW_ID, normalized.rapidTriggerViewId)
+            .putBoolean(KEY_RAPID_DIRECT_COORDINATE_MODE, normalized.rapidDirectCoordinateMode)
+            .putInt(KEY_RAPID_TAP_X, normalized.rapidTapX)
+            .putInt(KEY_RAPID_TAP_Y, normalized.rapidTapY)
+            .putLong(KEY_RAPID_GESTURE_DURATION_MS, normalized.rapidGestureDurationMs)
+            .putLong(KEY_RAPID_COOLDOWN_MS, normalized.rapidCooldownMs)
+            .putInt(KEY_RAPID_TARGET_MINUTES, normalized.rapidTargetMinutes)
+            .putLong(KEY_RAPID_LOCKOUT_COOLDOWN_MS, normalized.rapidLockoutCooldownMs)
+            .putBoolean(KEY_RAPID_ENABLE_OPTIONAL_FILTERS, normalized.rapidEnableOptionalFilters)
             .apply()
 
         initialized = true
         _settingsFlow.value = normalized
+    }
+
+    fun setActiveProfile(context: Context, profile: BotProfile) {
+        val current = getSettings(context)
+        if (current.activeProfile == profile) return
+        saveSettings(context, current.copy(activeProfile = profile))
     }
 
     fun setBotEnabled(context: Context, enabled: Boolean) {
@@ -122,6 +203,9 @@ object BotConfig {
     private fun readFromPrefs(sp: SharedPreferences): BotSettings {
         val defaults = BotSettings()
         return BotSettings(
+            activeProfile = BotProfile.fromStorage(
+                sp.getString(KEY_ACTIVE_PROFILE, defaults.activeProfile.storageValue)
+            ),
             maxPickupMeters = sp.getInt(KEY_MAX_PICKUP_METERS, defaults.maxPickupMeters),
             minTripMeters = sp.getInt(KEY_MIN_TRIP_METERS, defaults.minTripMeters),
             maxTripMeters = sp.getInt(KEY_MAX_TRIP_METERS, defaults.maxTripMeters),
@@ -130,6 +214,35 @@ object BotConfig {
             minDelayMs = sp.getLong(KEY_MIN_DELAY_MS, defaults.minDelayMs),
             maxDelayMs = sp.getLong(KEY_MAX_DELAY_MS, defaults.maxDelayMs),
             botEnabled = sp.getBoolean(KEY_BOT_ENABLED, defaults.botEnabled),
+            rapidTargetPackage = sp.getString(KEY_RAPID_TARGET_PACKAGE, defaults.rapidTargetPackage).orEmpty(),
+            rapidTriggerText = sp.getString(KEY_RAPID_TRIGGER_TEXT, defaults.rapidTriggerText).orEmpty(),
+            rapidTriggerViewId = sp.getString(KEY_RAPID_TRIGGER_VIEW_ID, defaults.rapidTriggerViewId).orEmpty(),
+            rapidDirectCoordinateMode = sp.getBoolean(
+                KEY_RAPID_DIRECT_COORDINATE_MODE,
+                defaults.rapidDirectCoordinateMode
+            ),
+            rapidTapX = sp.getInt(KEY_RAPID_TAP_X, defaults.rapidTapX),
+            rapidTapY = sp.getInt(KEY_RAPID_TAP_Y, defaults.rapidTapY),
+            rapidGestureDurationMs = sp.getLong(
+                KEY_RAPID_GESTURE_DURATION_MS,
+                defaults.rapidGestureDurationMs
+            ),
+            rapidCooldownMs = sp.getLong(KEY_RAPID_COOLDOWN_MS, defaults.rapidCooldownMs),
+            rapidTargetMinutes = normalizeTargetMinutes(
+                sp.getInt(KEY_RAPID_TARGET_MINUTES, defaults.rapidTargetMinutes)
+            ),
+            rapidLockoutCooldownMs = sp.getLong(
+                KEY_RAPID_LOCKOUT_COOLDOWN_MS,
+                defaults.rapidLockoutCooldownMs
+            ),
+            rapidEnableOptionalFilters = sp.getBoolean(
+                KEY_RAPID_ENABLE_OPTIONAL_FILTERS,
+                defaults.rapidEnableOptionalFilters
+            ),
         )
+    }
+
+    fun normalizeTargetMinutes(minutes: Int): Int {
+        return if (minutes in ALLOWED_RAPID_MINUTES) minutes else DEFAULT_RAPID_TARGET_MINUTES
     }
 }

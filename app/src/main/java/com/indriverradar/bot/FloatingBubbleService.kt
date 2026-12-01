@@ -50,6 +50,7 @@ class FloatingBubbleService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
 
     private var btnToggle: Button? = null
+    private var tvTitle: TextView? = null
     private var tvCounter: TextView? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -60,8 +61,10 @@ class FloatingBubbleService : Service() {
         super.onCreate()
         BotConfig.init(this)
         createNotificationChannel()
+        val initialSettings = BotConfig.getSettings(this)
         startForegroundWithType(
-            botEnabled = BotConfig.getSettings(this).botEnabled,
+            profile = initialSettings.activeProfile,
+            botEnabled = initialSettings.botEnabled,
             acceptedCount = BotConfig.acceptedCountFlow.value
         )
 
@@ -83,10 +86,10 @@ class FloatingBubbleService : Service() {
                 BotConfig.settingsFlow,
                 BotConfig.acceptedCountFlow
             ) { settings, acceptedCount ->
-                settings.botEnabled to acceptedCount
-            }.collect { (enabled, count) ->
-                updateBubbleUi(enabled, count)
-                updateNotification(enabled, count)
+                Triple(settings.activeProfile, settings.botEnabled, acceptedCount)
+            }.collect { (profile, enabled, count) ->
+                updateBubbleUi(profile, enabled, count)
+                updateNotification(profile, enabled, count)
             }
         }
     }
@@ -123,6 +126,7 @@ class FloatingBubbleService : Service() {
         val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_floating_bubble, null)
 
         btnToggle = view.findViewById(R.id.btnBubbleToggle)
+        tvTitle = view.findViewById(R.id.tvBubbleTitle)
         tvCounter = view.findViewById(R.id.tvBubbleCounter)
         val btnClose = view.findViewById<ImageButton>(R.id.btnBubbleClose)
 
@@ -205,7 +209,11 @@ class FloatingBubbleService : Service() {
         }
 
         val currentSettings = BotConfig.getSettings(this)
-        updateBubbleUi(currentSettings.botEnabled, BotConfig.acceptedCountFlow.value)
+        updateBubbleUi(
+            currentSettings.activeProfile,
+            currentSettings.botEnabled,
+            BotConfig.acceptedCountFlow.value
+        )
 
         try {
             windowManager?.addView(view, params)
@@ -232,24 +240,33 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun updateBubbleUi(enabled: Boolean, acceptedCount: Int) {
+    private fun updateBubbleUi(profile: BotProfile, enabled: Boolean, acceptedCount: Int) {
         val button = btnToggle ?: return
+        val title = tvTitle
         val counter = tvCounter ?: return
 
+        val isRapid = profile == BotProfile.RAPID_FIRE
+        title?.text = getString(
+            if (isRapid) R.string.bubble_title_rapid else R.string.bubble_title_indriver
+        )
+
         if (enabled) {
-            button.text = getString(R.string.bubble_on)
+            button.text = getString(if (isRapid) R.string.bubble_armed else R.string.bubble_on)
             val green = ContextCompat.getColor(this, R.color.status_on_green)
             button.backgroundTintList = ColorStateList.valueOf(green)
         } else {
-            button.text = getString(R.string.bubble_off)
+            button.text = getString(if (isRapid) R.string.bubble_paused else R.string.bubble_off)
             val red = ContextCompat.getColor(this, R.color.status_off_red)
             button.backgroundTintList = ColorStateList.valueOf(red)
         }
-        counter.text = getString(R.string.bubble_counter_format, acceptedCount)
+        counter.text = getString(
+            if (isRapid) R.string.bubble_shots_format else R.string.bubble_counter_format,
+            acceptedCount
+        )
     }
 
-    private fun startForegroundWithType(botEnabled: Boolean, acceptedCount: Int) {
-        val notification = buildNotification(botEnabled, acceptedCount)
+    private fun startForegroundWithType(profile: BotProfile, botEnabled: Boolean, acceptedCount: Int) {
+        val notification = buildNotification(profile, botEnabled, acceptedCount)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -261,14 +278,14 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun updateNotification(botEnabled: Boolean, acceptedCount: Int) {
+    private fun updateNotification(profile: BotProfile, botEnabled: Boolean, acceptedCount: Int) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         runCatching {
-            manager.notify(NOTIFICATION_ID, buildNotification(botEnabled, acceptedCount))
+            manager.notify(NOTIFICATION_ID, buildNotification(profile, botEnabled, acceptedCount))
         }
     }
 
-    private fun buildNotification(botEnabled: Boolean, acceptedCount: Int): Notification {
+    private fun buildNotification(profile: BotProfile, botEnabled: Boolean, acceptedCount: Int): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -279,10 +296,15 @@ class FloatingBubbleService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val contentText = if (botEnabled) {
-            getString(R.string.notif_text_on, acceptedCount)
-        } else {
-            getString(R.string.notif_text_off, acceptedCount)
+        val contentText = when {
+            profile == BotProfile.RAPID_FIRE && botEnabled ->
+                getString(R.string.notif_text_rapid_armed, acceptedCount)
+            profile == BotProfile.RAPID_FIRE ->
+                getString(R.string.notif_text_rapid_paused, acceptedCount)
+            botEnabled ->
+                getString(R.string.notif_text_on, acceptedCount)
+            else ->
+                getString(R.string.notif_text_off, acceptedCount)
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)

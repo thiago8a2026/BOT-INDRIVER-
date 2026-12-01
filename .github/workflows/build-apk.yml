@@ -32,7 +32,11 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+          FIREBASE_APPLET_CONFIG_XML: ${{ secrets.FIREBASE_APPLET_CONFIG_XML }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
         run: |
+          set -euo pipefail
+
           if [ -s app/google-services.json ]; then
             echo "Using app/google-services.json from repository."
           else
@@ -45,11 +49,11 @@ jobs:
 
             if [ -n "$GS_PAYLOAD" ]; then
               mkdir -p app
-              TRIMMED_FIRST_CHAR=$(printf '%s' "$GS_PAYLOAD" | sed -e 's/^[[:space:]]*//' | cut -c1)
-              if [ "$TRIMMED_FIRST_CHAR" = "{" ]; then
+              FIRST_CHAR=$(printf '%s' "$GS_PAYLOAD" | tr -d '[:space:]' | cut -c1)
+              if [ "$FIRST_CHAR" = "{" ]; then
                 printf '%s\n' "$GS_PAYLOAD" > app/google-services.json
               else
-                printf '%s' "$GS_PAYLOAD" | base64 -d > app/google-services.json
+                printf '%s' "$GS_PAYLOAD" | tr -d '\r\n[:space:]' | base64 -d > app/google-services.json
               fi
               if [ ! -s app/google-services.json ] || ! python3 -c 'import json; json.load(open("app/google-services.json"))' >/dev/null 2>&1; then
                 echo "ERROR: Secret GOOGLE_SERVICES_JSON / FIREBASE_GOOGLE_SERVICES_JSON is not valid JSON." >&2
@@ -58,21 +62,41 @@ jobs:
               echo "Created app/google-services.json from GitHub Actions secret."
             else
               echo "ERROR: Missing app/google-services.json in repository." >&2
-              echo "Commit the file at app/google-services.json OR add one of these GitHub Actions Secrets (Settings -> Secrets and variables -> Actions):" >&2
-              echo "  - GOOGLE_SERVICES_JSON (full JSON or base64)" >&2
-              echo "  - FIREBASE_GOOGLE_SERVICES_JSON (full JSON or base64)" >&2
+              echo "Commit app/google-services.json OR configure one of these GitHub Actions Secrets (Settings -> Secrets and variables -> Actions):" >&2
+              echo "  - GOOGLE_SERVICES_JSON (raw JSON or Base64)" >&2
+              echo "  - FIREBASE_GOOGLE_SERVICES_JSON (raw JSON or Base64)" >&2
               exit 1
             fi
           fi
 
-          if [ ! -s app/src/main/res/values/firebase_applet_config.xml ]; then
-            echo "ERROR: Missing app/src/main/res/values/firebase_applet_config.xml in repository." >&2
+          if ! python3 -c 'import json; json.load(open("app/google-services.json"))' >/dev/null 2>&1; then
+            echo "ERROR: app/google-services.json exists but is not valid JSON." >&2
             exit 1
+          fi
+
+          if [ ! -s app/src/main/res/values/firebase_applet_config.xml ]; then
+            mkdir -p app/src/main/res/values
+            if [ -n "${FIREBASE_APPLET_CONFIG_XML:-}" ]; then
+              XML_FIRST_CHAR=$(printf '%s' "$FIREBASE_APPLET_CONFIG_XML" | tr -d '[:space:]' | cut -c1)
+              if [ "$XML_FIRST_CHAR" = "<" ]; then
+                printf '%s\n' "$FIREBASE_APPLET_CONFIG_XML" > app/src/main/res/values/firebase_applet_config.xml
+              else
+                printf '%s' "$FIREBASE_APPLET_CONFIG_XML" | tr -d '\r\n[:space:]' | base64 -d > app/src/main/res/values/firebase_applet_config.xml
+              fi
+              echo "Created app/src/main/res/values/firebase_applet_config.xml from secret."
+            elif [ -n "${FIRESTORE_DATABASE_ID:-}" ]; then
+              printf '<?xml version="1.0" encoding="utf-8" standalone="no"?>\n<resources>\n    <string name="firestore_database_id" translatable="false">%s</string>\n</resources>\n' "$FIRESTORE_DATABASE_ID" > app/src/main/res/values/firebase_applet_config.xml
+              echo "Generated app/src/main/res/values/firebase_applet_config.xml from FIRESTORE_DATABASE_ID secret."
+            else
+              echo "ERROR: Missing app/src/main/res/values/firebase_applet_config.xml in repository." >&2
+              echo "Commit app/src/main/res/values/firebase_applet_config.xml OR configure FIRESTORE_DATABASE_ID / FIREBASE_APPLET_CONFIG_XML secret." >&2
+              exit 1
+            fi
           fi
 
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
+              tr -d '\r\n[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
             else
               keytool -genkey -v -keystore debug.keystore \
                 -storepass android -alias androiddebugkey -keypass android \

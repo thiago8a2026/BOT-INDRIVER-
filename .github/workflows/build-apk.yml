@@ -29,15 +29,47 @@ jobs:
           packages: platform-tools
 
       - name: Verify Firebase config and debug keystore
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ]; then
-            echo "ERROR: Missing app/google-services.json in repository." >&2
-            exit 1
+          if [ -s app/google-services.json ]; then
+            echo "Using app/google-services.json from repository."
+          else
+            GS_PAYLOAD=""
+            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+              GS_PAYLOAD="$GOOGLE_SERVICES_JSON"
+            elif [ -n "${FIREBASE_GOOGLE_SERVICES_JSON:-}" ]; then
+              GS_PAYLOAD="$FIREBASE_GOOGLE_SERVICES_JSON"
+            fi
+
+            if [ -n "$GS_PAYLOAD" ]; then
+              mkdir -p app
+              TRIMMED_FIRST_CHAR=$(printf '%s' "$GS_PAYLOAD" | sed -e 's/^[[:space:]]*//' | cut -c1)
+              if [ "$TRIMMED_FIRST_CHAR" = "{" ]; then
+                printf '%s\n' "$GS_PAYLOAD" > app/google-services.json
+              else
+                printf '%s' "$GS_PAYLOAD" | base64 -d > app/google-services.json
+              fi
+              if [ ! -s app/google-services.json ] || ! python3 -c 'import json; json.load(open("app/google-services.json"))' >/dev/null 2>&1; then
+                echo "ERROR: Secret GOOGLE_SERVICES_JSON / FIREBASE_GOOGLE_SERVICES_JSON is not valid JSON." >&2
+                exit 1
+              fi
+              echo "Created app/google-services.json from GitHub Actions secret."
+            else
+              echo "ERROR: Missing app/google-services.json in repository." >&2
+              echo "Commit the file at app/google-services.json OR add one of these GitHub Actions Secrets (Settings -> Secrets and variables -> Actions):" >&2
+              echo "  - GOOGLE_SERVICES_JSON (full JSON or base64)" >&2
+              echo "  - FIREBASE_GOOGLE_SERVICES_JSON (full JSON or base64)" >&2
+              exit 1
+            fi
           fi
-          if [ ! -f app/src/main/res/values/firebase_applet_config.xml ]; then
+
+          if [ ! -s app/src/main/res/values/firebase_applet_config.xml ]; then
             echo "ERROR: Missing app/src/main/res/values/firebase_applet_config.xml in repository." >&2
             exit 1
           fi
+
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
@@ -56,6 +88,10 @@ jobs:
           gradle-version: "9.3.1"
 
       - name: Build APK
+        env:
+          KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           GRADLE_BIN="gradle"
           if ! command -v gradle >/dev/null 2>&1 && [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then

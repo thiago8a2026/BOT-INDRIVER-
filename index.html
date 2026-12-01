@@ -578,7 +578,7 @@
     // =========================================================================
     // 2. ENLACE DE DESCARGA DEL APK (GitHub Releases o URL directa del .apk)
     // =========================================================================
-    const APK_DOWNLOAD_URL = "PEGA_AQUI_TU_ENLACE_APK";
+    const APK_DOWNLOAD_URL = "https://github.com/thiago8a2026/BOT-INDRIVER-/releases/download/V1.0.0/ANTHI-V1.0.0.apk";
 
     // Referencias del DOM
     const loadingView = document.getElementById("loadingView");
@@ -598,7 +598,11 @@
 
     btnDownloadApk.href = APK_DOWNLOAD_URL;
     btnDownloadApk.addEventListener("click", (event) => {
-      if (!APK_DOWNLOAD_URL || APK_DOWNLOAD_URL === "PEGA_AQUI_TU_ENLACE_APK") {
+      if (
+        !APK_DOWNLOAD_URL ||
+        APK_DOWNLOAD_URL === "PEGA_AQUI_TU_ENLACE_APK" ||
+        APK_DOWNLOAD_URL === "PASTE_YOUR_APK_URL_HERE"
+      ) {
         event.preventDefault();
         showError("Configura primero la constante APK_DOWNLOAD_URL en index.html con el enlace real del APK.");
       }

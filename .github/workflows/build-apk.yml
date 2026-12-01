@@ -2,14 +2,15 @@ name: Build Android Debug APK
 
 on:
   push:
-    branches: [ "main", "master" ]
-  pull_request:
-    branches: [ "main", "master" ]
+    branches: [ "main" ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    name: Assemble Debug APK
+    name: Assemble APK & Publish Release
     runs-on: ubuntu-latest
 
     steps:
@@ -41,14 +42,27 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Build Debug APK
+      - name: Build APK
         run: |
+          GRADLE_BIN="gradle"
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
+            GRADLE_BIN="./gradlew"
           fi
+
+          if [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ] && [ -f "${KEYSTORE_PATH:-my-upload-key.jks}" ]; then
+            "$GRADLE_BIN" assembleRelease --stacktrace
+          else
+            "$GRADLE_BIN" assembleDebug --stacktrace
+          fi
+
+          mkdir -p dist
+          APK_FILE=$(find app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            echo "No APK generated" >&2
+            exit 1
+          fi
+          cp "$APK_FILE" dist/ANTHI-V1.0.0.apk
 
       - name: Run Unit Tests
         run: |
@@ -59,9 +73,16 @@ jobs:
             gradle testDebugUnitTest --stacktrace
           fi
 
-      - name: Upload Debug APK Artifact
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: InDriverRadarBot-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: ANTHI-V1.0.0-apk
+          path: dist/ANTHI-V1.0.0.apk
           if-no-files-found: error
+
+      - name: Publish APK to Release V1.0.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: V1.0.0
+          name: V1.0.0
+          files: dist/ANTHI-V1.0.0.apk

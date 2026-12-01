@@ -2,6 +2,8 @@ package com.indriverradar.bot
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,8 +11,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.LayoutInflater
 import android.view.View
 import android.view.accessibility.AccessibilityManager
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -27,10 +31,13 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
 /**
@@ -77,6 +84,35 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnOverlaySettings: MaterialButton
     private lateinit var btnToggleBubble: MaterialButton
 
+    private lateinit var cardAuthGate: MaterialCardView
+    private lateinit var btnGoogleSignIn: MaterialButton
+    private lateinit var cardAccountSummary: MaterialCardView
+    private lateinit var tvSignedInEmail: TextView
+    private lateinit var tvLicenseBannerStatus: TextView
+    private lateinit var btnSignOut: MaterialButton
+    private lateinit var btnShowLicenseActivation: MaterialButton
+
+    private lateinit var cardLicenseActivation: MaterialCardView
+    private lateinit var tvLicenseGateMessage: TextView
+    private lateinit var etLicenseCode: TextInputEditText
+    private lateinit var btnActivateLicense: MaterialButton
+
+    private lateinit var cardAdminPanel: MaterialCardView
+    private lateinit var chipGroupAdminDuration: ChipGroup
+    private lateinit var etAdminCodeNote: TextInputEditText
+    private lateinit var btnAdminGenerateCode: MaterialButton
+    private lateinit var layoutLastGeneratedCode: LinearLayout
+    private lateinit var tvLastGeneratedCode: TextView
+    private lateinit var btnAdminCopyLastCode: MaterialButton
+    private lateinit var tvAdminEmptyCodes: TextView
+    private lateinit var adminCodesContainer: LinearLayout
+    private lateinit var layoutBotWorkspace: LinearLayout
+
+    private lateinit var licenseRepository: LicenseRepository
+    private var adminCodesObserverJob: Job? = null
+    private var manualLicenseSwitchOpen = false
+    private var lastGeneratedCodeText: String = ""
+
     private var updatingSwitchProgrammatically = false
     private var updatingProfileProgrammatically = false
     private var pendingOpenTargetPicker = false
@@ -117,11 +153,20 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         BotConfig.init(this)
+        LicenseSessionGuard.ensureStarted(this)
+        licenseRepository = LicenseRepository(this)
+
         bindViews()
         setupEdgeToEdgeInsets()
         loadFieldsFromConfig(BotConfig.getSettings(this))
         setupListeners()
         observeReactiveState()
+
+        if (licenseRepository.currentUser() == null) {
+            lifecycleScope.launch {
+                licenseRepository.attemptAutoSignIn(this@MainActivity)
+            }
+        }
     }
 
     override fun onResume() {
@@ -130,6 +175,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        cardAuthGate = findViewById(R.id.cardAuthGate)
+        btnGoogleSignIn = findViewById(R.id.btnGoogleSignIn)
+        cardAccountSummary = findViewById(R.id.cardAccountSummary)
+        tvSignedInEmail = findViewById(R.id.tvSignedInEmail)
+        tvLicenseBannerStatus = findViewById(R.id.tvLicenseBannerStatus)
+        btnSignOut = findViewById(R.id.btnSignOut)
+        btnShowLicenseActivation = findViewById(R.id.btnShowLicenseActivation)
+
+        cardLicenseActivation = findViewById(R.id.cardLicenseActivation)
+        tvLicenseGateMessage = findViewById(R.id.tvLicenseGateMessage)
+        etLicenseCode = findViewById(R.id.etLicenseCode)
+        btnActivateLicense = findViewById(R.id.btnActivateLicense)
+
+        cardAdminPanel = findViewById(R.id.cardAdminPanel)
+        chipGroupAdminDuration = findViewById(R.id.chipGroupAdminDuration)
+        etAdminCodeNote = findViewById(R.id.etAdminCodeNote)
+        btnAdminGenerateCode = findViewById(R.id.btnAdminGenerateCode)
+        layoutLastGeneratedCode = findViewById(R.id.layoutLastGeneratedCode)
+        tvLastGeneratedCode = findViewById(R.id.tvLastGeneratedCode)
+        btnAdminCopyLastCode = findViewById(R.id.btnAdminCopyLastCode)
+        tvAdminEmptyCodes = findViewById(R.id.tvAdminEmptyCodes)
+        adminCodesContainer = findViewById(R.id.adminCodesContainer)
+        layoutBotWorkspace = findViewById(R.id.layoutBotWorkspace)
+
         tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)
         tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
         tvAcceptedCount = findViewById(R.id.tvAcceptedCount)
@@ -228,8 +297,100 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
+        btnGoogleSignIn.setOnClickListener {
+            lifecycleScope.launch {
+                btnGoogleSignIn.isEnabled = false
+                val result = licenseRepository.signInWithGoogle(this@MainActivity)
+                btnGoogleSignIn.isEnabled = true
+                result.onFailure { err ->
+                    Toast.makeText(
+                        this@MainActivity,
+                        "No se pudo iniciar sesión: ${err.localizedMessage ?: "error de Google"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
+        btnSignOut.setOnClickListener {
+            lifecycleScope.launch {
+                adminCodesObserverJob?.cancel()
+                adminCodesObserverJob = null
+                manualLicenseSwitchOpen = false
+                BotConfig.setBotEnabled(this@MainActivity, false)
+                stopService(Intent(this@MainActivity, FloatingBubbleService::class.java))
+                licenseRepository.signOut(this@MainActivity)
+                Toast.makeText(this@MainActivity, "Sesión cerrada.", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnShowLicenseActivation.setOnClickListener {
+            manualLicenseSwitchOpen = !manualLicenseSwitchOpen
+            renderLicensingUi(LicenseSessionGuard.evaluationFlow.value)
+        }
+
+        btnActivateLicense.setOnClickListener {
+            val rawCode = etLicenseCode.text?.toString().orEmpty()
+            lifecycleScope.launch {
+                btnActivateLicense.isEnabled = false
+                val result = licenseRepository.activateLicenseCode(rawCode)
+                btnActivateLicense.isEnabled = true
+                result.onSuccess { record ->
+                    manualLicenseSwitchOpen = false
+                    etLicenseCode.setText("")
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Licencia activada: ${record.code} (${record.durationLabel})",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }.onFailure { err ->
+                    Toast.makeText(
+                        this@MainActivity,
+                        err.localizedMessage ?: "No se pudo activar el código.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
+        btnAdminGenerateCode.setOnClickListener {
+            val selectedDuration = selectedAdminDuration()
+            val note = etAdminCodeNote.text?.toString().orEmpty()
+            lifecycleScope.launch {
+                btnAdminGenerateCode.isEnabled = false
+                val result = licenseRepository.createLicenseCode(selectedDuration, note)
+                btnAdminGenerateCode.isEnabled = true
+                result.onSuccess { record ->
+                    lastGeneratedCodeText = record.code
+                    tvLastGeneratedCode.text = "${record.code} (${record.durationLabel})"
+                    layoutLastGeneratedCode.visibility = View.VISIBLE
+                    etAdminCodeNote.setText("")
+                    copyTextToClipboard(record.code, "Código generado y copiado: ${record.code}")
+                }.onFailure { err ->
+                    Toast.makeText(
+                        this@MainActivity,
+                        err.localizedMessage ?: "No se pudo generar el código.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
+        btnAdminCopyLastCode.setOnClickListener {
+            if (lastGeneratedCodeText.isNotBlank()) {
+                copyTextToClipboard(lastGeneratedCodeText, "Código copiado: $lastGeneratedCodeText")
+            }
+        }
+
         switchBotEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (!updatingSwitchProgrammatically) {
+                if (isChecked && !LicenseSessionGuard.isOperationAuthorized()) {
+                    updatingSwitchProgrammatically = true
+                    switchBotEnabled.isChecked = false
+                    updatingSwitchProgrammatically = false
+                    Toast.makeText(this, "Licencia activa requerida.", Toast.LENGTH_SHORT).show()
+                    return@setOnCheckedChangeListener
+                }
                 BotConfig.setBotEnabled(this, isChecked)
             }
         }
@@ -283,6 +444,39 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
+                    licenseRepository.observeAuthUser().collect { user ->
+                        val isAdmin = user != null &&
+                            LicenseValidator.isAdminEmail(user.email, user.isEmailVerified)
+                        if (user == null) {
+                            cardAuthGate.visibility = View.VISIBLE
+                            cardAccountSummary.visibility = View.GONE
+                            cardAdminPanel.visibility = View.GONE
+                            adminCodesObserverJob?.cancel()
+                            adminCodesObserverJob = null
+                            adminCodesContainer.removeAllViews()
+                        } else {
+                            cardAuthGate.visibility = View.GONE
+                            cardAccountSummary.visibility = View.VISIBLE
+                            tvSignedInEmail.text = user.email ?: user.displayName ?: "Cuenta Google"
+                            if (isAdmin) {
+                                cardAdminPanel.visibility = View.VISIBLE
+                                startObservingAdminCodes()
+                            } else {
+                                cardAdminPanel.visibility = View.GONE
+                                adminCodesObserverJob?.cancel()
+                                adminCodesObserverJob = null
+                                adminCodesContainer.removeAllViews()
+                            }
+                        }
+                        renderLicensingUi(LicenseSessionGuard.evaluationFlow.value)
+                    }
+                }
+                launch {
+                    LicenseSessionGuard.evaluationFlow.collect { eval ->
+                        renderLicensingUi(eval)
+                    }
+                }
+                launch {
                     BotConfig.settingsFlow.collect { settings ->
                         if (switchBotEnabled.isChecked != settings.botEnabled) {
                             updatingSwitchProgrammatically = true
@@ -329,6 +523,194 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun startObservingAdminCodes() {
+        if (adminCodesObserverJob?.isActive == true) return
+        adminCodesObserverJob = lifecycleScope.launch {
+            licenseRepository.observeAllLicensesForAdmin()
+                .catch { err ->
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Error cargando códigos admin: ${err.localizedMessage ?: "sin permisos"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                .collect { records ->
+                    renderAdminCodesList(records)
+                }
+        }
+    }
+
+    private fun renderLicensingUi(eval: LicenseEvaluationResult) {
+        val user = licenseRepository.currentUser()
+        if (user == null || eval.state == EffectiveLicenseState.UNAUTHENTICATED) {
+            cardAuthGate.visibility = View.VISIBLE
+            cardAccountSummary.visibility = View.GONE
+            cardLicenseActivation.visibility = View.GONE
+            layoutBotWorkspace.visibility = View.GONE
+            btnShowLicenseActivation.visibility = View.GONE
+            return
+        }
+
+        cardAuthGate.visibility = View.GONE
+        cardAccountSummary.visibility = View.VISIBLE
+        tvLicenseBannerStatus.text = eval.message
+        tvLicenseBannerStatus.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (eval.authorized) R.color.status_on_green else R.color.status_off_red
+            )
+        )
+
+        if (eval.authorized) {
+            layoutBotWorkspace.visibility = View.VISIBLE
+            btnShowLicenseActivation.visibility =
+                if (eval.state == EffectiveLicenseState.ADMIN_BYPASS) View.GONE else View.VISIBLE
+            cardLicenseActivation.visibility =
+                if (manualLicenseSwitchOpen && eval.state != EffectiveLicenseState.ADMIN_BYPASS) {
+                    View.VISIBLE
+                } else {
+                    View.GONE
+                }
+        } else {
+            layoutBotWorkspace.visibility = View.GONE
+            btnShowLicenseActivation.visibility = View.GONE
+            cardLicenseActivation.visibility = View.VISIBLE
+            tvLicenseGateMessage.text = "${eval.message}\n\n${getString(R.string.license_gate_desc)}"
+        }
+    }
+
+    private fun renderAdminCodesList(records: List<LicenseRecord>) {
+        adminCodesContainer.removeAllViews()
+        if (records.isEmpty()) {
+            tvAdminEmptyCodes.visibility = View.VISIBLE
+            return
+        }
+        tvAdminEmptyCodes.visibility = View.GONE
+
+        val inflater = LayoutInflater.from(this)
+        val now = System.currentTimeMillis()
+        for (record in records) {
+            val itemView = inflater.inflate(R.layout.item_admin_license_code, adminCodesContainer, false)
+            val tvCode = itemView.findViewById<TextView>(R.id.tvItemCode)
+            val tvBadge = itemView.findViewById<TextView>(R.id.tvItemStatusBadge)
+            val tvMeta = itemView.findViewById<TextView>(R.id.tvItemMeta)
+            val tvBinding = itemView.findViewById<TextView>(R.id.tvItemBinding)
+
+            val btnCopy = itemView.findViewById<MaterialButton>(R.id.btnItemCopy)
+            val btnActivate = itemView.findViewById<MaterialButton>(R.id.btnItemActivate)
+            val btnPause = itemView.findViewById<MaterialButton>(R.id.btnItemPause)
+            val btnExtend = itemView.findViewById<MaterialButton>(R.id.btnItemExtend)
+            val btnRevoke = itemView.findViewById<MaterialButton>(R.id.btnItemRevoke)
+            val btnUnbind = itemView.findViewById<MaterialButton>(R.id.btnItemUnbind)
+
+            val displayStatus = LicenseValidator.deriveAdminDisplayStatus(record, now)
+            tvCode.text = record.code
+            tvBadge.text = displayStatus.uppercase()
+            val badgeColor = when {
+                displayStatus.startsWith("Activo") || displayStatus.startsWith("Usado") -> R.color.status_on_green
+                displayStatus == "Pausado" -> R.color.status_warn_amber
+                else -> R.color.status_off_red
+            }
+            tvBadge.setTextColor(ContextCompat.getColor(this, badgeColor))
+
+            val expiryText = if (record.durationEnum() == LicenseDuration.FOREVER) {
+                "Sin vencimiento"
+            } else {
+                record.expiresAtMillis()?.let { LicenseValidator.formatDateShort(it) } ?: "Inicia al activar"
+            }
+            tvMeta.text = "Vigencia: ${record.durationLabel} • Vence: $expiryText"
+
+            val boundInfo = buildString {
+                if (!record.boundEmail.isNullOrBlank()) {
+                    append("Usuario: ${record.boundEmail}")
+                } else {
+                    append("Sin usuario asignado")
+                }
+                if (!record.note.isNullOrBlank()) {
+                    append(" • Nota: ${record.note}")
+                }
+            }
+            tvBinding.text = boundInfo
+
+            btnUnbind.visibility = if (record.boundUserId.isNullOrBlank()) View.GONE else View.VISIBLE
+            btnActivate.isEnabled = record.statusEnum() != LicenseStatus.ACTIVE
+            btnPause.isEnabled = record.statusEnum() == LicenseStatus.ACTIVE
+            btnRevoke.isEnabled = record.statusEnum() != LicenseStatus.REVOKED
+
+            btnCopy.setOnClickListener {
+                copyTextToClipboard(record.code, "Código copiado: ${record.code}")
+            }
+            btnActivate.setOnClickListener {
+                runAdminMutation { licenseRepository.setLicenseStatus(record.code, LicenseStatus.ACTIVE) }
+            }
+            btnPause.setOnClickListener {
+                runAdminMutation { licenseRepository.setLicenseStatus(record.code, LicenseStatus.PAUSED) }
+            }
+            btnExtend.setOnClickListener {
+                showExtendDurationDialog(record)
+            }
+            btnRevoke.setOnClickListener {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Revocar código ${record.code}")
+                    .setMessage("Bloqueará inmediatamente al usuario que lo tenga activo.")
+                    .setPositiveButton("Revocar") { _, _ ->
+                        runAdminMutation {
+                            licenseRepository.setLicenseStatus(record.code, LicenseStatus.REVOKED)
+                        }
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+            btnUnbind.setOnClickListener {
+                runAdminMutation { licenseRepository.unbindLicenseDevice(record.code) }
+            }
+
+            adminCodesContainer.addView(itemView)
+        }
+    }
+
+    private fun showExtendDurationDialog(record: LicenseRecord) {
+        val durations = LicenseDuration.entries.toTypedArray()
+        val labels = durations.map { it.labelEs }.toTypedArray()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Extender ${record.code}")
+            .setItems(labels) { _, which ->
+                val chosen = durations[which]
+                runAdminMutation { licenseRepository.extendLicense(record, chosen) }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun runAdminMutation(block: suspend () -> Result<Unit>) {
+        lifecycleScope.launch {
+            val result = block()
+            result.onFailure { err ->
+                Toast.makeText(
+                    this@MainActivity,
+                    err.localizedMessage ?: "Error ejecutando acción administrativa.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun selectedAdminDuration(): LicenseDuration {
+        return when (chipGroupAdminDuration.checkedChipId) {
+            R.id.chipDuration1m -> LicenseDuration.ONE_MONTH
+            R.id.chipDuration3m -> LicenseDuration.THREE_MONTHS
+            R.id.chipDuration1y -> LicenseDuration.ONE_YEAR
+            R.id.chipDurationForever -> LicenseDuration.FOREVER
+            else -> LicenseDuration.SEVEN_DAYS
+        }
+    }
+
+    private fun copyTextToClipboard(text: String, toastMessage: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("ANTHI License Code", text))
+        Toast.makeText(this, toastMessage, Toast.LENGTH_SHORT).show()
     }
 
     private fun saveFormConfiguration() {
@@ -504,6 +886,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchBubbleWithChecks() {
+        if (!LicenseSessionGuard.isOperationAuthorized()) {
+            Toast.makeText(
+                this,
+                "Activa una licencia válida para iniciar la burbuja.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(
                 this,

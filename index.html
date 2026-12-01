@@ -400,6 +400,154 @@
       font-size: 0.82rem;
       padding-top: 6px;
     }
+
+    .license-notice {
+      margin-top: 14px;
+      margin-bottom: 16px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 184, 0, 0.45);
+      background: rgba(255, 184, 0, 0.09);
+      color: #ffe4a3;
+      font-size: 0.86rem;
+    }
+
+    .admin-card {
+      border-color: rgba(163, 255, 18, 0.45);
+    }
+
+    .admin-form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 10px;
+      margin-top: 14px;
+      margin-bottom: 14px;
+    }
+
+    @media (max-width: 720px) {
+      .admin-form-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .input-field, .select-field {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text);
+      font-size: 0.92rem;
+    }
+
+    .btn-inline {
+      width: auto;
+      padding: 10px 14px;
+      font-size: 0.84rem;
+    }
+
+    .btn-lime {
+      background: var(--lime);
+      color: var(--lime-dark);
+    }
+
+    .btn-outline {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-danger {
+      background: var(--red-bg);
+      color: #ffd4d4;
+      border: 1px solid rgba(255, 82, 82, 0.45);
+    }
+
+    .generated-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(163, 255, 18, 0.08);
+      border: 1px solid rgba(163, 255, 18, 0.35);
+      margin-bottom: 14px;
+    }
+
+    .code-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-weight: 800;
+      color: var(--lime);
+      font-size: 1rem;
+    }
+
+    .admin-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .codes-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .code-row {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .code-row-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .badge-active {
+      background: rgba(163, 255, 18, 0.14);
+      color: var(--lime);
+    }
+
+    .badge-paused {
+      background: rgba(255, 184, 0, 0.16);
+      color: var(--amber);
+    }
+
+    .badge-revoked {
+      background: var(--red-bg);
+      color: var(--red);
+    }
+
+    .code-meta {
+      font-size: 0.84rem;
+      color: var(--text-muted);
+    }
+
+    .code-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
   </style>
 </head>
 <body>
@@ -469,6 +617,10 @@
               Inicia sesión con tu cuenta de Google para desbloquear la descarga directa del archivo APK
               para Android.
             </p>
+            <div class="license-notice">
+              <strong>Importante:</strong> Descargar la APK no activa la aplicación. Para usar el bot deberás
+              iniciar sesión con Google dentro de la app e ingresar un código de licencia generado por el administrador.
+            </div>
           </div>
 
           <div>
@@ -498,6 +650,11 @@
                 <div id="userEmail" class="user-email">correo@ejemplo.com</div>
               </div>
             </div>
+
+            <div class="license-notice">
+              <strong>Activación obligatoria:</strong> Descargar la APK <strong>no activa</strong> la app.
+              Solicita un código único al administrador e ingrésalo al abrir la aplicación.
+            </div>
           </div>
 
           <div>
@@ -512,6 +669,73 @@
 
         <div id="errorBox" class="alert-box" role="alert"></div>
       </aside>
+    </section>
+
+    <!-- Panel Exclusivo de Administrador (visible solo para ADMIN_EMAIL) -->
+    <section id="adminPortalSection" class="card admin-card hidden" aria-live="polite">
+      <div class="code-row-top">
+        <div>
+          <h2 class="panel-title highlight">Superpoder de Administrador — Gestión de Licencias</h2>
+          <p class="panel-desc" style="margin-bottom: 0;">
+            Genera códigos únicos, cópialos y controla activación, pausa, extensión o revocación en tiempo real.
+          </p>
+        </div>
+        <span class="badge badge-active">ADMIN ÚNICO</span>
+      </div>
+
+      <div class="admin-form-grid">
+        <select id="adminDurationSelect" class="select-field" aria-label="Vigencia del código">
+          <option value="7d">7 días</option>
+          <option value="1m">1 mes</option>
+          <option value="3m">3 meses</option>
+          <option value="1y">1 año</option>
+          <option value="forever">Para siempre / Por siempre</option>
+        </select>
+        <input
+          id="adminCodeNote"
+          type="text"
+          maxlength="120"
+          class="input-field"
+          placeholder="Nota opcional (nombre o referencia del conductor)"
+        />
+        <button id="btnWebGenerateCode" type="button" class="btn btn-lime btn-inline">
+          Generar Código
+        </button>
+      </div>
+
+      <div id="webGeneratedBanner" class="generated-banner hidden">
+        <div>
+          <div class="code-meta">Último código generado:</div>
+          <div id="webLastGeneratedCode" class="code-mono"></div>
+        </div>
+        <button id="btnWebCopyLastCode" type="button" class="btn btn-outline btn-inline">
+          Copiar Código
+        </button>
+      </div>
+
+      <div class="admin-toolbar">
+        <strong>Códigos registrados</strong>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <label for="adminExtendDurationSelect" class="code-meta">Extender con:</label>
+          <select id="adminExtendDurationSelect" class="select-field" style="width:auto; padding:8px 12px;">
+            <option value="7d">+7 días</option>
+            <option value="1m">+1 mes</option>
+            <option value="3m">+3 meses</option>
+            <option value="1y">+1 año</option>
+            <option value="forever">Para siempre</option>
+          </select>
+          <select id="adminFilterSelect" class="select-field" style="width:auto; padding:8px 12px;">
+            <option value="all">Todos</option>
+            <option value="available">Activos (sin usar)</option>
+            <option value="used">Usados (activos)</option>
+            <option value="expired">Vencidos</option>
+            <option value="paused">Pausados</option>
+            <option value="revoked">Revocados</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="adminCodesList" class="codes-list"></div>
     </section>
 
     <section class="card">
@@ -561,6 +785,18 @@
       signOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      doc,
+      setDoc,
+      updateDoc,
+      onSnapshot,
+      query,
+      orderBy,
+      serverTimestamp,
+      Timestamp
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
     // =========================================================================
     // 1. CONFIGURACIÓN DE FIREBASE WEB ("Bot-Indriver-ANTHI", "BOT INDRIVER")
@@ -573,6 +809,20 @@
       messagingSenderId: "558183844323",
       appId: "1:558183844323:web:f2ed6cc52598d4039bf8d6",
       measurementId: "G-TKJX4XWGST"
+    };
+
+    // Base Firestore aprovisionada (debe coincidir con firebase_applet_config.xml)
+    const FIRESTORE_DATABASE_ID = "ai-studio-android-farepilo-c25b265a-7c0e-4b8f-a0c9-0b7af60c926c";
+
+    // ÚNICO MÁXIMO ADMINISTRADOR: modifica este correo si deseas cambiar la cuenta admin.
+    const ADMIN_EMAIL = "cm2026enero@gmail.com";
+
+    const DURATION_LABELS = {
+      "7d": "7 días",
+      "1m": "1 mes",
+      "3m": "3 meses",
+      "1y": "1 año",
+      "forever": "Para siempre"
     };
 
     // =========================================================================
@@ -595,6 +845,21 @@
     const userName = document.getElementById("userName");
     const userEmail = document.getElementById("userEmail");
     const errorBox = document.getElementById("errorBox");
+
+    const adminPortalSection = document.getElementById("adminPortalSection");
+    const adminDurationSelect = document.getElementById("adminDurationSelect");
+    const adminExtendDurationSelect = document.getElementById("adminExtendDurationSelect");
+    const adminFilterSelect = document.getElementById("adminFilterSelect");
+    const adminCodeNote = document.getElementById("adminCodeNote");
+    const btnWebGenerateCode = document.getElementById("btnWebGenerateCode");
+    const webGeneratedBanner = document.getElementById("webGeneratedBanner");
+    const webLastGeneratedCode = document.getElementById("webLastGeneratedCode");
+    const btnWebCopyLastCode = document.getElementById("btnWebCopyLastCode");
+    const adminCodesList = document.getElementById("adminCodesList");
+
+    let adminUnsubscribe = null;
+    let cachedLicenses = [];
+    let lastGeneratedCode = "";
 
     btnDownloadApk.href = APK_DOWNLOAD_URL;
     btnDownloadApk.addEventListener("click", (event) => {
@@ -624,6 +889,68 @@
         btnGoogleLabel.innerHTML = '<span class="spinner" aria-hidden="true"></span> Abriendo Google...';
       } else {
         btnGoogleLabel.textContent = "Continuar con Google";
+      }
+    }
+
+    function isAdminUser(user) {
+      return Boolean(
+        user &&
+        user.emailVerified &&
+        user.email &&
+        user.email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase()
+      );
+    }
+
+    function generateLicenseCode() {
+      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      const bytes = new Uint8Array(8);
+      crypto.getRandomValues(bytes);
+      let s1 = "";
+      let s2 = "";
+      for (let i = 0; i < 4; i++) s1 += alphabet[bytes[i] % alphabet.length];
+      for (let i = 4; i < 8; i++) s2 += alphabet[bytes[i] % alphabet.length];
+      return `ANT-${s1}-${s2}`;
+    }
+
+    function computeExtendedExpiryDate(currentExpiresAt, durationType) {
+      if (durationType === "forever") return null;
+      const nowMs = Date.now();
+      const existingMs = currentExpiresAt && typeof currentExpiresAt.toMillis === "function"
+        ? currentExpiresAt.toMillis()
+        : 0;
+      const anchor = new Date(Math.max(nowMs, existingMs));
+      if (durationType === "7d") anchor.setDate(anchor.getDate() + 7);
+      else if (durationType === "1m") anchor.setMonth(anchor.getMonth() + 1);
+      else if (durationType === "3m") anchor.setMonth(anchor.getMonth() + 3);
+      else if (durationType === "1y") anchor.setFullYear(anchor.getFullYear() + 1);
+      return anchor;
+    }
+
+    function classifyLicense(item) {
+      const nowMs = Date.now();
+      if (item.status === "revoked") return { key: "revoked", label: "Revocado", badgeClass: "badge-revoked" };
+      if (item.status === "paused") return { key: "paused", label: "Pausado", badgeClass: "badge-paused" };
+      const expMs = item.expiresAt && typeof item.expiresAt.toMillis === "function" ? item.expiresAt.toMillis() : null;
+      if (item.durationType !== "forever" && expMs !== null && nowMs >= expMs) {
+        return { key: "expired", label: "Vencido", badgeClass: "badge-revoked" };
+      }
+      if (item.boundUserId) {
+        return { key: "used", label: "Usado (Activo)", badgeClass: "badge-active" };
+      }
+      return { key: "available", label: "Activo (Disponible)", badgeClass: "badge-active" };
+    }
+
+    async function copyCode(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        authStatusText.textContent = `Copiado: ${text}`;
+        setTimeout(() => {
+          if (authStatusPill.classList.contains("authenticated")) {
+            authStatusText.textContent = "Sesión activa";
+          }
+        }, 2500);
+      } catch (_) {
+        showError(`No se pudo copiar automáticamente. Código: ${text}`);
       }
     }
 
@@ -663,10 +990,206 @@
     } else {
       const app = initializeApp(firebaseConfig);
       const auth = getAuth(app);
+      const db = getFirestore(app, FIRESTORE_DATABASE_ID);
       auth.languageCode = "es";
 
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: "select_account" });
+
+      function stopAdminListener() {
+        if (adminUnsubscribe) {
+          adminUnsubscribe();
+          adminUnsubscribe = null;
+        }
+        cachedLicenses = [];
+        adminCodesList.replaceChildren();
+      }
+
+      function renderAdminLicenses() {
+        adminCodesList.replaceChildren();
+        const filter = adminFilterSelect.value;
+        const filtered = cachedLicenses.filter((item) => {
+          if (filter === "all") return true;
+          return classifyLicense(item).key === filter;
+        });
+
+        if (filtered.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "code-meta";
+          empty.textContent = "No hay códigos para el filtro seleccionado.";
+          adminCodesList.appendChild(empty);
+          return;
+        }
+
+        for (const item of filtered) {
+          const info = classifyLicense(item);
+          const row = document.createElement("div");
+          row.className = "code-row";
+
+          const top = document.createElement("div");
+          top.className = "code-row-top";
+
+          const codeSpan = document.createElement("span");
+          codeSpan.className = "code-mono";
+          codeSpan.textContent = item.code;
+
+          const badge = document.createElement("span");
+          badge.className = `badge ${info.badgeClass}`;
+          badge.textContent = info.label;
+
+          top.appendChild(codeSpan);
+          top.appendChild(badge);
+          row.appendChild(top);
+
+          const expiryStr = item.durationType === "forever"
+            ? "Sin vencimiento"
+            : (item.expiresAt && typeof item.expiresAt.toDate === "function"
+              ? item.expiresAt.toDate().toLocaleString("es-CO")
+              : "Inicia al activar");
+
+          const meta = document.createElement("div");
+          meta.className = "code-meta";
+          meta.textContent = `Vigencia: ${item.durationLabel || DURATION_LABELS[item.durationType] || item.durationType} • Vence: ${expiryStr}`;
+          row.appendChild(meta);
+
+          const binding = document.createElement("div");
+          binding.className = "code-meta";
+          const ownerText = item.boundEmail ? `Usuario: ${item.boundEmail}` : "Sin usuario asignado";
+          const noteText = item.note ? ` • Nota: ${item.note}` : "";
+          binding.textContent = ownerText + noteText;
+          row.appendChild(binding);
+
+          const actions = document.createElement("div");
+          actions.className = "code-actions";
+
+          const mkBtn = (label, cls, onClick, disabled = false) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = `btn btn-inline ${cls}`;
+            b.textContent = label;
+            b.disabled = disabled;
+            b.addEventListener("click", onClick);
+            return b;
+          };
+
+          actions.appendChild(mkBtn("Copiar", "btn-outline", () => copyCode(item.code)));
+          actions.appendChild(
+            mkBtn("Activar", "btn-lime", async () => {
+              await updateDoc(doc(db, "licenses", item.code), {
+                status: "active",
+                updatedAt: serverTimestamp()
+              });
+            }, item.status === "active")
+          );
+          actions.appendChild(
+            mkBtn("Pausar", "btn-outline", async () => {
+              await updateDoc(doc(db, "licenses", item.code), {
+                status: "paused",
+                updatedAt: serverTimestamp()
+              });
+            }, item.status !== "active")
+          );
+          actions.appendChild(
+            mkBtn("Extender", "btn-outline", async () => {
+              const extDur = adminExtendDurationSelect.value;
+              const nextExp = computeExtendedExpiryDate(item.expiresAt, extDur);
+              const nextDurType = extDur === "forever"
+                ? "forever"
+                : (item.durationType === "forever" ? extDur : item.durationType);
+              await updateDoc(doc(db, "licenses", item.code), {
+                status: "active",
+                durationType: nextDurType,
+                durationLabel: DURATION_LABELS[nextDurType] || nextDurType,
+                expiresAt: nextExp ? Timestamp.fromDate(nextExp) : null,
+                updatedAt: serverTimestamp()
+              });
+            })
+          );
+          actions.appendChild(
+            mkBtn("Revocar", "btn-danger", async () => {
+              await updateDoc(doc(db, "licenses", item.code), {
+                status: "revoked",
+                updatedAt: serverTimestamp()
+              });
+            }, item.status === "revoked")
+          );
+          if (item.boundUserId) {
+            actions.appendChild(
+              mkBtn("Liberar dispositivo", "btn-outline", async () => {
+                await updateDoc(doc(db, "licenses", item.code), {
+                  boundUserId: null,
+                  boundEmail: null,
+                  boundDeviceId: null,
+                  updatedAt: serverTimestamp()
+                });
+              })
+            );
+          }
+
+          row.appendChild(actions);
+          adminCodesList.appendChild(row);
+        }
+      }
+
+      function startAdminListener() {
+        if (adminUnsubscribe) return;
+        const q = query(collection(db, "licenses"), orderBy("createdAt", "desc"));
+        adminUnsubscribe = onSnapshot(q, (snapshot) => {
+          cachedLicenses = snapshot.docs.map((d) => d.data());
+          renderAdminLicenses();
+        }, (err) => {
+          console.error("Error leyendo licencias:", err);
+          showError(`Error de Firestore Admin: ${err.message}`);
+        });
+      }
+
+      adminFilterSelect.addEventListener("change", renderAdminLicenses);
+
+      btnWebGenerateCode.addEventListener("click", async () => {
+        clearError();
+        if (!isAdminUser(auth.currentUser)) {
+          showError("Solo el administrador autorizado puede generar códigos.");
+          return;
+        }
+        btnWebGenerateCode.disabled = true;
+        try {
+          const durationType = adminDurationSelect.value;
+          const durationLabel = DURATION_LABELS[durationType] || "7 días";
+          const code = generateLicenseCode();
+          const note = adminCodeNote.value.trim().slice(0, 120);
+
+          await setDoc(doc(db, "licenses", code), {
+            code,
+            durationType,
+            durationLabel,
+            status: "active",
+            createdByEmail: ADMIN_EMAIL,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            activatedAt: null,
+            expiresAt: null,
+            boundUserId: null,
+            boundEmail: null,
+            boundDeviceId: null,
+            note
+          });
+
+          lastGeneratedCode = code;
+          webLastGeneratedCode.textContent = `${code} (${durationLabel})`;
+          webGeneratedBanner.classList.remove("hidden");
+          adminCodeNote.value = "";
+          await copyCode(code);
+        } catch (err) {
+          console.error("Error generando código:", err);
+          showError(`No se pudo generar el código: ${err.message}`);
+        } finally {
+          btnWebGenerateCode.disabled = false;
+        }
+      });
+
+      btnWebCopyLastCode.addEventListener("click", () => {
+        if (lastGeneratedCode) copyCode(lastGeneratedCode);
+      });
 
       getRedirectResult(auth).catch((error) => {
         console.error("Error en getRedirectResult:", error);
@@ -702,9 +1225,19 @@
             userAvatarFallback.classList.remove("hidden");
             userAvatarFallback.textContent = displayName.charAt(0).toUpperCase();
           }
+
+          if (isAdminUser(user)) {
+            adminPortalSection.classList.remove("hidden");
+            startAdminListener();
+          } else {
+            adminPortalSection.classList.add("hidden");
+            stopAdminListener();
+          }
         } else {
           loggedInView.classList.add("hidden");
           loggedOutView.classList.remove("hidden");
+          adminPortalSection.classList.add("hidden");
+          stopAdminListener();
 
           authStatusPill.classList.remove("authenticated");
           authStatusText.textContent = "Sin sesión";
@@ -747,6 +1280,7 @@
         clearError();
         btnSignOut.disabled = true;
         try {
+          stopAdminListener();
           await signOut(auth);
         } catch (error) {
           console.error("Error al cerrar sesión:", error);

@@ -64,6 +64,7 @@ class FloatingBubbleService : Service() {
     override fun onCreate() {
         super.onCreate()
         BotConfig.init(this)
+        LicenseSessionGuard.ensureStarted(this)
         createNotificationChannel()
         val initialSettings = BotConfig.getSettings(this)
         startForegroundWithType(
@@ -71,6 +72,17 @@ class FloatingBubbleService : Service() {
             botEnabled = initialSettings.botEnabled,
             acceptedCount = BotConfig.acceptedCountFlow.value
         )
+
+        if (!LicenseSessionGuard.isOperationAuthorized()) {
+            BotConfig.setBotEnabled(this, false)
+            Toast.makeText(
+                this,
+                "Licencia inactiva, vencida o revocada. Activa un código válido.",
+                Toast.LENGTH_LONG
+            ).show()
+            stopSelf()
+            return
+        }
 
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(
@@ -83,6 +95,21 @@ class FloatingBubbleService : Service() {
         }
 
         ensureBubbleOnMainThread()
+
+        // Observa bloqueo inmediato de licencia en segundo plano
+        serviceScope.launch {
+            LicenseSessionGuard.isAuthorizedFlow.collect { authorized ->
+                if (!authorized || !LicenseSessionGuard.isOperationAuthorized()) {
+                    BotConfig.setBotEnabled(this@FloatingBubbleService, false)
+                    Toast.makeText(
+                        this@FloatingBubbleService,
+                        "Licencia inactiva o revocada. Bot bloqueado.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    stopSelf()
+                }
+            }
+        }
 
         // Mantiene sincronizados ambos controles de la burbuja y la notificación con BotConfig
         serviceScope.launch {
@@ -99,6 +126,11 @@ class FloatingBubbleService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!LicenseSessionGuard.isOperationAuthorized()) {
+            BotConfig.setBotEnabled(this, false)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return START_NOT_STICKY

@@ -72,6 +72,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         serviceActive = true
         activeInstance = WeakReference(this)
         BotConfig.init(this)
+        LicenseSessionGuard.ensureStarted(this)
         Log.i(TAG, "InDriverAccessibilityService conectado")
     }
 
@@ -84,6 +85,13 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || !serviceActive) return
+
+        LicenseSessionGuard.ensureStarted(this)
+        if (!LicenseSessionGuard.isOperationAuthorized()) {
+            pendingClickJob?.cancel()
+            BotConfig.setBotEnabled(this, false)
+            return
+        }
 
         val settings = BotConfig.getSettings(this)
         if (!settings.botEnabled) return
@@ -651,6 +659,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         ): Boolean {
             val service = activeInstance?.get() ?: return false
             if (!service.serviceActive) return false
+            if (!LicenseSessionGuard.isOperationAuthorized()) return false
             return RapidFireEngine.dispatchUltraFastTap(
                 service = service,
                 x = x.toFloat(),

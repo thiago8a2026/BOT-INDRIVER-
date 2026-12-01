@@ -1,0 +1,152 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // ÚNICO MÁXIMO ADMINISTRADOR: modifica este correo si cambias la cuenta admin.
+    function isAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'cm2026enero@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDurationType(durationType) {
+      return durationType in ['7d', '1m', '3m', '1y', 'forever'];
+    }
+
+    function isValidLicenseStatus(status) {
+      return status in ['active', 'paused', 'revoked'];
+    }
+
+    function isValidLicenseDoc(data, codeId) {
+      return data.keys().hasOnly([
+          'code', 'durationType', 'durationLabel', 'status',
+          'createdByEmail', 'createdAt', 'updatedAt',
+          'activatedAt', 'expiresAt',
+          'boundUserId', 'boundEmail', 'boundDeviceId', 'note'
+        ])
+        && data.keys().hasAll([
+          'code', 'durationType', 'durationLabel', 'status',
+          'createdByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code == codeId
+        && data.code.matches('^[A-Z0-9-]{8,32}$')
+        && data.durationType is string && isValidDurationType(data.durationType)
+        && data.durationLabel is string && data.durationLabel.size() >= 2 && data.durationLabel.size() <= 40
+        && data.status is string && isValidLicenseStatus(data.status)
+        && data.createdByEmail is string && data.createdByEmail == 'cm2026enero@gmail.com'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('activatedAt' in data) || data.activatedAt == null || data.activatedAt is timestamp)
+        && (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp)
+        && (!('boundUserId' in data) || data.boundUserId == null || (data.boundUserId is string && data.boundUserId.size() > 0 && data.boundUserId.size() <= 128))
+        && (!('boundEmail' in data) || data.boundEmail == null || (data.boundEmail is string && data.boundEmail.size() <= 160))
+        && (!('boundDeviceId' in data) || data.boundDeviceId == null || (data.boundDeviceId is string && data.boundDeviceId.size() > 0 && data.boundDeviceId.size() <= 128))
+        && (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 120));
+    }
+
+    function isValidExpiryForDuration(durationType, expiresAt) {
+      return (durationType == 'forever' && expiresAt == null)
+        || (durationType == '7d' && expiresAt is timestamp && expiresAt > request.time && expiresAt <= request.time + duration.value(8, 'd'))
+        || (durationType == '1m' && expiresAt is timestamp && expiresAt > request.time && expiresAt <= request.time + duration.value(32, 'd'))
+        || (durationType == '3m' && expiresAt is timestamp && expiresAt > request.time && expiresAt <= request.time + duration.value(93, 'd'))
+        || (durationType == '1y' && expiresAt is timestamp && expiresAt > request.time && expiresAt <= request.time + duration.value(367, 'd'));
+    }
+
+    function isValidClaimOrRebind(codeId) {
+      let changed = incoming().diff(existing()).affectedKeys();
+      let isUnclaimed = !('boundUserId' in existing()) || existing().boundUserId == null;
+      let isSameUserSameOrNewDevice = ('boundUserId' in existing())
+        && existing().boundUserId == request.auth.uid
+        && (!('boundDeviceId' in existing()) || existing().boundDeviceId == null || existing().boundDeviceId == incoming().boundDeviceId);
+
+      return isVerifiedEmail()
+        && existing().status == 'active'
+        && isValidLicenseDoc(incoming(), codeId)
+        && incoming().code == existing().code
+        && incoming().durationType == existing().durationType
+        && incoming().durationLabel == existing().durationLabel
+        && incoming().status == 'active'
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+        && incoming().boundUserId == request.auth.uid
+        && incoming().boundDeviceId is string && incoming().boundDeviceId.size() >= 4 && incoming().boundDeviceId.size() <= 128
+        && (!('boundEmail' in incoming()) || incoming().boundEmail == null || incoming().boundEmail == request.auth.token.email)
+        && changed.hasOnly(['boundUserId', 'boundEmail', 'boundDeviceId', 'activatedAt', 'expiresAt', 'updatedAt'])
+        && (
+          (isUnclaimed
+            && (!('expiresAt' in existing()) || existing().expiresAt == null)
+            && incoming().activatedAt is timestamp && incoming().activatedAt <= request.time
+            && isValidExpiryForDuration(existing().durationType, incoming().expiresAt))
+          ||
+          (isSameUserSameOrNewDevice
+            && ((!('activatedAt' in existing()) && !('activatedAt' in incoming()))
+              || (('activatedAt' in existing()) && ('activatedAt' in incoming()) && incoming().activatedAt == existing().activatedAt))
+            && ((!('expiresAt' in existing()) && !('expiresAt' in incoming()))
+              || (('expiresAt' in existing()) && ('expiresAt' in incoming()) && incoming().expiresAt == existing().expiresAt))
+            && (existing().durationType == 'forever'
+              || (('expiresAt' in existing()) && existing().expiresAt is timestamp && existing().expiresAt > request.time)))
+        );
+    }
+
+    function isValidUserDoc(data, userId) {
+      return data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'activeLicenseCode', 'deviceId', 'updatedAt'
+        ])
+        && data.keys().hasAll(['uid', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160))
+        && (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('activeLicenseCode' in data) || data.activeLicenseCode == null || (data.activeLicenseCode is string && data.activeLicenseCode.size() <= 32))
+        && (!('deviceId' in data) || data.deviceId == null || (data.deviceId is string && data.deviceId.size() <= 128))
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /licenses/{codeId} {
+      // Admin gestiona todos los códigos; usuario autenticado solo consulta un código exacto.
+      allow get: if isAdmin() || isVerifiedEmail();
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidLicenseDoc(incoming(), codeId)
+        && incoming().createdAt <= request.time
+        && incoming().updatedAt <= request.time;
+      allow update: if (isAdmin()
+          && isValidLicenseDoc(incoming(), codeId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByEmail == existing().createdByEmail
+          && incoming().updatedAt <= request.time)
+        || isValidClaimOrRebind(codeId);
+      allow delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isOwner(userId) && isValidUserDoc(incoming(), userId);
+      allow delete: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

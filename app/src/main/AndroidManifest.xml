@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Conexión a Firebase Auth y Firestore para validación de licencias -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Permiso para mostrar la burbuja flotante ON/OFF sobre otras aplicaciones -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 

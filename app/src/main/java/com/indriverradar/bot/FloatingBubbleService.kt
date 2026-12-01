@@ -12,8 +12,11 @@ import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -23,6 +26,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +52,8 @@ class FloatingBubbleService : Service() {
     private var btnToggle: Button? = null
     private var tvCounter: TextView? = null
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -60,12 +66,16 @@ class FloatingBubbleService : Service() {
         )
 
         if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(
+                this,
+                "Permiso de superposición requerido para mostrar la burbuja.",
+                Toast.LENGTH_SHORT
+            ).show()
             stopSelf()
             return
         }
 
-        setupFloatingBubble()
-        BotConfig.setBubbleRunning(true)
+        ensureBubbleOnMainThread()
 
         // Mantiene sincronizada la apariencia de la burbuja y la notificación con BotConfig
         serviceScope.launch {
@@ -82,14 +92,35 @@ class FloatingBubbleService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        ensureBubbleOnMainThread()
         return START_STICKY
+    }
+
+    private fun ensureBubbleOnMainThread() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (bubbleView == null) {
+                setupFloatingBubble()
+            }
+        } else {
+            mainHandler.post {
+                if (bubbleView == null && Settings.canDrawOverlays(this)) {
+                    setupFloatingBubble()
+                }
+            }
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun setupFloatingBubble() {
+        if (bubbleView != null) return
+
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val view = LayoutInflater.from(this).inflate(R.layout.layout_floating_bubble, null)
-        bubbleView = view
+        val themedContext = ContextThemeWrapper(this, R.style.Theme_InDriverRadarBot)
+        val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_floating_bubble, null)
 
         btnToggle = view.findViewById(R.id.btnBubbleToggle)
         tvCounter = view.findViewById(R.id.tvBubbleCounter)
@@ -169,7 +200,23 @@ class FloatingBubbleService : Service() {
             stopSelf()
         }
 
-        windowManager?.addView(view, params)
+        val currentSettings = BotConfig.getSettings(this)
+        updateBubbleUi(currentSettings.botEnabled, BotConfig.acceptedCountFlow.value)
+
+        try {
+            windowManager?.addView(view, params)
+            bubbleView = view
+            BotConfig.setBubbleRunning(true)
+        } catch (e: Exception) {
+            bubbleView = null
+            BotConfig.setBubbleRunning(false)
+            Toast.makeText(
+                this,
+                "No se pudo mostrar la burbuja flotante: ${e.localizedMessage ?: "permiso requerido"}",
+                Toast.LENGTH_LONG
+            ).show()
+            stopSelf()
+        }
     }
 
     private fun updateBubbleUi(enabled: Boolean, acceptedCount: Int) {
@@ -203,7 +250,9 @@ class FloatingBubbleService : Service() {
 
     private fun updateNotification(botEnabled: Boolean, acceptedCount: Int) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(botEnabled, acceptedCount))
+        runCatching {
+            manager.notify(NOTIFICATION_ID, buildNotification(botEnabled, acceptedCount))
+        }
     }
 
     private fun buildNotification(botEnabled: Boolean, acceptedCount: Int): Notification {

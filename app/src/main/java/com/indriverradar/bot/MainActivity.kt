@@ -56,19 +56,26 @@ class MainActivity : AppCompatActivity() {
 
     private var updatingSwitchProgrammatically = false
 
+    private val overlayPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        refreshSystemPermissionIndicators()
+        if (Settings.canDrawOverlays(this)) {
+            launchBubbleWithChecks()
+        }
+    }
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            startBubbleService()
-        } else {
+        if (!granted) {
             Toast.makeText(
                 this,
                 "Se recomienda permitir notificaciones para mantener estable la burbuja.",
                 Toast.LENGTH_LONG
             ).show()
-            startBubbleService()
         }
+        startBubbleService()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -155,16 +162,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnOverlaySettings.setOnClickListener {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
+            openOverlayPermissionSettings(launchBubbleOnReturn = false)
         }
 
         btnToggleBubble.setOnClickListener {
             if (BotConfig.bubbleRunningFlow.value) {
                 stopService(Intent(this, FloatingBubbleService::class.java))
+                Toast.makeText(this, "Burbuja flotante detenida.", Toast.LENGTH_SHORT).show()
             } else {
                 launchBubbleWithChecks()
             }
@@ -250,7 +254,7 @@ class MainActivity : AppCompatActivity() {
                 "Primero concede el permiso 'Mostrar sobre otras aplicaciones'.",
                 Toast.LENGTH_LONG
             ).show()
-            btnOverlaySettings.performClick()
+            openOverlayPermissionSettings(launchBubbleOnReturn = true)
             return
         }
 
@@ -267,9 +271,39 @@ class MainActivity : AppCompatActivity() {
         startBubbleService()
     }
 
+    private fun openOverlayPermissionSettings(launchBubbleOnReturn: Boolean) {
+        val packageIntent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName")
+        )
+        val fallbackIntent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+        try {
+            if (launchBubbleOnReturn) {
+                overlayPermissionLauncher.launch(packageIntent)
+            } else {
+                startActivity(packageIntent)
+            }
+        } catch (_: Exception) {
+            if (launchBubbleOnReturn) {
+                overlayPermissionLauncher.launch(fallbackIntent)
+            } else {
+                startActivity(fallbackIntent)
+            }
+        }
+    }
+
     private fun startBubbleService() {
         val intent = Intent(this, FloatingBubbleService::class.java)
-        ContextCompat.startForegroundService(this, intent)
+        try {
+            ContextCompat.startForegroundService(this, intent)
+            Toast.makeText(this, "Burbuja flotante iniciada.", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "No se pudo iniciar la burbuja: ${e.localizedMessage ?: "error del sistema"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun refreshSystemPermissionIndicators() {

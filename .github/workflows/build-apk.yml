@@ -31,10 +31,14 @@ jobs:
       - name: Ensure CI debug keystore exists
         run: |
           if [ ! -f debug.keystore ]; then
-            keytool -genkey -v -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkey -v -keystore debug.keystore \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
       - name: Setup Gradle
@@ -45,17 +49,18 @@ jobs:
       - name: Build APK
         run: |
           GRADLE_BIN="gradle"
-          if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+          if ! command -v gradle >/dev/null 2>&1 && [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
             GRADLE_BIN="./gradlew"
           fi
 
           if [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ] && [ -f "${KEYSTORE_PATH:-my-upload-key.jks}" ]; then
-            "$GRADLE_BIN" assembleRelease -x test --stacktrace
+            "$GRADLE_BIN" :app:assembleRelease -x test --no-daemon --stacktrace
           else
-            "$GRADLE_BIN" assembleDebug -x test --stacktrace
+            "$GRADLE_BIN" :app:assembleDebug -x test --no-daemon --stacktrace
           fi
 
+          rm -rf dist
           mkdir -p dist
           APK_FILE=$(find app/build/outputs/apk -type f -name "*.apk" | head -n 1)
           if [ -z "$APK_FILE" ]; then

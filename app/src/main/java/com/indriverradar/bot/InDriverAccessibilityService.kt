@@ -25,19 +25,35 @@ class InDriverAccessibilityService : AccessibilityService() {
     private var pendingClickJob: Job? = null
 
     @Volatile
+    private var serviceActive = false
+
+    @Volatile
     private var lastOfferSignature: String? = null
 
     @Volatile
     private var lastProcessedTimestampMs: Long = 0L
 
+    @Volatile
+    private var lastReadTimestampMs: Long = 0L
+
+    @Volatile
+    private var lastScreenHash: Int = 0
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        serviceActive = true
         BotConfig.init(this)
         Log.i(TAG, "InDriverAccessibilityService conectado")
     }
 
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        serviceActive = false
+        pendingClickJob?.cancel()
+        return super.onUnbind(intent)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
+        if (event == null || !serviceActive) return
 
         val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
@@ -48,16 +64,37 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         val settings = BotConfig.getSettings(this)
         if (!settings.botEnabled) return
+        if (settings.maxPickupMeters < 0 ||
+            settings.minTripMeters <= 0 ||
+            settings.maxTripMeters < settings.minTripMeters ||
+            settings.maxRatePerKm < settings.minRatePerKm ||
+            settings.maxDelayMs < settings.minDelayMs
+        ) {
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if ((now - lastReadTimestampMs) < READ_COOLDOWN_MS) return
 
         val root = rootInActiveWindow ?: return
         val activePackage = (event.packageName ?: root.packageName)?.toString() ?: return
         if (activePackage !in TARGET_PACKAGES) return
 
+        lastReadTimestampMs = now
+
         val collectedTexts = mutableListOf<String>()
-        collectNodeTexts(root, collectedTexts)
+        runCatching { collectNodeTexts(root, collectedTexts) }
+        if (collectedTexts.isEmpty()) return
+
+        val screenHash = collectedTexts.hashCode()
+        if (screenHash == lastScreenHash &&
+            (now - lastProcessedTimestampMs) < SAME_SCREEN_COOLDOWN_MS
+        ) {
+            return
+        }
+        lastScreenHash = screenHash
 
         val parsedOffer = OfferParser.parseFromTexts(collectedTexts) ?: return
-        val now = System.currentTimeMillis()
 
         // Evita procesar o aceptar dos veces consecutivas la misma tarjeta en pantalla
         if (parsedOffer.signature == lastOfferSignature &&
@@ -122,6 +159,7 @@ class InDriverAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        serviceActive = false
         pendingClickJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -171,6 +209,8 @@ class InDriverAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "InDriverA11yService"
         private const val MAX_COLLECTED_NODES = 60
+        private const val READ_COOLDOWN_MS = 350L
+        private const val SAME_SCREEN_COOLDOWN_MS = 1500L
         private const val DUPLICATE_COOLDOWN_MS = 6000L
 
         /**

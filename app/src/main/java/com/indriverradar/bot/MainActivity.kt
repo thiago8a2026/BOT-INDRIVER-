@@ -218,9 +218,19 @@ class MainActivity : AppCompatActivity() {
         val maxDelay = etMaxDelayMs.text?.toString()?.trim()?.toLongOrNull()
 
         if (maxPickup == null || minTrip == null || maxTrip == null ||
-            minRate == null || maxRate == null || minDelay == null || maxDelay == null
+            minRate == null || maxRate == null || minDelay == null || maxDelay == null ||
+            !minRate.isFinite() || !maxRate.isFinite()
         ) {
             Toast.makeText(this, "Completa todos los campos con números válidos.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || minDelay < 0L) {
+            Toast.makeText(
+                this,
+                "Los parámetros deben ser mayores o iguales a cero (trayecto mínimo > 0).",
+                Toast.LENGTH_LONG
+            ).show()
             return
         }
 
@@ -244,7 +254,15 @@ class MainActivity : AppCompatActivity() {
             botEnabled = switchBotEnabled.isChecked,
         )
         BotConfig.saveSettings(this, updated)
-        Toast.makeText(this, "Configuración guardada correctamente.", Toast.LENGTH_SHORT).show()
+        if (updated.botEnabled && !isAccessibilityServiceEnabled()) {
+            Toast.makeText(
+                this,
+                "Configuración guardada. Activa el Servicio de Accesibilidad para usar el bot.",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            Toast.makeText(this, "Configuración guardada correctamente.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun launchBubbleWithChecks() {

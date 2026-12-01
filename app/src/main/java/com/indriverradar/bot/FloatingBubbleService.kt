@@ -173,13 +173,17 @@ class FloatingBubbleService : Service() {
                         if (isDragging) {
                             params.x = initialX + dx
                             params.y = initialY + dy
-                            windowManager?.updateViewLayout(view, params)
+                            runCatching { windowManager?.updateViewLayout(view, params) }
                         }
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
-                        if (!isDragging && v.id == R.id.btnBubbleToggle) {
-                            v.performClick()
+                        if (!isDragging) {
+                            if (v.id == R.id.btnBubbleToggle) {
+                                v.performClick()
+                            } else {
+                                openMainApp()
+                            }
                         }
                         return true
                     }
@@ -216,6 +220,15 @@ class FloatingBubbleService : Service() {
                 Toast.LENGTH_LONG
             ).show()
             stopSelf()
+        }
+    }
+
+    private fun openMainApp() {
+        runCatching {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(intent)
         }
     }
 

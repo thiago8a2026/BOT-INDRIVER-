@@ -126,6 +126,19 @@ object OfferParser {
     }
 
     fun evaluate(offer: ParsedOffer, settings: BotSettings): OfferEvaluation {
+        if (settings.maxPickupMeters < 0 ||
+            settings.minTripMeters <= 0 ||
+            settings.maxTripMeters < settings.minTripMeters ||
+            !settings.minRatePerKm.isFinite() ||
+            !settings.maxRatePerKm.isFinite() ||
+            settings.maxRatePerKm < settings.minRatePerKm
+        ) {
+            return OfferEvaluation(
+                offer = offer,
+                matches = false,
+                reason = "Rangos de filtro inválidos"
+            )
+        }
         if (offer.pickupMeters > settings.maxPickupMeters) {
             return OfferEvaluation(
                 offer = offer,
@@ -200,6 +213,6 @@ object OfferParser {
             else -> cleaned
         }
 
-        return normalized.toDoubleOrNull()
+        return normalized.toDoubleOrNull()?.takeIf { it.isFinite() }
     }
 }

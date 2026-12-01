@@ -598,6 +598,14 @@
                 </com.google.android.material.textfield.TextInputLayout>
 
                 <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPickRapidPoint"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="10dp"
+                    android:text="@string/btn_pick_rapid_point" />
+
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnTestRapidShot"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"

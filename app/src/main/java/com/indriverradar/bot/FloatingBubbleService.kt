@@ -53,6 +53,9 @@ class FloatingBubbleService : Service() {
     private var tvTitle: TextView? = null
     private var tvCounter: TextView? = null
 
+    private var pickerView: View? = null
+    private var pickerParams: WindowManager.LayoutParams? = null
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -100,6 +103,9 @@ class FloatingBubbleService : Service() {
             return START_NOT_STICKY
         }
         ensureBubbleOnMainThread()
+        if (intent?.action == ACTION_OPEN_TARGET_PICKER) {
+            ensureTargetPickerOnMainThread()
+        }
         return START_STICKY
     }
 
@@ -231,6 +237,163 @@ class FloatingBubbleService : Service() {
         }
     }
 
+    private fun ensureTargetPickerOnMainThread() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            setupTargetPicker()
+        } else {
+            mainHandler.post {
+                if (Settings.canDrawOverlays(this)) {
+                    setupTargetPicker()
+                }
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility", "InflateParams")
+    private fun setupTargetPicker() {
+        if (pickerView != null) return
+
+        val wm = windowManager ?: (getSystemService(Context.WINDOW_SERVICE) as WindowManager).also {
+            windowManager = it
+        }
+        val themedContext = ContextThemeWrapper(this, R.style.Theme_InDriverRadarBot)
+        val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_target_picker, null)
+
+        val ivCrosshair = view.findViewById<View>(R.id.ivTargetCrosshair)
+        val tvCoords = view.findViewById<TextView>(R.id.tvTargetCoords)
+        val btnConfirm = view.findViewById<Button>(R.id.btnTargetConfirm)
+        val btnCancel = view.findViewById<Button>(R.id.btnTargetCancel)
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val currentSettings = BotConfig.getSettings(this)
+        val density = resources.displayMetrics.density
+        val halfCrosshairPx = (28f * density).toInt()
+        val startX = (currentSettings.rapidTapX - halfCrosshairPx).coerceAtLeast(24)
+        val startY = (currentSettings.rapidTapY - halfCrosshairPx).coerceAtLeast(80)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = startX
+            y = startY
+        }
+        pickerParams = params
+
+        fun readCrosshairCenter(): Pair<Int, Int> {
+            val loc = IntArray(2)
+            ivCrosshair.getLocationOnScreen(loc)
+            val w = if (ivCrosshair.width > 0) ivCrosshair.width else (halfCrosshairPx * 2)
+            val h = if (ivCrosshair.height > 0) ivCrosshair.height else (halfCrosshairPx * 2)
+            val cx = (loc[0] + w / 2).coerceAtLeast(1)
+            val cy = (loc[1] + h / 2).coerceAtLeast(1)
+            return cx to cy
+        }
+
+        fun refreshCoordsReadout() {
+            val (cx, cy) = readCrosshairCenter()
+            tvCoords.text = "X: $cx • Y: $cy"
+        }
+
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        val dragListener = object : View.OnTouchListener {
+            private var initialX = 0
+            private var initialY = 0
+            private var initialTouchX = 0f
+            private var initialTouchY = 0f
+            private var dragging = false
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        dragging = false
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - initialTouchX).toInt()
+                        val dy = (event.rawY - initialTouchY).toInt()
+                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                            dragging = true
+                        }
+                        if (dragging) {
+                            params.x = initialX + dx
+                            params.y = initialY + dy
+                            runCatching { wm.updateViewLayout(view, params) }
+                            refreshCoordsReadout()
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        refreshCoordsReadout()
+                        return true
+                    }
+                }
+                return false
+            }
+        }
+
+        view.setOnTouchListener(dragListener)
+        ivCrosshair.setOnTouchListener(dragListener)
+
+        btnConfirm.setOnClickListener {
+            val (cx, cy) = readCrosshairCenter()
+            val latest = BotConfig.getSettings(this)
+            BotConfig.saveSettings(
+                this,
+                latest.copy(
+                    rapidTapX = cx,
+                    rapidTapY = cy,
+                    rapidDirectCoordinateMode = true
+                )
+            )
+            Toast.makeText(
+                this,
+                "Punto capturado: ($cx, $cy). Modo coordenada activado.",
+                Toast.LENGTH_SHORT
+            ).show()
+            removeTargetPicker()
+        }
+
+        btnCancel.setOnClickListener {
+            removeTargetPicker()
+        }
+
+        try {
+            wm.addView(view, params)
+            pickerView = view
+            view.post { refreshCoordsReadout() }
+        } catch (e: Exception) {
+            pickerView = null
+            Toast.makeText(
+                this,
+                "No se pudo abrir la mira en pantalla: ${e.localizedMessage ?: "permiso requerido"}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun removeTargetPicker() {
+        pickerView?.let { view ->
+            runCatching { windowManager?.removeView(view) }
+        }
+        pickerView = null
+        pickerParams = null
+    }
+
     private fun openMainApp() {
         runCatching {
             val intent = Intent(this, MainActivity::class.java).apply {
@@ -336,6 +499,7 @@ class FloatingBubbleService : Service() {
     override fun onDestroy() {
         BotConfig.setBubbleRunning(false)
         serviceScope.cancel()
+        removeTargetPicker()
         bubbleView?.let { view ->
             runCatching { windowManager?.removeView(view) }
         }
@@ -344,6 +508,7 @@ class FloatingBubbleService : Service() {
     }
 
     companion object {
+        const val ACTION_OPEN_TARGET_PICKER = "com.indriverradar.bot.ACTION_OPEN_TARGET_PICKER"
         private const val CHANNEL_ID = "indriver_radar_bubble_channel"
         private const val NOTIFICATION_ID = 4001
     }

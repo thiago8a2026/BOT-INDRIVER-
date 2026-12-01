@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etRapidGestureDurationMs: TextInputEditText
     private lateinit var etRapidCooldownMs: TextInputEditText
     private lateinit var etRapidLockoutCooldownMs: TextInputEditText
+    private lateinit var btnPickRapidPoint: MaterialButton
     private lateinit var btnTestRapidShot: MaterialButton
     private lateinit var btnSaveRapidConfig: MaterialButton
 
@@ -79,6 +80,7 @@ class MainActivity : AppCompatActivity() {
 
     private var updatingSwitchProgrammatically = false
     private var updatingProfileProgrammatically = false
+    private var pendingOpenTargetPicker = false
     private var testShotJob: Job? = null
 
     private val overlayPermissionLauncher = registerForActivityResult(
@@ -86,7 +88,14 @@ class MainActivity : AppCompatActivity() {
     ) {
         refreshSystemPermissionIndicators()
         if (Settings.canDrawOverlays(this)) {
-            launchBubbleWithChecks()
+            if (pendingOpenTargetPicker) {
+                pendingOpenTargetPicker = false
+                openOnScreenCoordinatePicker()
+            } else {
+                launchBubbleWithChecks()
+            }
+        } else {
+            pendingOpenTargetPicker = false
         }
     }
 
@@ -151,6 +160,7 @@ class MainActivity : AppCompatActivity() {
         etRapidGestureDurationMs = findViewById(R.id.etRapidGestureDurationMs)
         etRapidCooldownMs = findViewById(R.id.etRapidCooldownMs)
         etRapidLockoutCooldownMs = findViewById(R.id.etRapidLockoutCooldownMs)
+        btnPickRapidPoint = findViewById(R.id.btnPickRapidPoint)
         btnTestRapidShot = findViewById(R.id.btnTestRapidShot)
         btnSaveRapidConfig = findViewById(R.id.btnSaveRapidConfig)
 
@@ -246,6 +256,10 @@ class MainActivity : AppCompatActivity() {
             saveFormConfiguration()
         }
 
+        btnPickRapidPoint.setOnClickListener {
+            openOnScreenCoordinatePicker()
+        }
+
         btnTestRapidShot.setOnClickListener {
             startTestShotCountdown()
         }
@@ -277,6 +291,17 @@ class MainActivity : AppCompatActivity() {
                             updatingSwitchProgrammatically = true
                             switchBotEnabled.isChecked = settings.botEnabled
                             updatingSwitchProgrammatically = false
+                        }
+                        if (switchRapidDirectMode.isChecked != settings.rapidDirectCoordinateMode) {
+                            switchRapidDirectMode.isChecked = settings.rapidDirectCoordinateMode
+                        }
+                        val xText = settings.rapidTapX.toString()
+                        if (!etRapidTapX.hasFocus() && etRapidTapX.text?.toString() != xText) {
+                            etRapidTapX.setText(xText)
+                        }
+                        val yText = settings.rapidTapY.toString()
+                        if (!etRapidTapY.hasFocus() && etRapidTapY.text?.toString() != yText) {
+                            etRapidTapY.setText(yText)
                         }
                     }
                 }
@@ -529,6 +554,37 @@ class MainActivity : AppCompatActivity() {
             } else {
                 startActivity(fallbackIntent)
             }
+        }
+    }
+
+    private fun openOnScreenCoordinatePicker() {
+        if (!Settings.canDrawOverlays(this)) {
+            pendingOpenTargetPicker = true
+            Toast.makeText(
+                this,
+                "Concede el permiso Overlay para abrir la mira sobre la app objetivo.",
+                Toast.LENGTH_LONG
+            ).show()
+            openOverlayPermissionSettings(launchBubbleOnReturn = true)
+            return
+        }
+
+        val intent = Intent(this, FloatingBubbleService::class.java).apply {
+            action = FloatingBubbleService.ACTION_OPEN_TARGET_PICKER
+        }
+        try {
+            ContextCompat.startForegroundService(this, intent)
+            Toast.makeText(
+                this,
+                "Arrastra la mira sobre el botón objetivo (ej. 3, 5 o 7) y pulsa 'Fijar (X, Y)'.",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "No se pudo abrir el selector de punto: ${e.localizedMessage ?: "error del sistema"}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 

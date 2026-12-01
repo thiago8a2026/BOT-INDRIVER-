@@ -59,7 +59,11 @@
     <string name="hint_rapid_duration">Duración toque (1-50 ms, rec. 5 ms)</string>
     <string name="hint_rapid_cooldown">Anti-rebote entre disparos (ms, ej. 120)</string>
     <string name="hint_rapid_lockout_cooldown">Bloqueo tras NO DISPONIBLE (ms)</string>
+    <string name="btn_pick_rapid_point">Capturar punto en pantalla (X, Y)</string>
     <string name="btn_test_rapid_shot">Probar disparo (3s)</string>
+    <string name="btn_picker_confirm">Fijar (X, Y)</string>
+    <string name="btn_picker_cancel">Cerrar</string>
+    <string name="cd_target_crosshair">Mira para capturar coordenada en pantalla</string>
 
     <string name="notif_channel_name">Control Flotante InDriverRadarBot</string>
     <string name="notif_channel_desc">Mantiene activo el botón flotante ON/OFF sobre la pantalla.</string>

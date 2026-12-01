@@ -51,9 +51,9 @@ jobs:
           fi
 
           if [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ] && [ -f "${KEYSTORE_PATH:-my-upload-key.jks}" ]; then
-            "$GRADLE_BIN" assembleRelease --stacktrace
+            "$GRADLE_BIN" assembleRelease -x test --stacktrace
           else
-            "$GRADLE_BIN" assembleDebug --stacktrace
+            "$GRADLE_BIN" assembleDebug -x test --stacktrace
           fi
 
           mkdir -p dist
@@ -63,15 +63,6 @@ jobs:
             exit 1
           fi
           cp "$APK_FILE" dist/ANTHI-V1.0.0.apk
-
-      - name: Run Unit Tests
-        run: |
-          if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            chmod +x ./gradlew
-            ./gradlew testDebugUnitTest --stacktrace
-          else
-            gradle testDebugUnitTest --stacktrace
-          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

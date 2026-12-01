@@ -58,7 +58,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etMinDelayMs: TextInputEditText
     private lateinit var etMaxDelayMs: TextInputEditText
 
-    private lateinit var toggleRapidMinutesGroup: MaterialButtonToggleGroup
     private lateinit var etRapidTargetPackage: TextInputEditText
     private lateinit var etRapidTriggerText: TextInputEditText
     private lateinit var etRapidTriggerViewId: TextInputEditText
@@ -149,7 +148,6 @@ class MainActivity : AppCompatActivity() {
         etMinDelayMs = findViewById(R.id.etMinDelayMs)
         etMaxDelayMs = findViewById(R.id.etMaxDelayMs)
 
-        toggleRapidMinutesGroup = findViewById(R.id.toggleRapidMinutesGroup)
         etRapidTargetPackage = findViewById(R.id.etRapidTargetPackage)
         etRapidTriggerText = findViewById(R.id.etRapidTriggerText)
         etRapidTriggerViewId = findViewById(R.id.etRapidTriggerViewId)
@@ -194,7 +192,6 @@ class MainActivity : AppCompatActivity() {
         etMinDelayMs.setText(settings.minDelayMs.toString())
         etMaxDelayMs.setText(settings.maxDelayMs.toString())
 
-        toggleRapidMinutesGroup.check(minuteButtonIdFor(settings.rapidTargetMinutes))
         etRapidTargetPackage.setText(settings.rapidTargetPackage)
         etRapidTriggerText.setText(settings.rapidTriggerText)
         etRapidTriggerViewId.setText(settings.rapidTriggerViewId)
@@ -292,6 +289,14 @@ class MainActivity : AppCompatActivity() {
                             switchBotEnabled.isChecked = settings.botEnabled
                             updatingSwitchProgrammatically = false
                         }
+                        val expectedProfileBtn = if (settings.activeProfile == BotProfile.RAPID_FIRE) {
+                            R.id.btnProfileRapidFire
+                        } else {
+                            R.id.btnProfileInDriver
+                        }
+                        if (toggleProfileGroup.checkedButtonId != expectedProfileBtn) {
+                            applyProfileUi(settings.activeProfile)
+                        }
                         if (switchRapidDirectMode.isChecked != settings.rapidDirectCoordinateMode) {
                             switchRapidDirectMode.isChecked = settings.rapidDirectCoordinateMode
                         }
@@ -386,7 +391,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Guardar únicamente el perfil Disparo Rápido sin alterar los parámetros de inDriver
-        val targetMinutes = selectedMinutesFromGroup()
         val targetPackage = etRapidTargetPackage.text?.toString()?.trim().orEmpty()
         val triggerText = etRapidTriggerText.text?.toString()?.trim().orEmpty()
         val triggerViewId = etRapidTriggerViewId.text?.toString()?.trim().orEmpty()
@@ -405,11 +409,13 @@ class MainActivity : AppCompatActivity() {
 
         if (tapX == null || tapY == null || durationMs == null || cooldownMs == null ||
             lockoutCooldownMs == null || tapX <= 0 || tapY <= 0 ||
-            durationMs !in 1L..50L || cooldownMs < 0L || lockoutCooldownMs < 5000L
+            durationMs !in BotConfig.MIN_RAPID_GESTURE_DURATION_MS..BotConfig.MAX_RAPID_GESTURE_DURATION_MS ||
+            cooldownMs !in BotConfig.MIN_RAPID_COOLDOWN_MS..BotConfig.MAX_RAPID_COOLDOWN_MS ||
+            lockoutCooldownMs < BotConfig.MIN_RAPID_LOCKOUT_MS
         ) {
             Toast.makeText(
                 this,
-                "Revisa X/Y (> 0), duración (1-50 ms), anti-rebote (>= 0 ms) y bloqueo NO DISPONIBLE (>= 5000 ms).",
+                "Revisa X/Y (> 0), toque (${BotConfig.MIN_RAPID_GESTURE_DURATION_MS}-${BotConfig.MAX_RAPID_GESTURE_DURATION_MS} ms), anti-rebote (${BotConfig.MIN_RAPID_COOLDOWN_MS}-${BotConfig.MAX_RAPID_COOLDOWN_MS} ms) y bloqueo (>= ${BotConfig.MIN_RAPID_LOCKOUT_MS} ms).",
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -426,28 +432,11 @@ class MainActivity : AppCompatActivity() {
             rapidTapY = tapY,
             rapidGestureDurationMs = durationMs,
             rapidCooldownMs = cooldownMs,
-            rapidTargetMinutes = targetMinutes,
             rapidLockoutCooldownMs = lockoutCooldownMs,
             rapidEnableOptionalFilters = enableOptionalFilters,
         )
         BotConfig.saveSettings(this, updated)
         notifySaveOutcome(updated.botEnabled)
-    }
-
-    private fun minuteButtonIdFor(minutes: Int): Int {
-        return when (BotConfig.normalizeTargetMinutes(minutes)) {
-            3 -> R.id.btnRapidMin3
-            7 -> R.id.btnRapidMin7
-            else -> R.id.btnRapidMin5
-        }
-    }
-
-    private fun selectedMinutesFromGroup(): Int {
-        return when (toggleRapidMinutesGroup.checkedButtonId) {
-            R.id.btnRapidMin3 -> 3
-            R.id.btnRapidMin7 -> 7
-            else -> 5
-        }
     }
 
     private fun notifySaveOutcome(botEnabled: Boolean) {
@@ -474,7 +463,9 @@ class MainActivity : AppCompatActivity() {
 
         val tapX = etRapidTapX.text?.toString()?.trim()?.toIntOrNull()
         val tapY = etRapidTapY.text?.toString()?.trim()?.toIntOrNull()
-        val durationMs = etRapidGestureDurationMs.text?.toString()?.trim()?.toLongOrNull()?.coerceIn(1L, 50L) ?: 2L
+        val durationMs = etRapidGestureDurationMs.text?.toString()?.trim()?.toLongOrNull()
+            ?.coerceIn(BotConfig.MIN_RAPID_GESTURE_DURATION_MS, BotConfig.MAX_RAPID_GESTURE_DURATION_MS)
+            ?: BotConfig.DEFAULT_RAPID_GESTURE_DURATION_MS
         if (tapX == null || tapY == null || tapX <= 0 || tapY <= 0) {
             Toast.makeText(this, "Ingresa coordenadas X e Y válidas (> 0).", Toast.LENGTH_SHORT).show()
             return

@@ -50,6 +50,7 @@ class FloatingBubbleService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
 
     private var btnToggle: Button? = null
+    private var btnSecondary: Button? = null
     private var tvTitle: TextView? = null
     private var tvCounter: TextView? = null
 
@@ -83,16 +84,16 @@ class FloatingBubbleService : Service() {
 
         ensureBubbleOnMainThread()
 
-        // Mantiene sincronizada la apariencia de la burbuja y la notificación con BotConfig
+        // Mantiene sincronizados ambos controles de la burbuja y la notificación con BotConfig
         serviceScope.launch {
             combine(
                 BotConfig.settingsFlow,
                 BotConfig.acceptedCountFlow
             ) { settings, acceptedCount ->
-                Triple(settings.activeProfile, settings.botEnabled, acceptedCount)
-            }.collect { (profile, enabled, count) ->
-                updateBubbleUi(profile, enabled, count)
-                updateNotification(profile, enabled, count)
+                settings to acceptedCount
+            }.collect { (settings, count) ->
+                updateBubbleUi(settings, count)
+                updateNotification(settings.activeProfile, settings.botEnabled, count)
             }
         }
     }
@@ -132,8 +133,10 @@ class FloatingBubbleService : Service() {
         val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_floating_bubble, null)
 
         btnToggle = view.findViewById(R.id.btnBubbleToggle)
+        btnSecondary = view.findViewById(R.id.btnBubbleSecondary)
         tvTitle = view.findViewById(R.id.tvBubbleTitle)
         tvCounter = view.findViewById(R.id.tvBubbleCounter)
+        val btnPickPoint = view.findViewById<ImageButton>(R.id.btnBubblePickPoint)
         val btnClose = view.findViewById<ImageButton>(R.id.btnBubbleClose)
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -189,10 +192,10 @@ class FloatingBubbleService : Service() {
                     }
                     MotionEvent.ACTION_UP -> {
                         if (!isDragging) {
-                            if (v.id == R.id.btnBubbleToggle) {
-                                v.performClick()
-                            } else {
-                                openMainApp()
+                            when (v.id) {
+                                R.id.btnBubbleToggle,
+                                R.id.btnBubbleSecondary -> v.performClick()
+                                else -> openMainApp()
                             }
                         }
                         return true
@@ -204,10 +207,24 @@ class FloatingBubbleService : Service() {
 
         view.setOnTouchListener(dragTouchListener)
         btnToggle?.setOnTouchListener(dragTouchListener)
+        btnSecondary?.setOnTouchListener(dragTouchListener)
 
         btnToggle?.setOnClickListener {
             val current = BotConfig.getSettings(this).botEnabled
             BotConfig.setBotEnabled(this, !current)
+        }
+
+        btnSecondary?.setOnClickListener {
+            val current = BotConfig.getSettings(this)
+            if (current.activeProfile == BotProfile.RAPID_FIRE) {
+                BotConfig.setRapidDirectCoordinateMode(this, !current.rapidDirectCoordinateMode)
+            } else {
+                BotConfig.setActiveProfile(this, BotProfile.RAPID_FIRE)
+            }
+        }
+
+        btnPickPoint.setOnClickListener {
+            ensureTargetPickerOnMainThread()
         }
 
         btnClose.setOnClickListener {
@@ -215,11 +232,7 @@ class FloatingBubbleService : Service() {
         }
 
         val currentSettings = BotConfig.getSettings(this)
-        updateBubbleUi(
-            currentSettings.activeProfile,
-            currentSettings.botEnabled,
-            BotConfig.acceptedCountFlow.value
-        )
+        updateBubbleUi(currentSettings, BotConfig.acceptedCountFlow.value)
 
         try {
             windowManager?.addView(view, params)
@@ -403,15 +416,24 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun updateBubbleUi(profile: BotProfile, enabled: Boolean, acceptedCount: Int) {
+    private fun updateBubbleUi(settings: BotSettings, acceptedCount: Int) {
         val button = btnToggle ?: return
+        val secondary = btnSecondary
         val title = tvTitle
         val counter = tvCounter ?: return
 
-        val isRapid = profile == BotProfile.RAPID_FIRE
-        title?.text = getString(
-            if (isRapid) R.string.bubble_title_rapid else R.string.bubble_title_indriver
-        )
+        val isRapid = settings.activeProfile == BotProfile.RAPID_FIRE
+        val enabled = settings.botEnabled
+
+        title?.text = if (isRapid) {
+            if (settings.rapidDirectCoordinateMode) {
+                "${getString(R.string.bubble_title_rapid)} (${settings.rapidTapX},${settings.rapidTapY})"
+            } else {
+                getString(R.string.bubble_title_rapid)
+            }
+        } else {
+            getString(R.string.bubble_title_indriver)
+        }
 
         if (enabled) {
             button.text = getString(if (isRapid) R.string.bubble_armed else R.string.bubble_on)
@@ -422,6 +444,32 @@ class FloatingBubbleService : Service() {
             val red = ContextCompat.getColor(this, R.color.status_off_red)
             button.backgroundTintList = ColorStateList.valueOf(red)
         }
+
+        if (secondary != null) {
+            if (isRapid) {
+                val coordActive = settings.rapidDirectCoordinateMode
+                secondary.text = getString(
+                    if (coordActive) R.string.bubble_coord_on else R.string.bubble_coord_off
+                )
+                val bgColor = ContextCompat.getColor(
+                    this,
+                    if (coordActive) R.color.radar_cyan else R.color.radar_surface_elevated
+                )
+                val textColor = ContextCompat.getColor(
+                    this,
+                    if (coordActive) R.color.radar_bg else R.color.text_secondary
+                )
+                secondary.backgroundTintList = ColorStateList.valueOf(bgColor)
+                secondary.setTextColor(textColor)
+            } else {
+                secondary.text = getString(R.string.bubble_profile_switch_indriver)
+                secondary.backgroundTintList = ColorStateList.valueOf(
+                    ContextCompat.getColor(this, R.color.radar_surface_elevated)
+                )
+                secondary.setTextColor(ContextCompat.getColor(this, R.color.radar_lime))
+            }
+        }
+
         counter.text = getString(
             if (isRapid) R.string.bubble_shots_format else R.string.bubble_counter_format,
             acceptedCount

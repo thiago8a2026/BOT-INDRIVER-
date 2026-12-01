@@ -8,29 +8,30 @@ import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * Resultado ligero de una única pasada rápida sobre el árbol de nodos de la ventana activa.
- * Evita parseo de direcciones o distancias para capturar el servicio en el menor tiempo posible.
+ * Resultado ligero de una única pasada rápida sobre el aviso superior o ventana inicial.
+ * Sin lógica ni dependencias de botones de minutos ("3", "5", "7") en "Confirmar Servicio".
  */
 data class FastCaptureScan(
     val isUnavailable: Boolean,
-    val isConfirmServiceScreen: Boolean,
-    val minuteNode: AccessibilityNodeInfo?,
-    val fallbackNode: AccessibilityNodeInfo?,
+    val isPostCaptureReviewScreen: Boolean,
+    val firstUsefulNode: AccessibilityNodeInfo?,
     val signature: String,
 )
 
 /**
- * Motor de disparo ultrarrápido (Autotaker P1000 / Driver Tu Taxi BGA + App Externa):
- * - Fase 1: Detección instantánea de notificación superior ("DRIVER TU TAXI BGA" + "SERVICIO DISPONIBLE").
- * - Fase 2: Clic inmediato en botón de minutos ("3", "5", "7") de "Confirmar Servicio" o nodo/coordenada.
- * - Fase 3: Control no bloqueante de estado "NO DISPONIBLE" con bloqueo de ~30 segundos.
+ * Motor de disparo ultrarrápido por aviso superior / alerta inicial:
+ * - Detecta el aviso superior ("DRIVER TU TAXI BGA" / "SERVICIO DISPONIBLE" o etiqueta de la app objetivo).
+ * - Dispara en milisegundos sobre el primer botón útil o coordenada (X, Y) configurada.
+ * - Ignora pantallas posteriores de revisión manual ("Confirmar Servicio") para no perseguir el flujo.
+ * - Maneja bloqueo ágil configurable tras "NO DISPONIBLE" (por defecto 4000 ms).
  */
 object RapidFireEngine {
 
-    private const val MAX_TREE_NODES = 140
+    private const val MAX_TREE_NODES = 100
     private const val PRE_TRIGGER_APP_TITLE = "DRIVER TU TAXI BGA"
     private const val PRE_TRIGGER_AVAILABLE = "SERVICIO DISPONIBLE"
-    private const val CONFIRM_SERVICE_HEADER = "CONFIRMAR SERVICIO"
+    private const val NEW_SERVICE_HINT = "NUEVO SERVICIO"
+    private const val POST_CAPTURE_REVIEW_HEADER = "CONFIRMAR SERVICIO"
     private const val UNAVAILABLE_TEXT = "NO DISPONIBLE"
 
     fun isTargetPackageMatch(
@@ -44,21 +45,48 @@ object RapidFireEngine {
     }
 
     /**
-     * Fase 1: Detecta la notificación superior (heads-up) sin esperas ni regex costosos.
+     * Detecta si el aviso superior o alerta inicial anuncia la llegada de un servicio.
      */
-    fun isPreTriggerNotification(texts: List<String>): Boolean {
+    fun isTopServiceAlert(
+        texts: List<String>,
+        eventPackage: String?,
+        configuredTargetPackage: String,
+        keywords: List<String>,
+    ): Boolean {
         if (texts.isEmpty()) return false
         var hasBrand = false
         var hasAvailable = false
+        var hasKeyword = false
+
+        val fromConfiguredPkg = configuredTargetPackage.isNotBlank() &&
+            eventPackage == configuredTargetPackage.trim()
+
         for (item in texts) {
             if (item.isBlank()) continue
+            if (item.contains(UNAVAILABLE_TEXT, ignoreCase = true)) return false
+
             if (!hasBrand && item.contains(PRE_TRIGGER_APP_TITLE, ignoreCase = true)) {
                 hasBrand = true
             }
-            if (!hasAvailable && item.contains(PRE_TRIGGER_AVAILABLE, ignoreCase = true)) {
+            if (!hasAvailable && (
+                    item.contains(PRE_TRIGGER_AVAILABLE, ignoreCase = true) ||
+                        item.contains(NEW_SERVICE_HINT, ignoreCase = true)
+                    )
+            ) {
                 hasAvailable = true
             }
+            if (!hasKeyword && keywords.any { kw -> item.contains(kw, ignoreCase = true) }) {
+                hasKeyword = true
+            }
             if (hasBrand && hasAvailable) return true
+            if (fromConfiguredPkg && (hasAvailable || hasKeyword)) return true
+        }
+        return (hasBrand && hasAvailable) || (hasAvailable && hasKeyword)
+    }
+
+    fun containsUnavailableState(texts: List<String>): Boolean {
+        for (item in texts) {
+            if (item.contains(UNAVAILABLE_TEXT, ignoreCase = true)) return true
         }
         return false
     }
@@ -67,7 +95,10 @@ object RapidFireEngine {
 
     fun isCooldownElapsed(nowMs: Long, lastShotMs: Long, cooldownMs: Long): Boolean {
         if (lastShotMs <= 0L) return true
-        val safeCooldown = cooldownMs.coerceAtLeast(0L)
+        val safeCooldown = cooldownMs.coerceIn(
+            BotConfig.MIN_RAPID_COOLDOWN_MS,
+            BotConfig.MAX_RAPID_COOLDOWN_MS
+        )
         return (nowMs - lastShotMs) >= safeCooldown
     }
 
@@ -76,41 +107,6 @@ object RapidFireEngine {
             .split(',', '|', ';')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-    }
-
-    /**
-     * Coincidencia estricta del botón de minutos ("3", "5", "7" o "3 min", etc.)
-     * para no confundir con números de dirección o teléfonos.
-     */
-    fun matchesMinuteLabel(
-        nodeText: String?,
-        nodeContentDesc: String?,
-        targetMinutes: Int,
-    ): Boolean {
-        return isExactMinuteToken(nodeText, targetMinutes) ||
-            isExactMinuteToken(nodeContentDesc, targetMinutes)
-    }
-
-    private fun isExactMinuteToken(raw: String?, targetMinutes: Int): Boolean {
-        val clean = raw?.trim()?.lowercase() ?: return false
-        if (clean.isEmpty()) return false
-        val num = targetMinutes.toString()
-        return clean == num ||
-            clean == "${num}m" ||
-            clean == "$num min" ||
-            clean == "$num min." ||
-            clean == "$num mins" ||
-            clean == "$num minuto" ||
-            clean == "$num minutos"
-    }
-
-    private fun detectAnyAllowedMinute(raw: String?): Int? {
-        val clean = raw?.trim()?.lowercase() ?: return null
-        if (clean.isEmpty()) return null
-        for (minute in BotConfig.ALLOWED_RAPID_MINUTES) {
-            if (isExactMinuteToken(clean, minute)) return minute
-        }
-        return null
     }
 
     fun matchesNodeCriteria(
@@ -141,27 +137,24 @@ object RapidFireEngine {
     }
 
     /**
-     * Escaneo de una sola pasada sobre los nodos visibles:
-     * - Si encuentra "NO DISPONIBLE", retorna de inmediato para activar el bloqueo de 30s.
-     * - Detecta "Confirmar Servicio" y localiza el botón exacto del minuto configurado (3, 5 o 7).
-     * - Si se activan filtros opcionales (`enableOptionalFilters = true`), recolecta los textos
-     *   sin frenar el flujo cuando están apagados (`false` por defecto).
+     * Escaneo de una sola pasada sobre el aviso/ventana inicial:
+     * - Si aparece "NO DISPONIBLE", aborta de inmediato para aplicar el bloqueo ágil.
+     * - Si aparece "Confirmar Servicio", la marca como vista posterior de revisión manual para NO perseguirla.
+     * - Localiza el primer botón útil (por ID, etiqueta configurada o primer nodo clickable en alerta armada).
      */
-    fun scanFastCaptureWindow(
+    fun scanAlertWindow(
         root: AccessibilityNodeInfo,
-        targetMinutes: Int,
         configuredViewId: String,
         keywords: List<String>,
+        allowGenericClickableFallback: Boolean = false,
         collectedTextsOut: MutableList<String>? = null,
     ): FastCaptureScan {
         val queue = ArrayDeque<AccessibilityNodeInfo>(32)
         queue.add(root)
         var visited = 0
 
-        var hasConfirmHeader = false
-        var minuteNode: AccessibilityNodeInfo? = null
-        var fallbackNode: AccessibilityNodeInfo? = null
-        var seenMinutesMask = 0
+        var matchedNode: AccessibilityNodeInfo? = null
+        var firstClickableNode: AccessibilityNodeInfo? = null
         var rollingHash = 17
 
         while (queue.isNotEmpty() && visited < MAX_TREE_NODES) {
@@ -176,19 +169,22 @@ object RapidFireEngine {
                 collectedTextsOut?.add(text)
                 rollingHash = 31 * rollingHash + text.hashCode()
 
-                // Fase 3: Estado NO DISPONIBLE aborta de inmediato para evitar toques inútiles
                 if (text.contains(UNAVAILABLE_TEXT, ignoreCase = true)) {
                     return FastCaptureScan(
                         isUnavailable = true,
-                        isConfirmServiceScreen = false,
-                        minuteNode = null,
-                        fallbackNode = null,
+                        isPostCaptureReviewScreen = false,
+                        firstUsefulNode = null,
                         signature = "UNAVAILABLE"
                     )
                 }
 
-                if (!hasConfirmHeader && text.contains(CONFIRM_SERVICE_HEADER, ignoreCase = true)) {
-                    hasConfirmHeader = true
+                if (text.contains(POST_CAPTURE_REVIEW_HEADER, ignoreCase = true)) {
+                    return FastCaptureScan(
+                        isUnavailable = false,
+                        isPostCaptureReviewScreen = true,
+                        firstUsefulNode = null,
+                        signature = "POST_REVIEW"
+                    )
                 }
             }
 
@@ -196,29 +192,34 @@ object RapidFireEngine {
                 if (desc.contains(UNAVAILABLE_TEXT, ignoreCase = true)) {
                     return FastCaptureScan(
                         isUnavailable = true,
-                        isConfirmServiceScreen = false,
-                        minuteNode = null,
-                        fallbackNode = null,
+                        isPostCaptureReviewScreen = false,
+                        firstUsefulNode = null,
                         signature = "UNAVAILABLE"
                     )
                 }
-                if (!hasConfirmHeader && desc.contains(CONFIRM_SERVICE_HEADER, ignoreCase = true)) {
-                    hasConfirmHeader = true
+                if (desc.contains(POST_CAPTURE_REVIEW_HEADER, ignoreCase = true)) {
+                    return FastCaptureScan(
+                        isUnavailable = false,
+                        isPostCaptureReviewScreen = true,
+                        firstUsefulNode = null,
+                        signature = "POST_REVIEW"
+                    )
                 }
             }
 
-            val minuteToken = detectAnyAllowedMinute(text) ?: detectAnyAllowedMinute(desc)
-            if (minuteToken != null) {
-                seenMinutesMask = seenMinutesMask or (1 shl minuteToken)
-                if (minuteToken == targetMinutes && minuteNode == null) {
-                    minuteNode = current
-                }
-            }
-
-            if (fallbackNode == null &&
+            if (matchedNode == null &&
                 matchesNodeCriteria(text, desc, viewId, configuredViewId, keywords)
             ) {
-                fallbackNode = current
+                matchedNode = current
+            }
+
+            if (allowGenericClickableFallback &&
+                firstClickableNode == null &&
+                current != root &&
+                current.isClickable &&
+                current.isEnabled
+            ) {
+                firstClickableNode = current
             }
 
             for (i in 0 until current.childCount) {
@@ -227,21 +228,18 @@ object RapidFireEngine {
             }
         }
 
-        val seenMinutesCount = Integer.bitCount(seenMinutesMask)
-        val isConfirmScreen = hasConfirmHeader || seenMinutesCount >= 2
-
+        val usefulNode = matchedNode ?: if (allowGenericClickableFallback) firstClickableNode else null
         return FastCaptureScan(
             isUnavailable = false,
-            isConfirmServiceScreen = isConfirmScreen,
-            minuteNode = minuteNode,
-            fallbackNode = fallbackNode,
-            signature = "${if (isConfirmScreen) 1 else 0}_${seenMinutesMask}_$rollingHash"
+            isPostCaptureReviewScreen = false,
+            firstUsefulNode = usefulNode,
+            signature = "ALERT_$rollingHash"
         )
     }
 
     /**
-     * Hook opcional de prefiltro (DESACTIVADO por defecto).
-     * Permite encender validaciones de tarifa/distancia en el futuro sin frenar la ruta crítica por defecto.
+     * Evalúa filtros opcionales de distancia/tarifa SOLO cuando el interruptor está activo.
+     * Si está desactivado (`false`), nunca bloquea avisos válidos.
      */
     fun passesOptionalFilters(collectedTexts: List<String>, settings: BotSettings): Boolean {
         if (!settings.rapidEnableOptionalFilters) return true
@@ -268,7 +266,10 @@ object RapidFireEngine {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
         if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return null
 
-        val safeDuration = durationMs.coerceIn(1L, 50L)
+        val safeDuration = durationMs.coerceIn(
+            BotConfig.MIN_RAPID_GESTURE_DURATION_MS,
+            BotConfig.MAX_RAPID_GESTURE_DURATION_MS
+        )
         val path = Path().apply {
             moveTo(x, y)
         }

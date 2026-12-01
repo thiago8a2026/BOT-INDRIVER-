@@ -22,17 +22,19 @@ class RapidFireEngineTest {
     }
 
     @Test
-    fun `cooldown prevents rapid re-trigger before configured ms without 250ms floor`() {
-        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5000L, lastShotMs = 0L, cooldownMs = 120L))
-        assertFalse(RapidFireEngine.isCooldownElapsed(nowMs = 5080L, lastShotMs = 5000L, cooldownMs = 120L))
-        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5120L, lastShotMs = 5000L, cooldownMs = 120L))
-        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5001L, lastShotMs = 5000L, cooldownMs = 0L))
+    fun `cooldown enforces standardized 80-120 ms anti-bounce window`() {
+        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5000L, lastShotMs = 0L, cooldownMs = 100L))
+        assertFalse(RapidFireEngine.isCooldownElapsed(nowMs = 5080L, lastShotMs = 5000L, cooldownMs = 100L))
+        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5100L, lastShotMs = 5000L, cooldownMs = 100L))
+        // Clamp inferior a 80 ms si se pasa un valor menor
+        assertFalse(RapidFireEngine.isCooldownElapsed(nowMs = 5050L, lastShotMs = 5000L, cooldownMs = 10L))
+        assertTrue(RapidFireEngine.isCooldownElapsed(nowMs = 5080L, lastShotMs = 5000L, cooldownMs = 10L))
     }
 
     @Test
     fun `matches node by viewId suffix or text keywords`() {
-        val keywords = RapidFireEngine.parseTriggerKeywords("Aceptar, Tomar servicio | Confirmar")
-        assertEquals(listOf("Aceptar", "Tomar servicio", "Confirmar"), keywords)
+        val keywords = RapidFireEngine.parseTriggerKeywords("Aceptar, Tomar servicio | SERVICIO DISPONIBLE")
+        assertEquals(listOf("Aceptar", "Tomar servicio", "SERVICIO DISPONIBLE"), keywords)
 
         assertTrue(
             RapidFireEngine.matchesNodeCriteria(
@@ -64,7 +66,7 @@ class RapidFireEngineTest {
     }
 
     @Test
-    fun `profile parsing and default Rapid Fire settings remain isolated from inDriver defaults`() {
+    fun `standardized agile defaults apply to both bots without long lockouts`() {
         assertEquals(BotProfile.INDRIVER, BotProfile.fromStorage(null))
         assertEquals(BotProfile.INDRIVER, BotProfile.fromStorage("unknown"))
         assertEquals(BotProfile.RAPID_FIRE, BotProfile.fromStorage("rapid_fire"))
@@ -72,63 +74,54 @@ class RapidFireEngineTest {
         val defaults = BotSettings()
         assertEquals(BotProfile.INDRIVER, defaults.activeProfile)
         assertEquals(500, defaults.maxPickupMeters)
-        assertEquals(120L, defaults.rapidCooldownMs)
-        assertEquals(5L, defaults.rapidGestureDurationMs)
-        assertEquals(5, defaults.rapidTargetMinutes)
-        assertEquals(30_000L, defaults.rapidLockoutCooldownMs)
+        assertEquals(100L, defaults.minDelayMs)
+        assertEquals(120L, defaults.maxDelayMs)
+        assertEquals(100L, defaults.rapidCooldownMs)
+        assertEquals(8L, defaults.rapidGestureDurationMs)
+        assertEquals(4000L, defaults.rapidLockoutCooldownMs)
         assertFalse(defaults.rapidEnableOptionalFilters)
     }
 
     @Test
-    fun `pre-trigger detects DRIVER TU TAXI BGA with SERVICIO DISPONIBLE`() {
+    fun `top service alert triggers on DRIVER TU TAXI BGA or target package alert and ignores NO DISPONIBLE`() {
+        val keywords = RapidFireEngine.parseTriggerKeywords("Aceptar,Tomar,SERVICIO DISPONIBLE")
+
         assertTrue(
-            RapidFireEngine.isPreTriggerNotification(
-                listOf("DRIVER TU TAXI BGA", "SERVICIO DISPONIBLE")
+            RapidFireEngine.isTopServiceAlert(
+                texts = listOf("DRIVER TU TAXI BGA", "SERVICIO DISPONIBLE"),
+                eventPackage = "com.android.systemui",
+                configuredTargetPackage = "com.p1000.driver",
+                keywords = keywords
             )
         )
         assertTrue(
-            RapidFireEngine.isPreTriggerNotification(
-                listOf("driver tu taxi bga - nuevo servicio disponible ahora")
+            RapidFireEngine.isTopServiceAlert(
+                texts = listOf("Nuevo servicio cerca"),
+                eventPackage = "com.p1000.driver",
+                configuredTargetPackage = "com.p1000.driver",
+                keywords = keywords
             )
         )
         assertFalse(
-            RapidFireEngine.isPreTriggerNotification(
-                listOf("DRIVER TU TAXI BGA", "Viaje finalizado")
+            RapidFireEngine.isTopServiceAlert(
+                texts = listOf("DRIVER TU TAXI BGA", "NO DISPONIBLE"),
+                eventPackage = "com.android.systemui",
+                configuredTargetPackage = "com.p1000.driver",
+                keywords = keywords
             )
         )
-        assertFalse(
-            RapidFireEngine.isPreTriggerNotification(emptyList())
-        )
+        assertTrue(RapidFireEngine.containsUnavailableState(listOf("Aviso", "NO DISPONIBLE ahora")))
     }
 
     @Test
-    fun `matchesMinuteLabel strictly matches configured 3 5 or 7 minute buttons`() {
-        assertTrue(RapidFireEngine.matchesMinuteLabel("5", null, 5))
-        assertTrue(RapidFireEngine.matchesMinuteLabel(" 5 min ", null, 5))
-        assertTrue(RapidFireEngine.matchesMinuteLabel("5m", null, 5))
-        assertTrue(RapidFireEngine.matchesMinuteLabel(null, "5 min.", 5))
-        assertTrue(RapidFireEngine.matchesMinuteLabel("3 minutos", null, 3))
-        assertTrue(RapidFireEngine.matchesMinuteLabel("7", null, 7))
-
-        assertFalse(RapidFireEngine.matchesMinuteLabel("Calle 5 # 23-45", null, 5))
-        assertFalse(RapidFireEngine.matchesMinuteLabel("35", null, 5))
-        assertFalse(RapidFireEngine.matchesMinuteLabel("3", null, 5))
-    }
-
-    @Test
-    fun `lockout and target minute normalization enforce 30s guard and allowed buttons`() {
+    fun `agile lockout blocks only during configured ms window`() {
         assertFalse(RapidFireEngine.isLockoutActive(nowMs = 10_000L, lockoutUntilMs = 0L))
-        assertTrue(RapidFireEngine.isLockoutActive(nowMs = 20_000L, lockoutUntilMs = 40_000L))
-        assertFalse(RapidFireEngine.isLockoutActive(nowMs = 40_000L, lockoutUntilMs = 40_000L))
-
-        assertEquals(3, BotConfig.normalizeTargetMinutes(3))
-        assertEquals(5, BotConfig.normalizeTargetMinutes(5))
-        assertEquals(7, BotConfig.normalizeTargetMinutes(7))
-        assertEquals(5, BotConfig.normalizeTargetMinutes(10))
+        assertTrue(RapidFireEngine.isLockoutActive(nowMs = 12_000L, lockoutUntilMs = 14_000L))
+        assertFalse(RapidFireEngine.isLockoutActive(nowMs = 14_000L, lockoutUntilMs = 14_000L))
     }
 
     @Test
-    fun `optional filters are bypassed by default and evaluated only when enabled`() {
+    fun `optional filters never block valid alerts when switch is off`() {
         val farOfferTexts = listOf("3.5 km recogida", "2.0 km viaje", "$3.000")
         val fastDefaults = BotSettings(
             activeProfile = BotProfile.RAPID_FIRE,

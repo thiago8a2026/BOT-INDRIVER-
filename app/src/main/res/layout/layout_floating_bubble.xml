@@ -16,27 +16,41 @@
         android:id="@+id/btnBubbleToggle"
         android:layout_width="wrap_content"
         android:layout_height="40dp"
-        android:minWidth="84dp"
         android:backgroundTint="@color/status_off_red"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:text="@string/bubble_off"
+        android:minWidth="82dp"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:text="@string/bubble_paused"
         android:textColor="@android:color/white"
-        android:textSize="12sp"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <Button
+        android:id="@+id/btnBubbleSecondary"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginStart="6dp"
+        android:backgroundTint="@color/radar_surface_elevated"
+        android:minWidth="0dp"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:text="@string/bubble_coord_off"
+        android:textColor="@color/text_primary"
+        android:textSize="10sp"
         android:textStyle="bold" />
 
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
-        android:layout_marginEnd="6dp"
+        android:layout_marginEnd="4dp"
         android:orientation="vertical">
 
         <TextView
             android:id="@+id/tvBubbleTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="RadarBot"
+            android:text="@string/bubble_title_rapid"
             android:textColor="@color/text_primary"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -45,10 +59,19 @@
             android:id="@+id/tvBubbleCounter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Aceptados: 0"
+            android:text="Disparos: 0"
             android:textColor="@color/radar_cyan"
             android:textSize="11sp" />
     </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/btnBubblePickPoint"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/cd_target_crosshair"
+        android:src="@android:drawable/ic_menu_mylocation"
+        android:tint="@color/radar_cyan" />
 
     <ImageButton
         android:id="@+id/btnBubbleClose"

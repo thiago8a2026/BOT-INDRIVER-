@@ -28,8 +28,16 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Ensure CI debug keystore exists
+      - name: Verify Firebase config and debug keystore
         run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "ERROR: Missing app/google-services.json in repository." >&2
+            exit 1
+          fi
+          if [ ! -f app/src/main/res/values/firebase_applet_config.xml ]; then
+            echo "ERROR: Missing app/src/main/res/values/firebase_applet_config.xml in repository." >&2
+            exit 1
+          fi
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
@@ -40,6 +48,7 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+          test -s debug.keystore
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -56,14 +65,15 @@ jobs:
 
           if [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ] && [ -f "${KEYSTORE_PATH:-my-upload-key.jks}" ]; then
             "$GRADLE_BIN" :app:assembleRelease -x test --no-daemon --stacktrace
+            APK_FILE=$(find app/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
           else
             "$GRADLE_BIN" :app:assembleDebug -x test --no-daemon --stacktrace
+            APK_FILE=$(find app/build/outputs/apk/debug -type f -name "*.apk" | head -n 1)
           fi
 
           rm -rf dist
           mkdir -p dist
-          APK_FILE=$(find app/build/outputs/apk -type f -name "*.apk" | head -n 1)
-          if [ -z "$APK_FILE" ]; then
+          if [ -z "${APK_FILE:-}" ] || [ ! -f "$APK_FILE" ]; then
             echo "No APK generated" >&2
             exit 1
           fi

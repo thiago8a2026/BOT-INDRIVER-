@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/bubbleContainer"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
@@ -71,7 +72,7 @@
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/cd_target_crosshair"
         android:src="@android:drawable/ic_menu_mylocation"
-        android:tint="@color/radar_cyan" />
+        app:tint="@color/radar_cyan" />
 
     <ImageButton
         android:id="@+id/btnBubbleClose"
@@ -80,6 +81,6 @@
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/bubble_close_cd"
         android:src="@android:drawable/ic_menu_close_clear_cancel"
-        android:tint="@color/text_secondary" />
+        app:tint="@color/text_secondary" />
 
 </LinearLayout>

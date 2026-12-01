@@ -575,7 +575,7 @@
     // =========================================================================
     // 2. ENLACE DE DESCARGA DEL APK (GitHub Releases o URL directa del .apk)
     // =========================================================================
-    const APK_DOWNLOAD_URL = "https://github.com/TU_USUARIO/InDriverRadarBot/releases/latest/download/app-debug.apk";
+    const APK_DOWNLOAD_URL = "PEGA_AQUI_TU_ENLACE_APK";
 
     // Referencias del DOM
     const loadingView = document.getElementById("loadingView");
@@ -594,6 +594,12 @@
     const errorBox = document.getElementById("errorBox");
 
     btnDownloadApk.href = APK_DOWNLOAD_URL;
+    btnDownloadApk.addEventListener("click", (event) => {
+      if (!APK_DOWNLOAD_URL || APK_DOWNLOAD_URL === "PEGA_AQUI_TU_ENLACE_APK") {
+        event.preventDefault();
+        showError("Configura primero la constante APK_DOWNLOAD_URL en index.html con el enlace real del APK.");
+      }
+    });
 
     function showError(message) {
       errorBox.textContent = message;

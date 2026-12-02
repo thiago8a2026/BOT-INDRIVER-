@@ -896,10 +896,16 @@
       if (lastGeneratedCode) copyText(lastGeneratedCode);
     });
 
-    getRedirectResult(auth).catch((error) => {
-      adminNonAuthorizedNotice.textContent = `Error Google Auth: ${error.message}`;
-      adminNonAuthorizedNotice.classList.add("visible");
-    });
+    getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user) {
+          adminNonAuthorizedNotice.classList.remove("visible");
+        }
+      })
+      .catch((error) => {
+        adminNonAuthorizedNotice.textContent = `Error Google Auth (redirect): ${error.message}`;
+        adminNonAuthorizedNotice.classList.add("visible");
+      });
 
     onAuthStateChanged(auth, (user) => {
       adminNonAuthorizedNotice.classList.remove("visible");
@@ -941,12 +947,25 @@
       try {
         await signInWithPopup(auth, provider);
       } catch (err) {
-        if (err?.code === "auth/popup-blocked" || err?.code === "auth/operation-not-supported-in-this-environment") {
-          await signInWithRedirect(auth, provider);
-          return;
+        const code = err?.code || "";
+        if (
+          code === "auth/popup-closed-by-user" ||
+          code === "auth/popup-blocked" ||
+          code === "auth/cancelled-popup-request" ||
+          code === "auth/operation-not-supported-in-this-environment"
+        ) {
+          btnGoogleLabel.textContent = "Redirigiendo a Google...";
+          try {
+            await signInWithRedirect(auth, provider);
+            return;
+          } catch (redirectErr) {
+            adminNonAuthorizedNotice.textContent = `No se pudo iniciar sesión (redirect): ${redirectErr.message}`;
+            adminNonAuthorizedNotice.classList.add("visible");
+          }
+        } else {
+          adminNonAuthorizedNotice.textContent = `No se pudo iniciar sesión: ${err.message}`;
+          adminNonAuthorizedNotice.classList.add("visible");
         }
-        adminNonAuthorizedNotice.textContent = `No se pudo iniciar sesión: ${err.message}`;
-        adminNonAuthorizedNotice.classList.add("visible");
       } finally {
         btnGoogleSignIn.disabled = false;
         btnGoogleLabel.textContent = "Entrar como Admin (Google)";

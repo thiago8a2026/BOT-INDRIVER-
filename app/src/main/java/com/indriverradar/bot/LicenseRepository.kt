@@ -1,5 +1,6 @@
 package com.indriverradar.bot
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import androidx.credentials.ClearCredentialStateRequest
@@ -61,11 +62,13 @@ class LicenseRepository(context: Context) {
 
     suspend fun attemptAutoSignIn(activity: Activity): Result<FirebaseUser?> {
         auth.currentUser?.let { return Result.success(it) }
+        val webClientId = runCatching { resolveDefaultWebClientId() }.getOrNull()
+            ?: return Result.success(null)
         return try {
             val credentialManager = CredentialManager.create(activity)
             val option = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(true)
-                .setServerClientId(activity.getString(R.string.default_web_client_id))
+                .setServerClientId(webClientId)
                 .setAutoSelectEnabled(true)
                 .build()
             val request = GetCredentialRequest.Builder()
@@ -87,10 +90,9 @@ class LicenseRepository(context: Context) {
 
     suspend fun signInWithGoogle(activity: Activity): Result<FirebaseUser> {
         return try {
+            val webClientId = resolveDefaultWebClientId()
             val credentialManager = CredentialManager.create(activity)
-            val option = GetSignInWithGoogleOption.Builder(
-                activity.getString(R.string.default_web_client_id)
-            ).build()
+            val option = GetSignInWithGoogleOption.Builder(webClientId).build()
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(option)
                 .build()
@@ -103,6 +105,22 @@ class LicenseRepository(context: Context) {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private fun resolveDefaultWebClientId(): String {
+        val resId = appContext.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            appContext.packageName,
+        )
+        val clientId = if (resId != 0) appContext.getString(resId).trim() else ""
+        if (clientId.isBlank() || clientId.contains("placeholder", ignoreCase = true)) {
+            throw IllegalStateException(
+                "Falta configurar google-services.json real con OAuth Web Client (client_type 3) para iniciar sesión con Google."
+            )
+        }
+        return clientId
     }
 
     private suspend fun exchangeCredentialWithFirebase(

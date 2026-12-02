@@ -78,7 +78,12 @@ jobs:
                     "package_name": "com.indriverradar.bot"
                   }
                 },
-                "oauth_client": [],
+                "oauth_client": [
+                  {
+                    "client_id": "000000000000-ci-placeholder",
+                    "client_type": 3
+                  }
+                ],
                 "api_key": [
                   {
                     "current_key": "AIzaSyDummyCiBuildOnlyPlaceholderKey00000"

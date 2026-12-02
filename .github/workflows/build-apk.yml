@@ -26,7 +26,10 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools
+          packages: |
+            platform-tools
+            platforms;android-36.1
+            build-tools;36.0.0
 
       - name: Verify Firebase config and debug keystore
         env:
@@ -146,17 +149,23 @@ jobs:
 
       - name: Build APK
         env:
-          KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          INPUT_KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
+          INPUT_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          INPUT_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           GRADLE_BIN="gradle"
           if ! command -v gradle >/dev/null 2>&1 && [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
             GRADLE_BIN="./gradlew"
           fi
 
-          if [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ] && [ -f "${KEYSTORE_PATH:-my-upload-key.jks}" ]; then
+          unset KEYSTORE_PATH STORE_PASSWORD KEY_PASSWORD
+          RELEASE_KEYSTORE="${INPUT_KEYSTORE_PATH:-my-upload-key.jks}"
+          if [ -n "${INPUT_STORE_PASSWORD:-}" ] && [ -n "${INPUT_KEY_PASSWORD:-}" ] && [ -f "$RELEASE_KEYSTORE" ]; then
+            export KEYSTORE_PATH="$RELEASE_KEYSTORE"
+            export STORE_PASSWORD="$INPUT_STORE_PASSWORD"
+            export KEY_PASSWORD="$INPUT_KEY_PASSWORD"
             "$GRADLE_BIN" :app:assembleRelease -x test --no-daemon --no-configuration-cache --stacktrace
             APK_FILE=$(find app/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
           else

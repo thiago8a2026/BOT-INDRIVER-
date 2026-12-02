@@ -99,7 +99,7 @@ object LicenseSessionGuard {
                                     LicenseEvaluationResult(
                                         authorized = false,
                                         state = EffectiveLicenseState.NOT_FOUND,
-                                        message = "El código ($code) ya no existe en Firebase."
+                                        message = "El código ($code) no existe en Firebase [not-found]."
                                     )
                                 } else {
                                     TokenValidator.evaluateToken(
@@ -110,6 +110,15 @@ object LicenseSessionGuard {
                                 }
                                 flowOf(evaluated)
                             }
+                            .catch { error ->
+                                emit(
+                                    LicenseEvaluationResult(
+                                        authorized = false,
+                                        state = EffectiveLicenseState.ERROR,
+                                        message = repository.formatFirebaseError(error)
+                                    )
+                                )
+                            }
                     }
                 }
                 .catch { error ->
@@ -117,7 +126,7 @@ object LicenseSessionGuard {
                         LicenseEvaluationResult(
                             authorized = false,
                             state = EffectiveLicenseState.ERROR,
-                            message = "Error validando token: ${error.localizedMessage ?: "conexión requerida"}"
+                            message = repository.formatFirebaseError(error)
                         )
                     )
                 }

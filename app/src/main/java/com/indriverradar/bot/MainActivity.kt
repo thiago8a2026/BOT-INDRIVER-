@@ -290,9 +290,11 @@ class MainActivity : AppCompatActivity() {
                         Toast.LENGTH_LONG
                     ).show()
                 }.onFailure { err ->
+                    val errorMsg = err.localizedMessage ?: "No se pudo activar el código."
+                    tvLicenseGateMessage.text = errorMsg
                     Toast.makeText(
                         this@MainActivity,
-                        err.localizedMessage ?: "No se pudo activar el código.",
+                        errorMsg,
                         Toast.LENGTH_LONG
                     ).show()
                 }

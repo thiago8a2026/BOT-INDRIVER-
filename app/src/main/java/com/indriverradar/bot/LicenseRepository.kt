@@ -4,12 +4,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.provider.Settings
 import com.google.android.gms.tasks.Task
+import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -24,9 +27,8 @@ import kotlin.coroutines.resumeWithException
 class LicenseRepository(context: Context) {
 
     private val appContext = context.applicationContext
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        appContext.getString(R.string.firestore_database_id)
-    )
+    private val databaseId: String = appContext.getString(R.string.firestore_database_id)
+    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(databaseId)
     private val prefs = appContext.getSharedPreferences(TOKEN_PREFS, Context.MODE_PRIVATE)
 
     @SuppressLint("HardwareIds")
@@ -112,9 +114,11 @@ class LicenseRepository(context: Context) {
         val tokenPath = "${LicenseConstants.COLLECTION_TOKENS}/$normalizedCode"
 
         return try {
-            val snapshot = db.document(tokenPath).get(Source.SERVER).awaitTask()
+            val snapshot = fetchTokenSnapshotFromServer(tokenPath)
             if (!snapshot.exists()) {
-                return Result.failure(IllegalStateException("El código $normalizedCode no existe."))
+                return Result.failure(
+                    IllegalStateException("El código $normalizedCode no existe [not-found].")
+                )
             }
 
             val record = snapshot.toObject(
@@ -144,7 +148,7 @@ class LicenseRepository(context: Context) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, tokenPath)
-            Result.failure(e)
+            Result.failure(IllegalStateException(formatFirebaseError(e), e))
         }
     }
 
@@ -158,12 +162,12 @@ class LicenseRepository(context: Context) {
 
         val tokenPath = "${LicenseConstants.COLLECTION_TOKENS}/$savedCode"
         return try {
-            val snapshot = db.document(tokenPath).get(Source.SERVER).awaitTask()
+            val snapshot = fetchTokenSnapshotFromServer(tokenPath)
             if (!snapshot.exists()) {
                 return LicenseEvaluationResult(
                     authorized = false,
                     state = EffectiveLicenseState.NOT_FOUND,
-                    message = "El código $savedCode ya no existe."
+                    message = "El código $savedCode no existe en Firestore [not-found]."
                 )
             }
 
@@ -194,8 +198,57 @@ class LicenseRepository(context: Context) {
             LicenseEvaluationResult(
                 authorized = false,
                 state = EffectiveLicenseState.ERROR,
-                message = "No se pudo validar el código en Firebase: ${e.localizedMessage ?: "sin conexión"}"
+                message = formatFirebaseError(e)
             )
+        }
+    }
+
+    private suspend fun fetchTokenSnapshotFromServer(tokenPath: String): DocumentSnapshot {
+        val projectId = runCatching { FirebaseApp.getInstance().options.projectId }.getOrNull().orEmpty()
+        if (projectId.isBlank() || projectId.contains("placeholder", ignoreCase = true)) {
+            throw IllegalStateException(
+                "APK sin google-services.json real (projectId='$projectId'). Configura GOOGLE_SERVICES_JSON."
+            )
+        }
+
+        runCatching { db.enableNetwork().awaitTask() }
+        return try {
+            db.document(tokenPath).get(Source.SERVER).awaitTask()
+        } catch (firstErr: Exception) {
+            val fsErr = findFirestoreException(firstErr)
+            if (fsErr?.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                delay(500L)
+                runCatching { db.enableNetwork().awaitTask() }
+                db.document(tokenPath).get(Source.SERVER).awaitTask()
+            } else {
+                throw firstErr
+            }
+        }
+    }
+
+    private fun findFirestoreException(error: Throwable): FirebaseFirestoreException? {
+        return generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+    }
+
+    internal fun formatFirebaseError(error: Throwable): String {
+        val fsErr = findFirestoreException(error)
+        val projectId = runCatching { FirebaseApp.getInstance().options.projectId }.getOrNull().orEmpty()
+        if (fsErr == null) {
+            return error.localizedMessage ?: "Error inesperado al consultar Firestore."
+        }
+        val codeSlug = fsErr.code.name.lowercase(Locale.US).replace('_', '-')
+        val rawDetail = fsErr.localizedMessage ?: fsErr.code.name
+        return when (fsErr.code) {
+            FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                "Acceso bloqueado por permisos [$codeSlug]: $rawDetail"
+            FirebaseFirestoreException.Code.NOT_FOUND ->
+                "Documento o base de datos no encontrada [$codeSlug]: $rawDetail"
+            FirebaseFirestoreException.Code.UNAVAILABLE ->
+                "Firestore no disponible [$codeSlug] (proyecto=$projectId, db=$databaseId): $rawDetail"
+            else ->
+                "Error Firestore [$codeSlug]: $rawDetail"
         }
     }
 

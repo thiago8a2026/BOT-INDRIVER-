@@ -77,12 +77,13 @@ class FloatingBubbleService : Service() {
             BotConfig.setBotEnabled(this, false)
             Toast.makeText(
                 this,
-                "Licencia inactiva, vencida o revocada. Activa un código válido.",
+                "Código inactivo, expirado o bloqueado. Activa un código válido.",
                 Toast.LENGTH_LONG
             ).show()
             stopSelf()
             return
         }
+        LicenseSessionGuard.revalidateAsync(this)
 
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(

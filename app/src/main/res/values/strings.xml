@@ -75,36 +75,10 @@
     <string name="notif_text_rapid_armed">Disparo Rápido ARMADO • Disparos: %1$d</string>
     <string name="notif_text_rapid_paused">Disparo Rápido PAUSADO • Disparos: %1$d</string>
 
-    <!-- Licenciamiento y Autenticación -->
-    <string name="auth_gate_title">Acceso con Google</string>
-    <string name="auth_gate_desc">Inicia sesión con tu cuenta Google para validar tu licencia o gestionar códigos de acceso.</string>
-    <string name="btn_google_sign_in">Continuar con Google</string>
-    <string name="btn_sign_out">Cerrar sesión</string>
-
-    <string name="license_gate_title">Activación de Licencia</string>
-    <string name="license_gate_desc">Descargar o instalar la APK no activa la app. Ingresa un código único autorizado por el administrador.</string>
-    <string name="hint_license_code">Código de licencia (ej. ANT-XXXX-XXXX)</string>
-    <string name="btn_activate_license">Activar Licencia</string>
+    <!-- Activación por Token -->
     <string name="btn_change_license">Cambiar código</string>
-
-    <!-- Panel de Administrador -->
-    <string name="admin_panel_title">Superpoder de Administrador</string>
-    <string name="admin_panel_subtitle">Genera códigos únicos, cópialos y controla activación, pausa, extensión o revocación en tiempo real.</string>
-    <string name="admin_duration_label">Vigencia del nuevo código:</string>
-    <string name="duration_7d">7 días</string>
-    <string name="duration_1m">1 mes</string>
-    <string name="duration_3m">3 meses</string>
-    <string name="duration_1y">1 año</string>
-    <string name="duration_forever">Para siempre</string>
-    <string name="hint_admin_note">Nota opcional (nombre o referencia del conductor)</string>
-    <string name="btn_admin_generate">Generar Código Único</string>
-    <string name="btn_admin_copy_last">Copiar Último Código</string>
-    <string name="admin_codes_header">Códigos generados</string>
-    <string name="admin_codes_empty">Aún no hay códigos generados en Firestore.</string>
-    <string name="admin_btn_copy">Copiar</string>
-    <string name="admin_btn_activate">Activar</string>
-    <string name="admin_btn_pause">Pausar</string>
-    <string name="admin_btn_extend">Extender</string>
-    <string name="admin_btn_revoke">Revocar</string>
-    <string name="admin_btn_unbind">Liberar</string>
+    <string name="license_gate_title">Ingresa tu Código de Acceso</string>
+    <string name="license_gate_desc">Ingresa el código de acceso asignado por el administrador. Se vinculará automáticamente a este dispositivo.</string>
+    <string name="hint_license_code">Ingresa tu Código de Acceso (ej. ANTHI-8492)</string>
+    <string name="btn_activate_license">Activar / Entrar</string>
 </resources>

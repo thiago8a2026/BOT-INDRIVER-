@@ -92,6 +92,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         activeInstance = WeakReference(this)
         BotConfig.init(this)
         LicenseSessionGuard.ensureStarted(this)
+        LicenseSessionGuard.revalidateAsync(this)
         Log.i(TAG, "InDriverAccessibilityService conectado")
     }
 

@@ -1,124 +1,55 @@
 {
   "entities": {
-    "LicenseCode": {
-      "title": "LicenseCode",
-      "description": "Código único de licencia generado por el administrador para activar la APK de ANTHI / InDriverRadarBot.",
+    "AccessToken": {
+      "title": "AccessToken",
+      "description": "Token de acceso con vigencia en días generado por el administrador en la web y vinculado a un único dispositivo Android.",
       "type": "object",
       "properties": {
-        "code": {
+        "codigo": {
           "type": "string",
-          "description": "Código único alfanumérico (ID del documento)."
+          "description": "Código único del token (ID del documento, ej. ANTHI-8492)."
         },
-        "durationType": {
-          "type": "string",
-          "enum": ["7d", "1m", "3m", "1y", "forever"],
-          "description": "Vigencia configurada: 7 días, 1 mes, 3 meses, 1 año o Para siempre."
+        "diasDuracion": {
+          "type": "number",
+          "description": "Cantidad de días de vigencia asignados al crear el token."
         },
-        "durationLabel": {
-          "type": "string",
-          "description": "Etiqueta legible de la vigencia."
-        },
-        "status": {
-          "type": "string",
-          "enum": ["active", "paused", "revoked"],
-          "description": "Estado administrativo del código."
-        },
-        "createdByEmail": {
-          "type": "string",
-          "description": "Correo del administrador creador."
-        },
-        "createdAt": {
+        "fechaCreacion": {
           "type": "string",
           "format": "date-time",
-          "description": "Fecha de creación en el servidor."
+          "description": "Marca de tiempo de creación en Firestore."
         },
-        "updatedAt": {
+        "fechaExpiracion": {
           "type": "string",
           "format": "date-time",
-          "description": "Última actualización en el servidor."
+          "description": "Marca de tiempo de expiración (expiresAt)."
         },
-        "activatedAt": {
+        "estado": {
           "type": "string",
-          "format": "date-time",
-          "description": "Fecha de primera activación por el conductor (null si aún no ha sido usado)."
+          "enum": ["activo", "expirado", "bloqueado"],
+          "description": "Estado del token."
         },
-        "expiresAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Fecha límite de vigencia (null si es Para siempre o aún no ha sido activado)."
-        },
-        "boundUserId": {
-          "type": "string",
-          "description": "UID de Firebase Auth del usuario vinculado al código."
-        },
-        "boundEmail": {
-          "type": "string",
-          "description": "Correo Google del usuario vinculado al código."
-        },
-        "boundDeviceId": {
-          "type": "string",
-          "description": "Identificador único del dispositivo Android autorizado."
-        },
-        "note": {
-          "type": "string",
-          "description": "Nota opcional del administrador para identificar al cliente."
+        "deviceId": {
+          "type": ["string", "null"],
+          "description": "Android ID del primer celular que activó el token (null si aún no se ha vinculado)."
         }
       },
       "required": [
-        "code",
-        "durationType",
-        "durationLabel",
-        "status",
-        "createdByEmail",
-        "createdAt",
-        "updatedAt"
+        "codigo",
+        "diasDuracion",
+        "fechaCreacion",
+        "fechaExpiracion",
+        "estado",
+        "deviceId"
       ]
-    },
-    "UserLicenseProfile": {
-      "title": "UserLicenseProfile",
-      "description": "Referencia del usuario autenticado hacia su último código de licencia activado.",
-      "type": "object",
-      "properties": {
-        "uid": {
-          "type": "string",
-          "description": "UID de Firebase Auth."
-        },
-        "email": {
-          "type": "string",
-          "description": "Correo verificado de Google."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Nombre visible del usuario."
-        },
-        "activeLicenseCode": {
-          "type": "string",
-          "description": "Código de licencia actualmente vinculado a este usuario."
-        },
-        "deviceId": {
-          "type": "string",
-          "description": "ID del dispositivo actual del usuario."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Última sincronización del perfil."
-        }
-      },
-      "required": ["uid", "updatedAt"]
     }
   },
   "auth": {
     "providers": ["google.com"]
   },
   "firestore": {
-    "/licenses/{codeId}": {
-      "schema": { "$ref": "#/entities/LicenseCode" },
-      "description": "Códigos de licencia administrados por cm2026enero@gmail.com y consultados/activados por usuarios autenticados."
-    },
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserLicenseProfile" },
-      "description": "Perfil privado de cada usuario para recordar su licencia activa entre sesiones."
+    "/tokens/{codigo}": {
+      "schema": { "$ref": "#/entities/AccessToken" },
+      "description": "Tokens de acceso administrados desde el portal web por cm2026enero@gmail.com y validados directamente por la APK Android."
     }
   }
 }

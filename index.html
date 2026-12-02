@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ANTHI — Acceso y Descarga APK</title>
-  <meta name="description" content="Portal oficial de acceso con Google y descarga del APK de ANTHI para Android." />
+  <title>ANTHI — Descarga APK, Consulta de Tokens y Panel Admin</title>
+  <meta name="description" content="Portal oficial de ANTHI: descarga de APK, validación de tokens por código y panel administrador con Google." />
   <style>
     :root {
       --bg: #0a0e14;
@@ -24,11 +24,7 @@
       --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
     }
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
@@ -43,7 +39,7 @@
     }
 
     .container {
-      max-width: 920px;
+      max-width: 960px;
       margin: 0 auto;
       display: grid;
       gap: 20px;
@@ -58,11 +54,7 @@
       padding: 8px 4px;
     }
 
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
+    .brand { display: flex; align-items: center; gap: 12px; }
 
     .brand-badge {
       width: 44px;
@@ -77,16 +69,8 @@
       box-shadow: 0 0 24px rgba(163, 255, 18, 0.25);
     }
 
-    .brand-title {
-      font-size: 1.35rem;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-    }
-
-    .brand-sub {
-      font-size: 0.88rem;
-      color: var(--text-muted);
-    }
+    .brand-title { font-size: 1.35rem; font-weight: 800; letter-spacing: -0.02em; }
+    .brand-sub { font-size: 0.88rem; color: var(--text-muted); }
 
     .status-pill {
       display: inline-flex;
@@ -101,12 +85,7 @@
       color: var(--text-muted);
     }
 
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--amber);
-    }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
 
     .status-pill.authenticated {
       color: var(--lime);
@@ -129,42 +108,27 @@
 
     .hero-grid {
       display: grid;
-      grid-template-columns: 1.15fr 0.85fr;
+      grid-template-columns: 1.05fr 0.95fr;
       gap: 20px;
       align-items: stretch;
     }
 
     @media (max-width: 780px) {
-      .hero-grid {
-        grid-template-columns: 1fr;
-      }
-      .card {
-        padding: 20px;
-      }
+      .hero-grid { grid-template-columns: 1fr; }
+      .card { padding: 20px; }
     }
 
     h1 {
-      font-size: clamp(1.6rem, 3vw, 2.2rem);
+      font-size: clamp(1.55rem, 3vw, 2.15rem);
       line-height: 1.2;
       margin-bottom: 12px;
       letter-spacing: -0.02em;
     }
 
-    .highlight {
-      color: var(--lime);
-    }
+    .highlight { color: var(--lime); }
+    .lead { color: var(--text-muted); font-size: 0.96rem; margin-bottom: 18px; }
 
-    .lead {
-      color: var(--text-muted);
-      font-size: 0.98rem;
-      margin-bottom: 20px;
-    }
-
-    .feature-list {
-      display: grid;
-      gap: 12px;
-      margin-bottom: 20px;
-    }
+    .feature-list { display: grid; gap: 12px; margin-bottom: 18px; }
 
     .feature-item {
       display: flex;
@@ -189,246 +153,11 @@
       font-size: 0.9rem;
     }
 
-    .feature-item strong {
-      display: block;
-      font-size: 0.95rem;
-      margin-bottom: 2px;
-    }
+    .feature-item strong { display: block; font-size: 0.95rem; margin-bottom: 2px; }
+    .feature-item span { display: block; font-size: 0.85rem; color: var(--text-muted); }
 
-    .feature-item span {
-      display: block;
-      font-size: 0.85rem;
-      color: var(--text-muted);
-    }
-
-    .auth-panel {
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      background: linear-gradient(180deg, var(--surface-elevated), var(--surface));
-    }
-
-    .panel-title {
-      font-size: 1.15rem;
-      font-weight: 700;
-      margin-bottom: 8px;
-    }
-
-    .panel-desc {
-      font-size: 0.9rem;
-      color: var(--text-muted);
-      margin-bottom: 20px;
-    }
-
-    .btn {
-      width: 100%;
-      border: none;
-      border-radius: 12px;
-      padding: 14px 18px;
-      font-size: 0.96rem;
-      font-weight: 700;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      text-decoration: none;
-      transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease;
-    }
-
-    .btn:hover:not(:disabled) {
-      transform: translateY(-1px);
-    }
-
-    .btn:active:not(:disabled) {
-      transform: translateY(0);
-    }
-
-    .btn:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
-    }
-
-    .btn-google {
-      background: #ffffff;
-      color: #0f172a;
-    }
-
-    .btn-download {
-      background: var(--lime);
-      color: var(--lime-dark);
-      box-shadow: 0 10px 26px rgba(163, 255, 18, 0.22);
-      margin-bottom: 10px;
-    }
-
-    .btn-logout {
-      background: transparent;
-      color: var(--text-muted);
-      border: 1px solid var(--border);
-    }
-
-    .btn-logout:hover:not(:disabled) {
-      color: var(--text);
-      border-color: var(--text-muted);
-    }
-
-    .user-card {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 14px;
-      background: var(--surface);
-      border: 1px solid rgba(163, 255, 18, 0.3);
-      border-radius: var(--radius-md);
-      margin-bottom: 18px;
-    }
-
-    .avatar {
-      width: 52px;
-      height: 52px;
-      border-radius: 50%;
-      object-fit: cover;
-      border: 2px solid var(--lime);
-      background: var(--surface-elevated);
-      flex-shrink: 0;
-    }
-
-    .avatar-fallback {
-      width: 52px;
-      height: 52px;
-      border-radius: 50%;
-      border: 2px solid var(--lime);
-      background: rgba(163, 255, 18, 0.15);
-      color: var(--lime);
-      font-weight: 800;
-      font-size: 1.2rem;
-      display: grid;
-      place-items: center;
-      flex-shrink: 0;
-    }
-
-    .user-meta {
-      min-width: 0;
-    }
-
-    .user-name {
-      font-weight: 700;
-      font-size: 1rem;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .user-email {
-      font-size: 0.85rem;
-      color: var(--cyan);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .alert-box {
-      display: none;
-      margin-top: 14px;
-      padding: 12px 14px;
-      border-radius: 12px;
-      font-size: 0.88rem;
-      border: 1px solid rgba(255, 82, 82, 0.45);
-      background: var(--red-bg);
-      color: #ffd4d4;
-    }
-
-    .alert-box.visible {
-      display: block;
-    }
-
-    .steps-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 14px;
-      margin-top: 16px;
-    }
-
-    .step-card {
-      background: var(--surface-elevated);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 16px;
-    }
-
-    .step-num {
-      display: inline-block;
-      font-size: 0.75rem;
-      font-weight: 800;
-      color: var(--lime);
-      background: rgba(163, 255, 18, 0.12);
-      padding: 4px 9px;
-      border-radius: 999px;
-      margin-bottom: 8px;
-    }
-
-    .step-card h3 {
-      font-size: 0.96rem;
-      margin-bottom: 6px;
-    }
-
-    .step-card p {
-      font-size: 0.85rem;
-      color: var(--text-muted);
-    }
-
-    .hidden {
-      display: none !important;
-    }
-
-    .spinner {
-      width: 18px;
-      height: 18px;
-      border: 2.5px solid rgba(15, 23, 42, 0.25);
-      border-top-color: #0f172a;
-      border-radius: 50%;
-      animation: spin 0.75s linear infinite;
-    }
-
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-
-    .footer {
-      text-align: center;
-      color: var(--text-muted);
-      font-size: 0.82rem;
-      padding-top: 6px;
-    }
-
-    .license-notice {
-      margin-top: 14px;
-      margin-bottom: 16px;
-      padding: 12px 14px;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 184, 0, 0.45);
-      background: rgba(255, 184, 0, 0.09);
-      color: #ffe4a3;
-      font-size: 0.86rem;
-    }
-
-    .admin-card {
-      border-color: rgba(163, 255, 18, 0.45);
-    }
-
-    .admin-form-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr auto;
-      gap: 10px;
-      margin-top: 14px;
-      margin-bottom: 14px;
-    }
-
-    @media (max-width: 720px) {
-      .admin-form-grid {
-        grid-template-columns: 1fr;
-      }
-    }
+    .panel-title { font-size: 1.15rem; font-weight: 700; margin-bottom: 8px; }
+    .panel-desc { font-size: 0.9rem; color: var(--text-muted); margin-bottom: 16px; }
 
     .input-field, .select-field {
       width: 100%;
@@ -437,30 +166,116 @@
       border: 1px solid var(--border);
       background: var(--surface-elevated);
       color: var(--text);
-      font-size: 0.92rem;
+      font-size: 0.94rem;
     }
 
-    .btn-inline {
-      width: auto;
-      padding: 10px 14px;
-      font-size: 0.84rem;
+    .token-check-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      margin-bottom: 12px;
     }
 
-    .btn-lime {
+    @media (max-width: 480px) {
+      .token-check-row { grid-template-columns: 1fr; }
+    }
+
+    .btn {
+      width: 100%;
+      border: none;
+      border-radius: 12px;
+      padding: 13px 16px;
+      font-size: 0.94rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-decoration: none;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+
+    .btn:hover:not(:disabled) { transform: translateY(-1px); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    .btn-inline { width: auto; padding: 10px 14px; font-size: 0.85rem; }
+    .btn-lime { background: var(--lime); color: var(--lime-dark); }
+    .btn-cyan { background: var(--cyan); color: #052028; }
+    .btn-google { background: #ffffff; color: #0f172a; }
+    .btn-outline { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    .btn-danger { background: var(--red-bg); color: #ffd4d4; border: 1px solid rgba(255, 82, 82, 0.45); }
+
+    .btn-download {
       background: var(--lime);
       color: var(--lime-dark);
+      box-shadow: 0 10px 26px rgba(163, 255, 18, 0.2);
+      margin-top: 12px;
     }
 
-    .btn-outline {
-      background: transparent;
-      color: var(--text);
+    .license-notice {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 184, 0, 0.45);
+      background: rgba(255, 184, 0, 0.09);
+      color: #ffe4a3;
+      font-size: 0.85rem;
+    }
+
+    .token-result-box {
+      margin-top: 10px;
+      margin-bottom: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
       border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      font-size: 0.88rem;
     }
 
-    .btn-danger {
+    .token-result-box.valid {
+      border-color: rgba(163, 255, 18, 0.45);
+      background: rgba(163, 255, 18, 0.08);
+    }
+
+    .token-result-box.invalid {
+      border-color: rgba(255, 82, 82, 0.45);
+      background: var(--red-bg);
+    }
+
+    .alert-box {
+      display: none;
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 0.88rem;
+      border: 1px solid rgba(255, 82, 82, 0.45);
       background: var(--red-bg);
       color: #ffd4d4;
-      border: 1px solid rgba(255, 82, 82, 0.45);
+    }
+
+    .alert-box.visible { display: block; }
+
+    .admin-card { border-color: rgba(163, 255, 18, 0.45); }
+
+    .admin-auth-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .admin-form-grid {
+      display: grid;
+      grid-template-columns: 1fr 140px auto;
+      gap: 10px;
+      margin-top: 14px;
+      margin-bottom: 14px;
+    }
+
+    @media (max-width: 720px) {
+      .admin-form-grid { grid-template-columns: 1fr; }
     }
 
     .generated-banner {
@@ -492,10 +307,7 @@
       margin-bottom: 12px;
     }
 
-    .codes-list {
-      display: grid;
-      gap: 10px;
-    }
+    .codes-list { display: grid; gap: 10px; }
 
     .code-row {
       background: var(--surface-elevated);
@@ -522,32 +334,15 @@
       text-transform: uppercase;
     }
 
-    .badge-active {
-      background: rgba(163, 255, 18, 0.14);
-      color: var(--lime);
-    }
+    .badge-active { background: rgba(163, 255, 18, 0.14); color: var(--lime); }
+    .badge-expired { background: rgba(255, 184, 0, 0.16); color: var(--amber); }
+    .badge-blocked { background: var(--red-bg); color: var(--red); }
 
-    .badge-paused {
-      background: rgba(255, 184, 0, 0.16);
-      color: var(--amber);
-    }
+    .code-meta { font-size: 0.84rem; color: var(--text-muted); }
+    .code-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
-    .badge-revoked {
-      background: var(--red-bg);
-      color: var(--red);
-    }
-
-    .code-meta {
-      font-size: 0.84rem;
-      color: var(--text-muted);
-    }
-
-    .code-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-    }
+    .hidden { display: none !important; }
+    .footer { text-align: center; color: var(--text-muted); font-size: 0.82rem; padding-top: 6px; }
   </style>
 </head>
 <body>
@@ -556,13 +351,13 @@
       <div class="brand">
         <div class="brand-badge" aria-hidden="true">AN</div>
         <div>
-          <div class="brand-title">ANTHI</div>
-          <div class="brand-sub">Automatización inteligente para conductores en Android</div>
+          <div class="brand-title">ANTHI — InDriverRadarBot</div>
+          <div class="brand-sub">Activación directa por Token en APK • Administración Web con Google</div>
         </div>
       </div>
       <div id="authStatusPill" class="status-pill">
         <span class="status-dot" aria-hidden="true"></span>
-        <span id="authStatusText">Verificando sesión...</span>
+        <span id="authStatusText">Portal de Tokens</span>
       </div>
     </header>
 
@@ -570,207 +365,160 @@
       <article class="card">
         <h1>Filtra y acepta viajes rentables <span class="highlight">en milisegundos</span>.</h1>
         <p class="lead">
-          ANTHI analiza en tiempo real las tarjetas de solicitud de inDriver mediante
-          el Servicio de Accesibilidad de Android y automatiza tu respuesta solo cuando la oferta
-          cumple tus reglas exactas.
+          La aplicación Android funciona con activación directa mediante <strong>Código / Token</strong>
+          vinculado a un único dispositivo, sin requerir Google Sign-In dentro de la APK.
         </p>
 
         <div class="feature-list">
           <div class="feature-item">
             <div class="feature-icon" aria-hidden="true">1</div>
             <div>
-              <strong>Lectura rápida de ofertas</strong>
-              <span>Detecta distancia de recogida, distancia del recorrido y tarifa en formatos locales ($7.500, COP, km/m).</span>
+              <strong>Modo inDriver en 2 pasos (100% metros)</strong>
+              <span>Escanea tarjetas, calcula $/km real y selecciona y confirma la mejor oferta al instante.</span>
             </div>
           </div>
 
           <div class="feature-item">
             <div class="feature-icon" aria-hidden="true">2</div>
             <div>
-              <strong>Filtro preciso por rango y $/km</strong>
-              <span>Configura recogida máxima, trayecto mínimo/máximo, valor por kilómetro y retraso humano aleatorio.</span>
+              <strong>Modo P1000 / Disparo Rápido</strong>
+              <span>Gatillo inmediato sobre aviso o coordenada (X, Y) calibrada en milisegundos.</span>
             </div>
           </div>
 
           <div class="feature-item">
             <div class="feature-icon" aria-hidden="true">3</div>
             <div>
-              <strong>Burbuja flotante ON / OFF</strong>
-              <span>Control rápido sobre la pantalla con contador de servicios aceptados durante la jornada.</span>
+              <strong>Token único por celular</strong>
+              <span>Cada código se amarra automáticamente al Android ID del primer dispositivo que lo active.</span>
             </div>
           </div>
         </div>
       </article>
 
-      <aside class="card auth-panel" aria-live="polite">
-        <!-- Estado: Cargando sesión inicial -->
-        <div id="loadingView">
-          <h2 class="panel-title">Conectando con Google Auth</h2>
-          <p class="panel-desc">Comprobando si ya tienes una sesión activa en este navegador...</p>
+      <!-- Vista de Usuario en la Web: Validar Token + Descargar APK -->
+      <aside class="card" aria-live="polite">
+        <h2 class="panel-title">Validar Código / Token</h2>
+        <p class="panel-desc">
+          Ingresa tu token de acceso (ej. <span class="code-mono">ANTHI-8492</span>) para verificar
+          su estado actual y cuántos días restantes tiene.
+        </p>
+
+        <div class="token-check-row">
+          <input
+            id="etWebTokenLookup"
+            type="text"
+            class="input-field"
+            placeholder="Ingresa tu Código / Token"
+            maxlength="32"
+            autocomplete="off"
+          />
+          <button id="btnWebCheckToken" type="button" class="btn btn-cyan btn-inline">
+            Validar
+          </button>
         </div>
 
-        <!-- Estado: Sin sesión -->
-        <div id="loggedOutView" class="hidden">
-          <div>
-            <h2 class="panel-title">Acceso de Conductor</h2>
-            <p class="panel-desc">
-              Inicia sesión con tu cuenta de Google para desbloquear la descarga directa del archivo APK
-              para Android.
-            </p>
-            <div class="license-notice">
-              <strong>Importante:</strong> Descargar la APK no activa la aplicación. Para usar el bot deberás
-              iniciar sesión con Google dentro de la app e ingresar un código de licencia generado por el administrador.
-            </div>
-          </div>
+        <div id="webTokenLookupResult" class="token-result-box hidden"></div>
 
-          <div>
-            <button id="btnGoogleSignIn" type="button" class="btn btn-google">
-              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"/>
-                <path fill="#34A853" d="M3.6 7.5l3.2 2.3C7.7 7.6 9.7 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.4 14.6 2.5 12 2.5 8.3 2.5 5.1 4.6 3.6 7.5z"/>
-                <path fill="#FBBC05" d="M12 21.5c2.5 0 4.7-.8 6.3-2.3l-2.9-2.4c-.8.6-1.9 1-3.4 1-2.6 0-4.8-1.7-5.6-4.1l-3.2 2.5c1.5 3.1 4.8 5.3 8.8 5.3z"/>
-                <path fill="#4285F4" d="M21.1 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.1 2.5-2.1 3.2l2.9 2.4c1.7-1.6 2.8-4 2.8-7.9z"/>
-              </svg>
-              <span id="btnGoogleLabel">Continuar con Google</span>
-            </button>
-          </div>
+        <div class="license-notice">
+          <strong>Importante:</strong> Descargar la APK <strong>no activa</strong> el servicio. Al abrir la
+          aplicación en Android ingresa tu código en <em>"Ingresa tu Código de Acceso"</em> y pulsa <em>"Activar / Entrar"</em>.
         </div>
 
-        <!-- Estado: Sesión iniciada -->
-        <div id="loggedInView" class="hidden">
-          <div>
-            <h2 class="panel-title">Sesión verificada</h2>
-            <p class="panel-desc">Ya puedes descargar el paquete APK más reciente de ANTHI.</p>
+        <a id="btnDownloadApk" href="#" class="btn btn-download" target="_blank" rel="noopener noreferrer" download>
+          Descargar APK Android
+        </a>
 
-            <div class="user-card">
-              <img id="userPhoto" class="avatar hidden" alt="Foto de perfil de Google" />
-              <div id="userAvatarFallback" class="avatar-fallback" aria-hidden="true">U</div>
-              <div class="user-meta">
-                <div id="userName" class="user-name">Usuario</div>
-                <div id="userEmail" class="user-email">correo@ejemplo.com</div>
-              </div>
-            </div>
-
-            <div class="license-notice">
-              <strong>Activación obligatoria:</strong> Descargar la APK <strong>no activa</strong> la app.
-              Solicita un código único al administrador e ingrésalo al abrir la aplicación.
-            </div>
-          </div>
-
-          <div>
-            <a id="btnDownloadApk" href="#" class="btn btn-download" target="_blank" rel="noopener noreferrer" download>
-              Descargar APK
-            </a>
-            <button id="btnSignOut" type="button" class="btn btn-logout">
-              Cerrar sesión
-            </button>
-          </div>
-        </div>
-
-        <div id="errorBox" class="alert-box" role="alert"></div>
+        <div id="publicErrorBox" class="alert-box" role="alert"></div>
       </aside>
     </section>
 
-    <!-- Panel Exclusivo de Administrador (visible solo para ADMIN_EMAIL) -->
-    <section id="adminPortalSection" class="card admin-card hidden" aria-live="polite">
-      <div class="code-row-top">
+    <!-- Acceso exclusivo de Administrador con Google Sign-In -->
+    <section class="card admin-card" aria-live="polite">
+      <div class="admin-auth-bar">
         <div>
-          <h2 class="panel-title highlight">Superpoder de Administrador — Gestión de Licencias</h2>
-          <p class="panel-desc" style="margin-bottom: 0;">
-            Genera códigos únicos, cópialos y controla activación, pausa, extensión o revocación en tiempo real.
+          <h2 class="panel-title highlight" style="margin-bottom:4px;">Panel Administrador (Solo Admin)</h2>
+          <p id="adminAuthDesc" class="panel-desc" style="margin-bottom:0;">
+            Inicia sesión con tu cuenta Google de administrador para generar y controlar tokens en Firebase.
           </p>
         </div>
-        <span class="badge badge-active">ADMIN ÚNICO</span>
-      </div>
-
-      <div class="admin-form-grid">
-        <select id="adminDurationSelect" class="select-field" aria-label="Vigencia del código">
-          <option value="7d">7 días</option>
-          <option value="1m">1 mes</option>
-          <option value="3m">3 meses</option>
-          <option value="1y">1 año</option>
-          <option value="forever">Para siempre / Por siempre</option>
-        </select>
-        <input
-          id="adminCodeNote"
-          type="text"
-          maxlength="120"
-          class="input-field"
-          placeholder="Nota opcional (nombre o referencia del conductor)"
-        />
-        <button id="btnWebGenerateCode" type="button" class="btn btn-lime btn-inline">
-          Generar Código
-        </button>
-      </div>
-
-      <div id="webGeneratedBanner" class="generated-banner hidden">
-        <div>
-          <div class="code-meta">Último código generado:</div>
-          <div id="webLastGeneratedCode" class="code-mono"></div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+          <button id="btnGoogleSignIn" type="button" class="btn btn-google btn-inline">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"/>
+              <path fill="#34A853" d="M3.6 7.5l3.2 2.3C7.7 7.6 9.7 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.4 14.6 2.5 12 2.5 8.3 2.5 5.1 4.6 3.6 7.5z"/>
+              <path fill="#FBBC05" d="M12 21.5c2.5 0 4.7-.8 6.3-2.3l-2.9-2.4c-.8.6-1.9 1-3.4 1-2.6 0-4.8-1.7-5.6-4.1l-3.2 2.5c1.5 3.1 4.8 5.3 8.8 5.3z"/>
+              <path fill="#4285F4" d="M21.1 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.1 2.5-2.1 3.2l2.9 2.4c1.7-1.6 2.8-4 2.8-7.9z"/>
+            </svg>
+            <span id="btnGoogleLabel">Entrar como Admin (Google)</span>
+          </button>
+          <button id="btnSignOut" type="button" class="btn btn-outline btn-inline hidden">
+            Cerrar sesión
+          </button>
         </div>
-        <button id="btnWebCopyLastCode" type="button" class="btn btn-outline btn-inline">
-          Copiar Código
-        </button>
       </div>
 
-      <div class="admin-toolbar">
-        <strong>Códigos registrados</strong>
-        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <label for="adminExtendDurationSelect" class="code-meta">Extender con:</label>
-          <select id="adminExtendDurationSelect" class="select-field" style="width:auto; padding:8px 12px;">
-            <option value="7d">+7 días</option>
-            <option value="1m">+1 mes</option>
-            <option value="3m">+3 meses</option>
-            <option value="1y">+1 año</option>
-            <option value="forever">Para siempre</option>
+      <div id="adminNonAuthorizedNotice" class="alert-box"></div>
+
+      <div id="adminPortalSection" class="hidden" style="margin-top:16px;">
+        <div class="admin-form-grid">
+          <select id="adminDurationSelect" class="select-field" aria-label="Días de duración del token">
+            <option value="1">1 día</option>
+            <option value="7" selected>7 días</option>
+            <option value="15">15 días</option>
+            <option value="30">30 días</option>
+            <option value="custom">Personalizado (días)</option>
           </select>
-          <select id="adminFilterSelect" class="select-field" style="width:auto; padding:8px 12px;">
-            <option value="all">Todos</option>
-            <option value="available">Activos (sin usar)</option>
-            <option value="used">Usados (activos)</option>
-            <option value="expired">Vencidos</option>
-            <option value="paused">Pausados</option>
-            <option value="revoked">Revocados</option>
-          </select>
-        </div>
-      </div>
-
-      <div id="adminCodesList" class="codes-list"></div>
-    </section>
-
-    <section class="card">
-      <h2 class="panel-title">Guía rápida de instalación en Android</h2>
-      <p class="panel-desc">Sigue estos cuatro pasos después de descargar el archivo <strong>.apk</strong>:</p>
-
-      <div class="steps-grid">
-        <div class="step-card">
-          <span class="step-num">PASO 1</span>
-          <h3>Permitir orígenes desconocidos</h3>
-          <p>Al abrir el APK desde tu navegador o Gestor de Archivos, concede el permiso para instalar aplicaciones de esa fuente.</p>
+          <input
+            id="adminCustomDays"
+            type="number"
+            min="1"
+            max="3650"
+            value="7"
+            class="input-field"
+            aria-label="Cantidad de días"
+            placeholder="Días"
+          />
+          <button id="btnWebGenerateCode" type="button" class="btn btn-lime btn-inline">
+            Generar Token
+          </button>
         </div>
 
-        <div class="step-card">
-          <span class="step-num">PASO 2</span>
-          <h3>Activar Accesibilidad</h3>
-          <p>Dentro de ANTHI, toca <em>Abrir Ajustes de Accesibilidad</em> y habilita el servicio para leer ofertas de inDriver.</p>
+        <div id="webGeneratedBanner" class="generated-banner hidden">
+          <div>
+            <div class="code-meta">Último token creado:</div>
+            <div id="webLastGeneratedCode" class="code-mono"></div>
+          </div>
+          <button id="btnWebCopyLastCode" type="button" class="btn btn-outline btn-inline">
+            Copiar Token
+          </button>
         </div>
 
-        <div class="step-card">
-          <span class="step-num">PASO 3</span>
-          <h3>Conceder permiso Overlay</h3>
-          <p>Toca <em>Permitir Mostrar sobre Apps</em> para que la burbuja flotante ON/OFF permanezca visible encima de otras apps.</p>
+        <div class="admin-toolbar">
+          <strong>Tokens en Firebase (<span class="code-mono">tokens/{codigo}</span>)</strong>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <label for="adminExtendDaysSelect" class="code-meta">Extender:</label>
+            <select id="adminExtendDaysSelect" class="select-field" style="width:auto; padding:8px 12px;">
+              <option value="1">+1 día</option>
+              <option value="7" selected>+7 días</option>
+              <option value="15">+15 días</option>
+              <option value="30">+30 días</option>
+            </select>
+            <select id="adminFilterSelect" class="select-field" style="width:auto; padding:8px 12px;">
+              <option value="all">Todos</option>
+              <option value="activo">Activos</option>
+              <option value="expirado">Expirados</option>
+              <option value="bloqueado">Bloqueados</option>
+            </select>
+          </div>
         </div>
 
-        <div class="step-card">
-          <span class="step-num">PASO 4</span>
-          <h3>Guardar reglas e iniciar</h3>
-          <p>Ajusta tu distancia máxima, tarifa mínima/máxima por km y retraso humano, guarda la configuración e inicia la burbuja.</p>
-        </div>
+        <div id="adminCodesList" class="codes-list"></div>
       </div>
     </section>
 
     <footer class="footer">
-      ANTHI • Portal de distribución web compatible con GitHub Pages y Firebase Auth
+      ANTHI • Colección Firestore <code>tokens/{codigo}</code> • Google Auth exclusivo de Administrador Web
     </footer>
   </main>
 
@@ -789,8 +537,10 @@
       getFirestore,
       collection,
       doc,
+      getDoc,
       setDoc,
       updateDoc,
+      deleteDoc,
       onSnapshot,
       query,
       orderBy,
@@ -798,9 +548,6 @@
       Timestamp
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-    // =========================================================================
-    // 1. CONFIGURACIÓN DE FIREBASE WEB ("Bot-Indriver-ANTHI", "BOT INDRIVER")
-    // =========================================================================
     const firebaseConfig = {
       apiKey: "AIzaSyDsNc6edhKyw7arILXZGW26ccP9PvowOzU",
       authDomain: "bot-indriver-2fbe8.firebaseapp.com",
@@ -811,85 +558,52 @@
       measurementId: "G-TKJX4XWGST"
     };
 
-    // Base Firestore aprovisionada (debe coincidir con firebase_applet_config.xml)
     const FIRESTORE_DATABASE_ID = "ai-studio-android-farepilo-c25b265a-7c0e-4b8f-a0c9-0b7af60c926c";
 
-    // ÚNICO MÁXIMO ADMINISTRADOR: modifica este correo si deseas cambiar la cuenta admin.
+    // ÚNICO CORREO ADMINISTRADOR EN LA WEB
     const ADMIN_EMAIL = "cm2026enero@gmail.com";
 
-    const DURATION_LABELS = {
-      "7d": "7 días",
-      "1m": "1 mes",
-      "3m": "3 meses",
-      "1y": "1 año",
-      "forever": "Para siempre"
-    };
-
-    // =========================================================================
-    // 2. ENLACE DE DESCARGA DEL APK (GitHub Releases o URL directa del .apk)
-    // =========================================================================
     const APK_DOWNLOAD_URL = "https://github.com/thiago8a2026/BOT-INDRIVER-/releases/download/V1.0.0/ANTHI-V1.0.0.apk";
 
-    // Referencias del DOM
-    const loadingView = document.getElementById("loadingView");
-    const loggedOutView = document.getElementById("loggedOutView");
-    const loggedInView = document.getElementById("loggedInView");
     const authStatusPill = document.getElementById("authStatusPill");
     const authStatusText = document.getElementById("authStatusText");
+    const etWebTokenLookup = document.getElementById("etWebTokenLookup");
+    const btnWebCheckToken = document.getElementById("btnWebCheckToken");
+    const webTokenLookupResult = document.getElementById("webTokenLookupResult");
+    const btnDownloadApk = document.getElementById("btnDownloadApk");
+    const publicErrorBox = document.getElementById("publicErrorBox");
+
+    const adminAuthDesc = document.getElementById("adminAuthDesc");
     const btnGoogleSignIn = document.getElementById("btnGoogleSignIn");
     const btnGoogleLabel = document.getElementById("btnGoogleLabel");
-    const btnDownloadApk = document.getElementById("btnDownloadApk");
     const btnSignOut = document.getElementById("btnSignOut");
-    const userPhoto = document.getElementById("userPhoto");
-    const userAvatarFallback = document.getElementById("userAvatarFallback");
-    const userName = document.getElementById("userName");
-    const userEmail = document.getElementById("userEmail");
-    const errorBox = document.getElementById("errorBox");
-
+    const adminNonAuthorizedNotice = document.getElementById("adminNonAuthorizedNotice");
     const adminPortalSection = document.getElementById("adminPortalSection");
+
     const adminDurationSelect = document.getElementById("adminDurationSelect");
-    const adminExtendDurationSelect = document.getElementById("adminExtendDurationSelect");
-    const adminFilterSelect = document.getElementById("adminFilterSelect");
-    const adminCodeNote = document.getElementById("adminCodeNote");
+    const adminCustomDays = document.getElementById("adminCustomDays");
     const btnWebGenerateCode = document.getElementById("btnWebGenerateCode");
     const webGeneratedBanner = document.getElementById("webGeneratedBanner");
     const webLastGeneratedCode = document.getElementById("webLastGeneratedCode");
     const btnWebCopyLastCode = document.getElementById("btnWebCopyLastCode");
+    const adminExtendDaysSelect = document.getElementById("adminExtendDaysSelect");
+    const adminFilterSelect = document.getElementById("adminFilterSelect");
     const adminCodesList = document.getElementById("adminCodesList");
 
     let adminUnsubscribe = null;
-    let cachedLicenses = [];
+    let cachedTokens = [];
     let lastGeneratedCode = "";
 
     btnDownloadApk.href = APK_DOWNLOAD_URL;
-    btnDownloadApk.addEventListener("click", (event) => {
-      if (
-        !APK_DOWNLOAD_URL ||
-        APK_DOWNLOAD_URL === "PEGA_AQUI_TU_ENLACE_APK" ||
-        APK_DOWNLOAD_URL === "PASTE_YOUR_APK_URL_HERE"
-      ) {
-        event.preventDefault();
-        showError("Configura primero la constante APK_DOWNLOAD_URL en index.html con el enlace real del APK.");
+
+    adminDurationSelect.addEventListener("change", () => {
+      if (adminDurationSelect.value !== "custom") {
+        adminCustomDays.value = adminDurationSelect.value;
       }
     });
 
-    function showError(message) {
-      errorBox.textContent = message;
-      errorBox.classList.add("visible");
-    }
-
-    function clearError() {
-      errorBox.textContent = "";
-      errorBox.classList.remove("visible");
-    }
-
-    function setLoadingState(isLoading) {
-      btnGoogleSignIn.disabled = isLoading;
-      if (isLoading) {
-        btnGoogleLabel.innerHTML = '<span class="spinner" aria-hidden="true"></span> Abriendo Google...';
-      } else {
-        btnGoogleLabel.textContent = "Continuar con Google";
-      }
+    function normalizeTokenCode(raw) {
+      return (raw || "").trim().toUpperCase().replace(/\s+/g, "");
     }
 
     function isAdminUser(user) {
@@ -901,395 +615,348 @@
       );
     }
 
-    function generateLicenseCode() {
-      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      const bytes = new Uint8Array(8);
+    function generateRandomTokenCode() {
+      const digits = "0123456789";
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      const bytes = new Uint8Array(6);
       crypto.getRandomValues(bytes);
-      let s1 = "";
-      let s2 = "";
-      for (let i = 0; i < 4; i++) s1 += alphabet[bytes[i] % alphabet.length];
-      for (let i = 4; i < 8; i++) s2 += alphabet[bytes[i] % alphabet.length];
-      return `ANT-${s1}-${s2}`;
+      let numPart = "";
+      for (let i = 0; i < 4; i++) numPart += digits[bytes[i] % digits.length];
+      let suffix = "";
+      for (let i = 4; i < 6; i++) suffix += chars[bytes[i] % chars.length];
+      return `ANTHI-${numPart}${suffix}`;
     }
 
-    function computeExtendedExpiryDate(currentExpiresAt, durationType) {
-      if (durationType === "forever") return null;
-      const nowMs = Date.now();
-      const existingMs = currentExpiresAt && typeof currentExpiresAt.toMillis === "function"
-        ? currentExpiresAt.toMillis()
+    function computeRemainingDays(fechaExpiracion) {
+      if (!fechaExpiracion || typeof fechaExpiracion.toMillis !== "function") return 0;
+      const diffMs = fechaExpiracion.toMillis() - Date.now();
+      if (diffMs <= 0) return 0;
+      return Math.ceil(diffMs / 86400000);
+    }
+
+    function effectiveTokenStatus(item) {
+      if (item.estado === "bloqueado") return "bloqueado";
+      const expMs = item.fechaExpiracion && typeof item.fechaExpiracion.toMillis === "function"
+        ? item.fechaExpiracion.toMillis()
         : 0;
-      const anchor = new Date(Math.max(nowMs, existingMs));
-      if (durationType === "7d") anchor.setDate(anchor.getDate() + 7);
-      else if (durationType === "1m") anchor.setMonth(anchor.getMonth() + 1);
-      else if (durationType === "3m") anchor.setMonth(anchor.getMonth() + 3);
-      else if (durationType === "1y") anchor.setFullYear(anchor.getFullYear() + 1);
-      return anchor;
+      if (item.estado === "expirado" || expMs <= Date.now()) {
+        return "expirado";
+      }
+      return "activo";
     }
 
-    function classifyLicense(item) {
-      const nowMs = Date.now();
-      if (item.status === "revoked") return { key: "revoked", label: "Revocado", badgeClass: "badge-revoked" };
-      if (item.status === "paused") return { key: "paused", label: "Pausado", badgeClass: "badge-paused" };
-      const expMs = item.expiresAt && typeof item.expiresAt.toMillis === "function" ? item.expiresAt.toMillis() : null;
-      if (item.durationType !== "forever" && expMs !== null && nowMs >= expMs) {
-        return { key: "expired", label: "Vencido", badgeClass: "badge-revoked" };
-      }
-      if (item.boundUserId) {
-        return { key: "used", label: "Usado (Activo)", badgeClass: "badge-active" };
-      }
-      return { key: "available", label: "Activo (Disponible)", badgeClass: "badge-active" };
+    function showPublicError(msg) {
+      publicErrorBox.textContent = msg;
+      publicErrorBox.classList.add("visible");
     }
 
-    async function copyCode(text) {
+    function clearPublicError() {
+      publicErrorBox.textContent = "";
+      publicErrorBox.classList.remove("visible");
+    }
+
+    async function copyText(text) {
       try {
         await navigator.clipboard.writeText(text);
         authStatusText.textContent = `Copiado: ${text}`;
-        setTimeout(() => {
-          if (authStatusPill.classList.contains("authenticated")) {
-            authStatusText.textContent = "Sesión activa";
-          }
-        }, 2500);
       } catch (_) {
-        showError(`No se pudo copiar automáticamente. Código: ${text}`);
+        alert(`Token: ${text}`);
       }
     }
 
-    function mapAuthError(error) {
-      const code = error?.code || "";
-      switch (code) {
-        case "auth/popup-closed-by-user":
-          return "Cerraste la ventana de Google antes de completar el acceso. Inténtalo de nuevo.";
-        case "auth/cancelled-popup-request":
-          return "Se canceló la solicitud anterior porque abriste otra ventana de acceso.";
-        case "auth/popup-blocked":
-          return "El navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio.";
-        case "auth/unauthorized-domain":
-          return "Este dominio no está autorizado en Firebase Authentication. Agrégalo en Authentication > Settings > Authorized domains.";
-        case "auth/network-request-failed":
-          return "Error de conexión. Verifica tu acceso a internet e inténtalo nuevamente.";
-        case "auth/invalid-api-key":
-          return "La configuración de Firebase (apiKey) no es válida. Revisa el objeto firebaseConfig.";
-        default:
-          return `No se pudo iniciar sesión (${code || "error desconocido"}). Revisa tu configuración de Firebase.`;
-      }
-    }
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app, FIRESTORE_DATABASE_ID);
+    auth.languageCode = "es";
 
-    const isPlaceholderConfig =
-      !firebaseConfig.apiKey ||
-      firebaseConfig.apiKey.includes("PEGA_AQUI") ||
-      firebaseConfig.projectId === "TU_PROYECTO";
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
 
-    if (isPlaceholderConfig) {
-      loadingView.classList.add("hidden");
-      loggedOutView.classList.remove("hidden");
-      authStatusText.textContent = "Configuración pendiente";
-      showError("Configura primero tus credenciales reales en 'const firebaseConfig' dentro de index.html para habilitar el inicio de sesión con Google.");
-      btnGoogleSignIn.addEventListener("click", () => {
-        showError("Debes reemplazar los valores de ejemplo en 'firebaseConfig' antes de iniciar sesión.");
-      });
-    } else {
-      const app = initializeApp(firebaseConfig);
-      const auth = getAuth(app);
-      const db = getFirestore(app, FIRESTORE_DATABASE_ID);
-      auth.languageCode = "es";
-
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: "select_account" });
-
-      function stopAdminListener() {
-        if (adminUnsubscribe) {
-          adminUnsubscribe();
-          adminUnsubscribe = null;
-        }
-        cachedLicenses = [];
-        adminCodesList.replaceChildren();
+    // Vista de Usuario en la Web: consultar estado y días restantes de un token
+    async function checkPublicToken() {
+      clearPublicError();
+      webTokenLookupResult.classList.add("hidden");
+      const code = normalizeTokenCode(etWebTokenLookup.value);
+      if (!/^[A-Z0-9-]{6,32}$/.test(code)) {
+        showPublicError("Ingresa un código válido (ej. ANTHI-8492).");
+        return;
       }
 
-      function renderAdminLicenses() {
-        adminCodesList.replaceChildren();
-        const filter = adminFilterSelect.value;
-        const filtered = cachedLicenses.filter((item) => {
-          if (filter === "all") return true;
-          return classifyLicense(item).key === filter;
-        });
-
-        if (filtered.length === 0) {
-          const empty = document.createElement("div");
-          empty.className = "code-meta";
-          empty.textContent = "No hay códigos para el filtro seleccionado.";
-          adminCodesList.appendChild(empty);
+      btnWebCheckToken.disabled = true;
+      try {
+        const snap = await getDoc(doc(db, "tokens", code));
+        if (!snap.exists()) {
+          webTokenLookupResult.className = "token-result-box invalid";
+          webTokenLookupResult.textContent = `El código ${code} no existe.`;
+          webTokenLookupResult.classList.remove("hidden");
           return;
         }
+        const data = snap.data();
+        const eff = effectiveTokenStatus(data);
+        const daysLeft = computeRemainingDays(data.fechaExpiracion);
+        const expDateStr = data.fechaExpiracion?.toDate
+          ? data.fechaExpiracion.toDate().toLocaleString("es-CO")
+          : "N/A";
+        const deviceInfo = data.deviceId
+          ? `Vinculado a dispositivo (${String(data.deviceId).slice(0, 8)}...)`
+          : "Libre (se vinculará al primer celular que lo active)";
 
-        for (const item of filtered) {
-          const info = classifyLicense(item);
-          const row = document.createElement("div");
-          row.className = "code-row";
+        webTokenLookupResult.className = `token-result-box ${eff === "activo" ? "valid" : "invalid"}`;
+        webTokenLookupResult.replaceChildren();
 
-          const top = document.createElement("div");
-          top.className = "code-row-top";
+        const titleEl = document.createElement("div");
+        titleEl.innerHTML = `<strong>Estado:</strong> ${eff.toUpperCase()} • <strong>Días restantes:</strong> ${daysLeft}`;
+        const expEl = document.createElement("div");
+        expEl.className = "code-meta";
+        expEl.textContent = `Vigencia asignada: ${data.diasDuracion} día(s) • Vence: ${expDateStr}`;
+        const devEl = document.createElement("div");
+        devEl.className = "code-meta";
+        devEl.textContent = `Dispositivo: ${deviceInfo}`;
 
-          const codeSpan = document.createElement("span");
-          codeSpan.className = "code-mono";
-          codeSpan.textContent = item.code;
+        webTokenLookupResult.appendChild(titleEl);
+        webTokenLookupResult.appendChild(expEl);
+        webTokenLookupResult.appendChild(devEl);
+        webTokenLookupResult.classList.remove("hidden");
+      } catch (err) {
+        showPublicError(`No se pudo consultar el token: ${err.message}`);
+      } finally {
+        btnWebCheckToken.disabled = false;
+      }
+    }
 
-          const badge = document.createElement("span");
-          badge.className = `badge ${info.badgeClass}`;
-          badge.textContent = info.label;
+    btnWebCheckToken.addEventListener("click", checkPublicToken);
+    etWebTokenLookup.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") checkPublicToken();
+    });
 
-          top.appendChild(codeSpan);
-          top.appendChild(badge);
-          row.appendChild(top);
+    function stopAdminListener() {
+      if (adminUnsubscribe) {
+        adminUnsubscribe();
+        adminUnsubscribe = null;
+      }
+      cachedTokens = [];
+      adminCodesList.replaceChildren();
+    }
 
-          const expiryStr = item.durationType === "forever"
-            ? "Sin vencimiento"
-            : (item.expiresAt && typeof item.expiresAt.toDate === "function"
-              ? item.expiresAt.toDate().toLocaleString("es-CO")
-              : "Inicia al activar");
+    function renderAdminTokens() {
+      adminCodesList.replaceChildren();
+      const filter = adminFilterSelect.value;
+      const filtered = cachedTokens.filter((item) => {
+        if (filter === "all") return true;
+        return effectiveTokenStatus(item) === filter;
+      });
 
-          const meta = document.createElement("div");
-          meta.className = "code-meta";
-          meta.textContent = `Vigencia: ${item.durationLabel || DURATION_LABELS[item.durationType] || item.durationType} • Vence: ${expiryStr}`;
-          row.appendChild(meta);
+      if (filtered.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "code-meta";
+        empty.textContent = "No hay tokens registrados para este filtro.";
+        adminCodesList.appendChild(empty);
+        return;
+      }
 
-          const binding = document.createElement("div");
-          binding.className = "code-meta";
-          const ownerText = item.boundEmail ? `Usuario: ${item.boundEmail}` : "Sin usuario asignado";
-          const noteText = item.note ? ` • Nota: ${item.note}` : "";
-          binding.textContent = ownerText + noteText;
-          row.appendChild(binding);
+      for (const item of filtered) {
+        const eff = effectiveTokenStatus(item);
+        const daysLeft = computeRemainingDays(item.fechaExpiracion);
+        const row = document.createElement("div");
+        row.className = "code-row";
 
-          const actions = document.createElement("div");
-          actions.className = "code-actions";
+        const top = document.createElement("div");
+        top.className = "code-row-top";
 
-          const mkBtn = (label, cls, onClick, disabled = false) => {
-            const b = document.createElement("button");
-            b.type = "button";
-            b.className = `btn btn-inline ${cls}`;
-            b.textContent = label;
-            b.disabled = disabled;
-            b.addEventListener("click", onClick);
-            return b;
-          };
+        const codeSpan = document.createElement("span");
+        codeSpan.className = "code-mono";
+        codeSpan.textContent = item.codigo;
 
-          actions.appendChild(mkBtn("Copiar", "btn-outline", () => copyCode(item.code)));
+        const badge = document.createElement("span");
+        badge.className = `badge ${eff === "activo" ? "badge-active" : eff === "expirado" ? "badge-expired" : "badge-blocked"}`;
+        badge.textContent = eff;
+
+        top.appendChild(codeSpan);
+        top.appendChild(badge);
+        row.appendChild(top);
+
+        const expStr = item.fechaExpiracion?.toDate
+          ? item.fechaExpiracion.toDate().toLocaleString("es-CO")
+          : "N/A";
+        const meta = document.createElement("div");
+        meta.className = "code-meta";
+        meta.textContent = `Duración: ${item.diasDuracion} día(s) • Restantes: ${daysLeft} día(s) • Expira: ${expStr}`;
+        row.appendChild(meta);
+
+        const devMeta = document.createElement("div");
+        devMeta.className = "code-meta";
+        devMeta.textContent = item.deviceId
+          ? `Device ID vinculado: ${item.deviceId}`
+          : "Device ID: null (sin vincular)";
+        row.appendChild(devMeta);
+
+        const actions = document.createElement("div");
+        actions.className = "code-actions";
+        const mkBtn = (label, cls, handler, disabled = false) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = `btn btn-inline ${cls}`;
+          b.textContent = label;
+          b.disabled = disabled;
+          b.addEventListener("click", handler);
+          return b;
+        };
+
+        actions.appendChild(mkBtn("Copiar", "btn-outline", () => copyText(item.codigo)));
+        actions.appendChild(
+          mkBtn("Activar", "btn-lime", async () => {
+            await updateDoc(doc(db, "tokens", item.codigo), { estado: "activo" });
+          }, item.estado === "activo")
+        );
+        actions.appendChild(
+          mkBtn("Bloquear", "btn-danger", async () => {
+            await updateDoc(doc(db, "tokens", item.codigo), { estado: "bloqueado" });
+          }, item.estado === "bloqueado")
+        );
+        actions.appendChild(
+          mkBtn("Extender", "btn-outline", async () => {
+            const extraDays = Math.max(1, parseInt(adminExtendDaysSelect.value, 10) || 7);
+            const currentExpMs = item.fechaExpiracion?.toMillis ? item.fechaExpiracion.toMillis() : 0;
+            const anchorMs = Math.max(Date.now(), currentExpMs);
+            const nextExp = new Date(anchorMs + extraDays * 86400000);
+            await updateDoc(doc(db, "tokens", item.codigo), {
+              estado: "activo",
+              diasDuracion: (Number(item.diasDuracion) || 0) + extraDays,
+              fechaExpiracion: Timestamp.fromDate(nextExp)
+            });
+          })
+        );
+        if (item.deviceId) {
           actions.appendChild(
-            mkBtn("Activar", "btn-lime", async () => {
-              await updateDoc(doc(db, "licenses", item.code), {
-                status: "active",
-                updatedAt: serverTimestamp()
-              });
-            }, item.status === "active")
-          );
-          actions.appendChild(
-            mkBtn("Pausar", "btn-outline", async () => {
-              await updateDoc(doc(db, "licenses", item.code), {
-                status: "paused",
-                updatedAt: serverTimestamp()
-              });
-            }, item.status !== "active")
-          );
-          actions.appendChild(
-            mkBtn("Extender", "btn-outline", async () => {
-              const extDur = adminExtendDurationSelect.value;
-              const nextExp = computeExtendedExpiryDate(item.expiresAt, extDur);
-              const nextDurType = extDur === "forever"
-                ? "forever"
-                : (item.durationType === "forever" ? extDur : item.durationType);
-              await updateDoc(doc(db, "licenses", item.code), {
-                status: "active",
-                durationType: nextDurType,
-                durationLabel: DURATION_LABELS[nextDurType] || nextDurType,
-                expiresAt: nextExp ? Timestamp.fromDate(nextExp) : null,
-                updatedAt: serverTimestamp()
-              });
+            mkBtn("Liberar dispositivo", "btn-outline", async () => {
+              await updateDoc(doc(db, "tokens", item.codigo), { deviceId: null });
             })
           );
-          actions.appendChild(
-            mkBtn("Revocar", "btn-danger", async () => {
-              await updateDoc(doc(db, "licenses", item.code), {
-                status: "revoked",
-                updatedAt: serverTimestamp()
-              });
-            }, item.status === "revoked")
-          );
-          if (item.boundUserId) {
-            actions.appendChild(
-              mkBtn("Liberar dispositivo", "btn-outline", async () => {
-                await updateDoc(doc(db, "licenses", item.code), {
-                  boundUserId: null,
-                  boundEmail: null,
-                  boundDeviceId: null,
-                  updatedAt: serverTimestamp()
-                });
-              })
-            );
-          }
-
-          row.appendChild(actions);
-          adminCodesList.appendChild(row);
         }
+        actions.appendChild(
+          mkBtn("Eliminar", "btn-danger", async () => {
+            await deleteDoc(doc(db, "tokens", item.codigo));
+          })
+        );
+
+        row.appendChild(actions);
+        adminCodesList.appendChild(row);
       }
+    }
 
-      function startAdminListener() {
-        if (adminUnsubscribe) return;
-        const q = query(collection(db, "licenses"), orderBy("createdAt", "desc"));
-        adminUnsubscribe = onSnapshot(q, (snapshot) => {
-          cachedLicenses = snapshot.docs.map((d) => d.data());
-          renderAdminLicenses();
-        }, (err) => {
-          console.error("Error leyendo licencias:", err);
-          showError(`Error de Firestore Admin: ${err.message}`);
-        });
-      }
-
-      adminFilterSelect.addEventListener("change", renderAdminLicenses);
-
-      btnWebGenerateCode.addEventListener("click", async () => {
-        clearError();
-        if (!isAdminUser(auth.currentUser)) {
-          showError("Solo el administrador autorizado puede generar códigos.");
-          return;
-        }
-        btnWebGenerateCode.disabled = true;
-        try {
-          const durationType = adminDurationSelect.value;
-          const durationLabel = DURATION_LABELS[durationType] || "7 días";
-          const code = generateLicenseCode();
-          const note = adminCodeNote.value.trim().slice(0, 120);
-
-          await setDoc(doc(db, "licenses", code), {
-            code,
-            durationType,
-            durationLabel,
-            status: "active",
-            createdByEmail: ADMIN_EMAIL,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-            activatedAt: null,
-            expiresAt: null,
-            boundUserId: null,
-            boundEmail: null,
-            boundDeviceId: null,
-            note
-          });
-
-          lastGeneratedCode = code;
-          webLastGeneratedCode.textContent = `${code} (${durationLabel})`;
-          webGeneratedBanner.classList.remove("hidden");
-          adminCodeNote.value = "";
-          await copyCode(code);
-        } catch (err) {
-          console.error("Error generando código:", err);
-          showError(`No se pudo generar el código: ${err.message}`);
-        } finally {
-          btnWebGenerateCode.disabled = false;
-        }
-      });
-
-      btnWebCopyLastCode.addEventListener("click", () => {
-        if (lastGeneratedCode) copyCode(lastGeneratedCode);
-      });
-
-      getRedirectResult(auth).catch((error) => {
-        console.error("Error en getRedirectResult:", error);
-        showError(mapAuthError(error));
-      });
-
-      onAuthStateChanged(auth, (user) => {
-        loadingView.classList.add("hidden");
-        clearError();
-
-        if (user) {
-          loggedOutView.classList.add("hidden");
-          loggedInView.classList.remove("hidden");
-
-          authStatusPill.classList.add("authenticated");
-          authStatusText.textContent = "Sesión activa";
-
-          const displayName = user.displayName || "Conductor verificado";
-          userName.textContent = displayName;
-          userEmail.textContent = user.email || "Sin correo visible";
-
-          if (user.photoURL) {
-            userPhoto.src = user.photoURL;
-            userPhoto.classList.remove("hidden");
-            userAvatarFallback.classList.add("hidden");
-            userPhoto.onerror = () => {
-              userPhoto.classList.add("hidden");
-              userAvatarFallback.classList.remove("hidden");
-              userAvatarFallback.textContent = displayName.charAt(0).toUpperCase();
-            };
-          } else {
-            userPhoto.classList.add("hidden");
-            userAvatarFallback.classList.remove("hidden");
-            userAvatarFallback.textContent = displayName.charAt(0).toUpperCase();
-          }
-
-          if (isAdminUser(user)) {
-            adminPortalSection.classList.remove("hidden");
-            startAdminListener();
-          } else {
-            adminPortalSection.classList.add("hidden");
-            stopAdminListener();
-          }
-        } else {
-          loggedInView.classList.add("hidden");
-          loggedOutView.classList.remove("hidden");
-          adminPortalSection.classList.add("hidden");
-          stopAdminListener();
-
-          authStatusPill.classList.remove("authenticated");
-          authStatusText.textContent = "Sin sesión";
-          setLoadingState(false);
-        }
-      });
-
-      btnGoogleSignIn.addEventListener("click", async () => {
-        clearError();
-        setLoadingState(true);
-        const isMobileWebView = /\bwv\b|Ionic|Capacitor/i.test(navigator.userAgent) || Boolean(window.Capacitor);
-        try {
-          if (isMobileWebView) {
-            await signInWithRedirect(auth, provider);
-            return;
-          }
-          await signInWithPopup(auth, provider);
-        } catch (error) {
-          const code = error?.code || "";
-          if (
-            code === "auth/popup-blocked" ||
-            code === "auth/operation-not-supported-in-this-environment"
-          ) {
-            try {
-              await signInWithRedirect(auth, provider);
-              return;
-            } catch (redirectError) {
-              console.error("Error en signInWithRedirect:", redirectError);
-              showError(mapAuthError(redirectError));
-            }
-          } else {
-            console.error("Error en signInWithPopup:", error);
-            showError(mapAuthError(error));
-          }
-          setLoadingState(false);
-        }
-      });
-
-      btnSignOut.addEventListener("click", async () => {
-        clearError();
-        btnSignOut.disabled = true;
-        try {
-          stopAdminListener();
-          await signOut(auth);
-        } catch (error) {
-          console.error("Error al cerrar sesión:", error);
-          showError("No se pudo cerrar la sesión. Inténtalo de nuevo.");
-        } finally {
-          btnSignOut.disabled = false;
-        }
+    function startAdminListener() {
+      if (adminUnsubscribe) return;
+      const q = query(collection(db, "tokens"), orderBy("fechaCreacion", "desc"));
+      adminUnsubscribe = onSnapshot(q, (snapshot) => {
+        cachedTokens = snapshot.docs.map((d) => d.data());
+        renderAdminTokens();
+      }, (err) => {
+        adminNonAuthorizedNotice.textContent = `Error de Firestore Admin: ${err.message}`;
+        adminNonAuthorizedNotice.classList.add("visible");
       });
     }
+
+    adminFilterSelect.addEventListener("change", renderAdminTokens);
+
+    btnWebGenerateCode.addEventListener("click", async () => {
+      adminNonAuthorizedNotice.classList.remove("visible");
+      if (!isAdminUser(auth.currentUser)) {
+        adminNonAuthorizedNotice.textContent = "Solo el administrador autenticado puede generar tokens.";
+        adminNonAuthorizedNotice.classList.add("visible");
+        return;
+      }
+
+      const days = Math.min(3650, Math.max(1, parseInt(adminCustomDays.value, 10) || 7));
+      const codigo = generateRandomTokenCode();
+      const fechaExpiracion = Timestamp.fromDate(new Date(Date.now() + days * 86400000));
+
+      btnWebGenerateCode.disabled = true;
+      try {
+        await setDoc(doc(db, "tokens", codigo), {
+          codigo,
+          diasDuracion: days,
+          fechaCreacion: serverTimestamp(),
+          fechaExpiracion,
+          estado: "activo",
+          deviceId: null
+        });
+        lastGeneratedCode = codigo;
+        webLastGeneratedCode.textContent = `${codigo} (${days} día(s))`;
+        webGeneratedBanner.classList.remove("hidden");
+        await copyText(codigo);
+      } catch (err) {
+        adminNonAuthorizedNotice.textContent = `No se pudo crear el token: ${err.message}`;
+        adminNonAuthorizedNotice.classList.add("visible");
+      } finally {
+        btnWebGenerateCode.disabled = false;
+      }
+    });
+
+    btnWebCopyLastCode.addEventListener("click", () => {
+      if (lastGeneratedCode) copyText(lastGeneratedCode);
+    });
+
+    getRedirectResult(auth).catch((error) => {
+      adminNonAuthorizedNotice.textContent = `Error Google Auth: ${error.message}`;
+      adminNonAuthorizedNotice.classList.add("visible");
+    });
+
+    onAuthStateChanged(auth, (user) => {
+      adminNonAuthorizedNotice.classList.remove("visible");
+      if (!user) {
+        authStatusPill.classList.remove("authenticated");
+        authStatusText.textContent = "Portal de Tokens";
+        adminAuthDesc.textContent = "Inicia sesión con tu cuenta Google de administrador para generar y controlar tokens en Firebase.";
+        btnGoogleSignIn.classList.remove("hidden");
+        btnSignOut.classList.add("hidden");
+        adminPortalSection.classList.add("hidden");
+        stopAdminListener();
+        return;
+      }
+
+      btnGoogleSignIn.classList.add("hidden");
+      btnSignOut.classList.remove("hidden");
+
+      if (isAdminUser(user)) {
+        authStatusPill.classList.add("authenticated");
+        authStatusText.textContent = `Admin: ${user.email}`;
+        adminAuthDesc.textContent = `Sesión de administrador verificada (${user.email}).`;
+        adminPortalSection.classList.remove("hidden");
+        startAdminListener();
+      } else {
+        authStatusPill.classList.remove("authenticated");
+        authStatusText.textContent = "Cuenta sin privilegios Admin";
+        adminAuthDesc.textContent = `Sesión iniciada como ${user.email}.`;
+        adminNonAuthorizedNotice.textContent = `Acceso denegado al Panel Admin: solo ${ADMIN_EMAIL} puede administrar tokens.`;
+        adminNonAuthorizedNotice.classList.add("visible");
+        adminPortalSection.classList.add("hidden");
+        stopAdminListener();
+      }
+    });
+
+    btnGoogleSignIn.addEventListener("click", async () => {
+      adminNonAuthorizedNotice.classList.remove("visible");
+      btnGoogleSignIn.disabled = true;
+      btnGoogleLabel.textContent = "Conectando...";
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        if (err?.code === "auth/popup-blocked" || err?.code === "auth/operation-not-supported-in-this-environment") {
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        adminNonAuthorizedNotice.textContent = `No se pudo iniciar sesión: ${err.message}`;
+        adminNonAuthorizedNotice.classList.add("visible");
+      } finally {
+        btnGoogleSignIn.disabled = false;
+        btnGoogleLabel.textContent = "Entrar como Admin (Google)";
+      }
+    });
+
+    btnSignOut.addEventListener("click", async () => {
+      stopAdminListener();
+      await signOut(auth);
+    });
   </script>
 </body>
 </html>

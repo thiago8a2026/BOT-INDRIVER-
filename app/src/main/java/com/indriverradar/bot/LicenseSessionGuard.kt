@@ -17,8 +17,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
- * Guardia central en tiempo real que bloquea el bot y la burbuja flotante
- * en cuanto la licencia vence, es pausada/revocada por el administrador o se cierra sesión.
+ * Guardia central que monitorea en tiempo real el token guardado en SharedPreferences
+ * contra Firebase (tokens/{codigo}) y bloquea el bot/burbuja si expira o es bloqueado.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 object LicenseSessionGuard {
@@ -28,17 +28,14 @@ object LicenseSessionGuard {
     private val _evaluationFlow = MutableStateFlow(
         LicenseEvaluationResult(
             authorized = false,
-            state = EffectiveLicenseState.UNAUTHENTICATED,
-            message = "Inicia sesión con Google y activa tu código de licencia."
+            state = EffectiveLicenseState.NO_LICENSE,
+            message = "Ingresa tu código de acceso para activar la aplicación."
         )
     )
     val evaluationFlow: StateFlow<LicenseEvaluationResult> = _evaluationFlow.asStateFlow()
 
     private val _isAuthorizedFlow = MutableStateFlow(false)
     val isAuthorizedFlow: StateFlow<Boolean> = _isAuthorizedFlow.asStateFlow()
-
-    private val _isAdminFlow = MutableStateFlow(false)
-    val isAdminFlow: StateFlow<Boolean> = _isAdminFlow.asStateFlow()
 
     @Volatile
     private var started = false
@@ -58,69 +55,60 @@ object LicenseSessionGuard {
     fun isOperationAuthorized(nowMillis: Long = System.currentTimeMillis()): Boolean {
         val eval = _evaluationFlow.value
         if (!eval.authorized) return false
-        if (eval.state == EffectiveLicenseState.ADMIN_BYPASS) return true
-        val expiry = eval.expiresAtMillis
-        return expiry == null || nowMillis < expiry
+        val expiry = eval.expiresAtMillis ?: return false
+        return nowMillis < expiry
+    }
+
+    suspend fun revalidateNow(context: Context): LicenseEvaluationResult {
+        val appContext = context.applicationContext
+        ensureStarted(appContext)
+        val result = LicenseRepository(appContext).validateSavedTokenAgainstServer()
+        applyEvaluation(appContext, result)
+        return result
+    }
+
+    fun revalidateAsync(context: Context) {
+        val appContext = context.applicationContext
+        ensureStarted(appContext)
+        scope.launch {
+            val result = LicenseRepository(appContext).validateSavedTokenAgainstServer()
+            applyEvaluation(appContext, result)
+        }
     }
 
     private fun startRealtimeWatch(appContext: Context) {
         val repository = LicenseRepository(appContext)
-        val deviceId = repository.getOrCreateDeviceId()
+        val deviceId = repository.getDeviceId()
 
         scope.launch {
-            repository.observeAuthUser()
-                .flatMapLatest { user ->
-                    if (user == null) {
-                        _isAdminFlow.value = false
+            repository.observeSavedTokenCode()
+                .flatMapLatest { savedCode ->
+                    val code = savedCode?.takeIf { it.isNotBlank() }
+                    if (code == null) {
                         flowOf(
                             LicenseEvaluationResult(
                                 authorized = false,
-                                state = EffectiveLicenseState.UNAUTHENTICATED,
-                                message = "Inicia sesión con Google para usar la app."
-                            )
-                        )
-                    } else if (LicenseValidator.isAdminEmail(user.email, user.isEmailVerified)) {
-                        _isAdminFlow.value = true
-                        flowOf(
-                            LicenseEvaluationResult(
-                                authorized = true,
-                                state = EffectiveLicenseState.ADMIN_BYPASS,
-                                message = "Superpoder de Administrador activo (${user.email})."
+                                state = EffectiveLicenseState.NO_LICENSE,
+                                message = "Ingresa tu código de acceso para activar la aplicación."
                             )
                         )
                     } else {
-                        _isAdminFlow.value = false
-                        repository.observeUserProfile(user.uid)
-                            .flatMapLatest { profile ->
-                                val activeCode = profile?.activeLicenseCode?.takeIf { it.isNotBlank() }
-                                if (activeCode == null) {
-                                    flowOf(
-                                        LicenseEvaluationResult(
-                                            authorized = false,
-                                            state = EffectiveLicenseState.NO_LICENSE,
-                                            message = "Ingresa un código de licencia para activar la aplicación."
-                                        )
+                        repository.observeToken(code)
+                            .flatMapLatest { record ->
+                                val evaluated = if (record == null) {
+                                    LicenseEvaluationResult(
+                                        authorized = false,
+                                        state = EffectiveLicenseState.NOT_FOUND,
+                                        message = "El código ($code) ya no existe en Firebase."
                                     )
                                 } else {
-                                    repository.observeLicense(activeCode)
-                                        .flatMapLatest { record ->
-                                            val evaluated = if (record == null) {
-                                                LicenseEvaluationResult(
-                                                    authorized = false,
-                                                    state = EffectiveLicenseState.NOT_FOUND,
-                                                    message = "El código vinculado ($activeCode) ya no existe."
-                                                )
-                                            } else {
-                                                LicenseValidator.evaluateCodeForUser(
-                                                    record = record,
-                                                    userId = user.uid,
-                                                    deviceId = deviceId,
-                                                    nowMillis = System.currentTimeMillis()
-                                                )
-                                            }
-                                            flowOf(evaluated)
-                                        }
+                                    TokenValidator.evaluateToken(
+                                        record = record,
+                                        deviceId = deviceId,
+                                        nowMillis = System.currentTimeMillis()
+                                    )
                                 }
+                                flowOf(evaluated)
                             }
                     }
                 }
@@ -129,7 +117,7 @@ object LicenseSessionGuard {
                         LicenseEvaluationResult(
                             authorized = false,
                             state = EffectiveLicenseState.ERROR,
-                            message = "Error validando licencia: ${error.localizedMessage ?: "conexión requerida"}"
+                            message = "Error validando token: ${error.localizedMessage ?: "conexión requerida"}"
                         )
                     )
                 }
@@ -152,10 +140,7 @@ object LicenseSessionGuard {
     private fun scheduleExpiryEnforcement(appContext: Context, evaluation: LicenseEvaluationResult) {
         expiryWatchJob?.cancel()
         val expiryMillis = evaluation.expiresAtMillis
-        if (!evaluation.authorized ||
-            evaluation.state == EffectiveLicenseState.ADMIN_BYPASS ||
-            expiryMillis == null
-        ) {
+        if (!evaluation.authorized || expiryMillis == null) {
             return
         }
 
@@ -164,7 +149,7 @@ object LicenseSessionGuard {
             val expiredResult = evaluation.copy(
                 authorized = false,
                 state = EffectiveLicenseState.EXPIRED,
-                message = "Tu licencia venció el ${LicenseValidator.formatDateShort(expiryMillis)}."
+                message = "Tu código expiró el ${TokenValidator.formatDateShort(expiryMillis)}."
             )
             _evaluationFlow.value = expiredResult
             _isAuthorizedFlow.value = false
@@ -182,7 +167,7 @@ object LicenseSessionGuard {
             val expiredResult = evaluation.copy(
                 authorized = false,
                 state = EffectiveLicenseState.EXPIRED,
-                message = "Tu licencia venció el ${LicenseValidator.formatDateShort(expiryMillis)}."
+                message = "Tu código expiró el ${TokenValidator.formatDateShort(expiryMillis)}."
             )
             _evaluationFlow.value = expiredResult
             _isAuthorizedFlow.value = false

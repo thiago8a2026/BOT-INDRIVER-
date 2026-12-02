@@ -10,8 +10,6 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ADMIN_EMAIL = "cm2026enero@gmail.com";
 const ADMIN_UID = "admin_uid_001";
-const ALICE_UID = "driver_alice_001";
-const BOB_UID = "driver_bob_002";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -60,279 +58,166 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated and unverified users cannot read or write licenses", async () => {
+test("Non-admin users cannot list, create, or delete tokens", async () => {
   const unauth = testEnv.unauthenticatedContext().firestore();
+  const regularUser = userDb("user_1", "driver@gmail.com", true);
   const unverifiedAdmin = userDb("spoof_uid", ADMIN_EMAIL, false);
-
-  await assertFails(unauth.collection("licenses").get());
-  await assertFails(unauth.collection("licenses").doc("ANT-7D01-TEST").get());
-  await assertFails(
-    unverifiedAdmin.collection("licenses").doc("ANT-7D01-TEST").set({
-      code: "ANT-7D01-TEST",
-      durationType: "7d",
-      durationLabel: "7 días",
-      status: "active",
-      createdByEmail: ADMIN_EMAIL,
-      createdAt: new Date(Date.now() - 1000),
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-});
-
-test("Admin can create, list, pause, extend, and revoke codes; regular user cannot create or list", async () => {
-  const adb = adminDb();
-  const alice = userDb(ALICE_UID, "alice@gmail.com", true);
   const now = new Date(Date.now() - 1000);
+  const exp = new Date(Date.now() + 7 * 86400 * 1000);
 
-  await assertSucceeds(
-    adb.collection("licenses").doc("ANT-7D01-AAAA").set({
-      code: "ANT-7D01-AAAA",
-      durationType: "7d",
-      durationLabel: "7 días",
-      status: "active",
-      createdByEmail: ADMIN_EMAIL,
-      createdAt: now,
-      updatedAt: now,
-      activatedAt: null,
-      expiresAt: null,
-      boundUserId: null,
-      boundEmail: null,
-      boundDeviceId: null,
-      note: "Prueba 7d",
-    })
-  );
+  await assertFails(unauth.collection("tokens").get());
+  await assertFails(regularUser.collection("tokens").get());
+  await assertFails(unverifiedAdmin.collection("tokens").get());
 
-  await assertSucceeds(
-    adb.collection("licenses").doc("ANT-FOREVER-01").set({
-      code: "ANT-FOREVER-01",
-      durationType: "forever",
-      durationLabel: "Para siempre",
-      status: "active",
-      createdByEmail: ADMIN_EMAIL,
-      createdAt: now,
-      updatedAt: now,
-      activatedAt: null,
-      expiresAt: null,
-      boundUserId: null,
-      boundEmail: null,
-      boundDeviceId: null,
-      note: "",
-    })
-  );
-
-  // Admin can list all codes
-  await assertSucceeds(adb.collection("licenses").orderBy("createdAt", "desc").get());
-
-  // Admin can pause & extend & revoke
-  await assertSucceeds(
-    adb.collection("licenses").doc("ANT-7D01-AAAA").update({
-      status: "paused",
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-  await assertSucceeds(
-    adb.collection("licenses").doc("ANT-7D01-AAAA").update({
-      status: "active",
-      expiresAt: new Date(Date.now() + 30 * 86400 * 1000),
-      updatedAt: new Date(Date.now() - 300),
-    })
-  );
-  await assertSucceeds(
-    adb.collection("licenses").doc("ANT-7D01-AAAA").update({
-      status: "revoked",
-      updatedAt: new Date(Date.now() - 100),
-    })
-  );
-
-  // Regular user CANNOT list all codes or create codes
-  await assertFails(alice.collection("licenses").get());
   await assertFails(
-    alice.collection("licenses").doc("ANT-HACK-9999").set({
-      code: "ANT-HACK-9999",
-      durationType: "forever",
-      durationLabel: "Para siempre",
-      status: "active",
-      createdByEmail: ADMIN_EMAIL,
-      createdAt: now,
-      updatedAt: now,
+    unauth.collection("tokens").doc("ANTHI-8492").set({
+      codigo: "ANTHI-8492",
+      diasDuracion: 7,
+      fechaCreacion: now,
+      fechaExpiracion: exp,
+      estado: "activo",
+      deviceId: null,
+    })
+  );
+
+  await assertFails(
+    unverifiedAdmin.collection("tokens").doc("ANTHI-8492").set({
+      codigo: "ANTHI-8492",
+      diasDuracion: 7,
+      fechaCreacion: now,
+      fechaExpiracion: exp,
+      estado: "activo",
+      deviceId: null,
     })
   );
 });
 
-test("Driver can claim active code once, cannot forge expiry or steal another driver's code", async () => {
+test("Admin can create, list, block, extend, and delete tokens", async () => {
   const adb = adminDb();
-  const alice = userDb(ALICE_UID, "alice@gmail.com", true);
-  const bob = userDb(BOB_UID, "bob@gmail.com", true);
-  const created = new Date(Date.now() - 5000);
+  const now = new Date(Date.now() - 1000);
+  const exp = new Date(Date.now() + 15 * 86400 * 1000);
 
   await assertSucceeds(
-    adb.collection("licenses").doc("ANT-1M01-BBBB").set({
-      code: "ANT-1M01-BBBB",
-      durationType: "1m",
-      durationLabel: "1 mes",
-      status: "active",
-      createdByEmail: ADMIN_EMAIL,
-      createdAt: created,
-      updatedAt: created,
-      activatedAt: null,
-      expiresAt: null,
-      boundUserId: null,
-      boundEmail: null,
-      boundDeviceId: null,
-      note: "",
+    adb.collection("tokens").doc("ANTHI-8492").set({
+      codigo: "ANTHI-8492",
+      diasDuracion: 15,
+      fechaCreacion: now,
+      fechaExpiracion: exp,
+      estado: "activo",
+      deviceId: null,
     })
   );
 
-  // Reject forged expiry far beyond 1 month (e.g. 200 days)
-  await assertFails(
-    alice.collection("licenses").doc("ANT-1M01-BBBB").update({
-      boundUserId: ALICE_UID,
-      boundEmail: "alice@gmail.com",
-      boundDeviceId: "dev_alice_1",
-      activatedAt: new Date(Date.now() - 1000),
-      expiresAt: new Date(Date.now() + 200 * 86400 * 1000),
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
+  await assertSucceeds(adb.collection("tokens").orderBy("fechaCreacion", "desc").get());
 
-  // Valid claim by Alice (30 days) succeeds
-  const validExpiry = new Date(Date.now() + 30 * 86400 * 1000);
   await assertSucceeds(
-    alice.collection("licenses").doc("ANT-1M01-BBBB").update({
-      boundUserId: ALICE_UID,
-      boundEmail: "alice@gmail.com",
-      boundDeviceId: "dev_alice_1",
-      activatedAt: new Date(Date.now() - 1000),
-      expiresAt: validExpiry,
-      updatedAt: new Date(Date.now() - 1000),
+    adb.collection("tokens").doc("ANTHI-8492").update({
+      estado: "bloqueado",
     })
   );
 
-  // Bob CANNOT hijack Alice's claimed code
-  await assertFails(
-    bob.collection("licenses").doc("ANT-1M01-BBBB").update({
-      boundUserId: BOB_UID,
-      boundEmail: "bob@gmail.com",
-      boundDeviceId: "dev_bob_1",
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Alice CANNOT rebind from a different device
-  await assertFails(
-    alice.collection("licenses").doc("ANT-1M01-BBBB").update({
-      boundDeviceId: "dev_alice_OTHER",
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Same user + same device re-sync succeeds
   await assertSucceeds(
-    alice.collection("licenses").doc("ANT-1M01-BBBB").update({
-      updatedAt: new Date(Date.now() - 400),
+    adb.collection("tokens").doc("ANTHI-8492").update({
+      estado: "activo",
+      diasDuracion: 30,
+      fechaExpiracion: new Date(Date.now() + 30 * 86400 * 1000),
     })
   );
+
+  await assertSucceeds(adb.collection("tokens").doc("ANTHI-8492").delete());
 });
 
-test("Paused or revoked codes cannot be claimed", async () => {
+test("APK can get exact token and bind deviceId once; cannot rebind or mutate estado/expiry", async () => {
   const adb = adminDb();
-  const alice = userDb(ALICE_UID, "alice@gmail.com", true);
-  const created = new Date(Date.now() - 5000);
+  const apkClient = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+  const exp = new Date(Date.now() + 7 * 86400 * 1000);
 
   await assertSucceeds(
-    adb.collection("licenses").doc("ANT-PAUS-1111").set({
-      code: "ANT-PAUS-1111",
-      durationType: "7d",
-      durationLabel: "7 días",
-      status: "paused",
-      createdByEmail: ADMIN_EMAIL,
-      createdAt: created,
-      updatedAt: created,
-      activatedAt: null,
-      expiresAt: null,
-      boundUserId: null,
-      boundEmail: null,
-      boundDeviceId: null,
-      note: "",
+    adb.collection("tokens").doc("ANTHI-7D01").set({
+      codigo: "ANTHI-7D01",
+      diasDuracion: 7,
+      fechaCreacion: now,
+      fechaExpiracion: exp,
+      estado: "activo",
+      deviceId: null,
     })
   );
 
+  // Exact lookup succeeds
+  await assertSucceeds(apkClient.collection("tokens").doc("ANTHI-7D01").get());
+
+  // Cannot modify fechaExpiracion or estado from APK
   await assertFails(
-    alice.collection("licenses").doc("ANT-PAUS-1111").update({
-      boundUserId: ALICE_UID,
-      boundEmail: "alice@gmail.com",
-      boundDeviceId: "dev_alice_1",
-      activatedAt: new Date(Date.now() - 1000),
-      expiresAt: new Date(Date.now() + 7 * 86400 * 1000),
-      updatedAt: new Date(Date.now() - 1000),
+    apkClient.collection("tokens").doc("ANTHI-7D01").update({
+      deviceId: "android_id_001",
+      fechaExpiracion: new Date(Date.now() + 365 * 86400 * 1000),
+    })
+  );
+  await assertFails(
+    apkClient.collection("tokens").doc("ANTHI-7D01").update({
+      deviceId: "android_id_001",
+      estado: "bloqueado",
+    })
+  );
+
+  // First device binding succeeds
+  await assertSucceeds(
+    apkClient.collection("tokens").doc("ANTHI-7D01").update({
+      deviceId: "android_id_001",
+    })
+  );
+
+  // Second phone cannot overwrite deviceId
+  await assertFails(
+    apkClient.collection("tokens").doc("ANTHI-7D01").update({
+      deviceId: "android_id_002",
+    })
+  );
+
+  // Admin can release deviceId
+  await assertSucceeds(
+    adb.collection("tokens").doc("ANTHI-7D01").update({
+      deviceId: null,
     })
   );
 });
 
-test("User profile document is strictly isolated per uid", async () => {
-  const alice = userDb(ALICE_UID, "alice@gmail.com", true);
-  const bob = userDb(BOB_UID, "bob@gmail.com", true);
-
-  await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).set({
-      uid: ALICE_UID,
-      email: "alice@gmail.com",
-      displayName: "Alice",
-      activeLicenseCode: "ANT-1M01-BBBB",
-      deviceId: "dev_alice_1",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  await assertFails(bob.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    bob.collection("users").doc(ALICE_UID).set({
-      uid: ALICE_UID,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  await assertFails(alice.collection("users").get());
-});
-
-test("Driver can claim a forever license with null expiresAt", async () => {
+test("Expired or blocked tokens cannot be bound by APK", async () => {
   const adb = adminDb();
-  const alice = userDb(ALICE_UID, "alice@gmail.com", true);
-  const created = new Date(Date.now() - 5000);
+  const apkClient = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 5000);
 
   await assertSucceeds(
-    adb.collection("licenses").doc("ANT-FORV-8888").set({
-      code: "ANT-FORV-8888",
-      durationType: "forever",
-      durationLabel: "Para siempre",
-      status: "active",
-      createdByEmail: ADMIN_EMAIL,
-      createdAt: created,
-      updatedAt: created,
-      activatedAt: null,
-      expiresAt: null,
-      boundUserId: null,
-      boundEmail: null,
-      boundDeviceId: null,
-      note: "Vitalicia",
+    adb.collection("tokens").doc("ANTHI-EXP1").set({
+      codigo: "ANTHI-EXP1",
+      diasDuracion: 1,
+      fechaCreacion: now,
+      fechaExpiracion: new Date(Date.now() - 1000),
+      estado: "activo",
+      deviceId: null,
     })
   );
 
   await assertSucceeds(
-    alice.collection("licenses").doc("ANT-FORV-8888").update({
-      boundUserId: ALICE_UID,
-      boundEmail: "alice@gmail.com",
-      boundDeviceId: "dev_alice_1",
-      activatedAt: new Date(Date.now() - 1000),
-      expiresAt: null,
-      updatedAt: new Date(Date.now() - 1000),
+    adb.collection("tokens").doc("ANTHI-BLK1").set({
+      codigo: "ANTHI-BLK1",
+      diasDuracion: 7,
+      fechaCreacion: now,
+      fechaExpiracion: new Date(Date.now() + 7 * 86400 * 1000),
+      estado: "bloqueado",
+      deviceId: null,
     })
   );
 
-  // Reject tampering expiresAt on forever license
   await assertFails(
-    alice.collection("licenses").doc("ANT-FORV-8888").update({
-      expiresAt: new Date(Date.now() + 86400 * 1000),
-      updatedAt: new Date(Date.now() - 500),
+    apkClient.collection("tokens").doc("ANTHI-EXP1").update({
+      deviceId: "android_id_001",
+    })
+  );
+  await assertFails(
+    apkClient.collection("tokens").doc("ANTHI-BLK1").update({
+      deviceId: "android_id_001",
     })
   );
 });

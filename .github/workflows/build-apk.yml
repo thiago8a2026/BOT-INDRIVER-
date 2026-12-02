@@ -37,27 +37,29 @@ jobs:
         run: |
           set -euo pipefail
 
-          GS_PAYLOAD=""
-          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
-            GS_PAYLOAD="$GOOGLE_SERVICES_JSON"
-          elif [ -n "${FIREBASE_GOOGLE_SERVICES_JSON:-}" ]; then
-            GS_PAYLOAD="$FIREBASE_GOOGLE_SERVICES_JSON"
-          fi
-
-          if [ -n "$GS_PAYLOAD" ]; then
-            mkdir -p app
-            FIRST_CHAR=$(printf '%s' "$GS_PAYLOAD" | tr -d '[:space:]' | cut -c1)
-            if [ "$FIRST_CHAR" = "{" ]; then
-              printf '%s\n' "$GS_PAYLOAD" > app/google-services.json
-            else
-              printf '%s' "$GS_PAYLOAD" | tr -d '\r\n[:space:]' | base64 -d > app/google-services.json
-            fi
-            echo "Created app/google-services.json from GitHub Actions secret."
-          elif [ -s app/google-services.json ]; then
+          if [ -s app/google-services.json ]; then
             echo "Using app/google-services.json from repository."
           else
-            echo "ERROR: Falta GOOGLE_SERVICES_JSON / FIREBASE_GOOGLE_SERVICES_JSON y no existe app/google-services.json en el repo." >&2
-            exit 1
+            GS_PAYLOAD=""
+            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+              GS_PAYLOAD="$GOOGLE_SERVICES_JSON"
+            elif [ -n "${FIREBASE_GOOGLE_SERVICES_JSON:-}" ]; then
+              GS_PAYLOAD="$FIREBASE_GOOGLE_SERVICES_JSON"
+            fi
+
+            if [ -n "$GS_PAYLOAD" ]; then
+              mkdir -p app
+              FIRST_CHAR=$(printf '%s' "$GS_PAYLOAD" | tr -d '[:space:]' | cut -c1)
+              if [ "$FIRST_CHAR" = "{" ]; then
+                printf '%s\n' "$GS_PAYLOAD" > app/google-services.json
+              else
+                printf '%s' "$GS_PAYLOAD" | tr -d '\r\n[:space:]' | base64 -d > app/google-services.json
+              fi
+              echo "Created app/google-services.json from GitHub Actions secret."
+            else
+              echo "ERROR: Falta app/google-services.json en el repo y no hay secret GOOGLE_SERVICES_JSON." >&2
+              exit 1
+            fi
           fi
 
           python3 - << 'PY'

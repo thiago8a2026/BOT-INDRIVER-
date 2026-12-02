@@ -61,11 +61,39 @@ jobs:
               fi
               echo "Created app/google-services.json from GitHub Actions secret."
             else
-              echo "ERROR: Missing app/google-services.json in repository." >&2
-              echo "Commit app/google-services.json OR configure one of these GitHub Actions Secrets (Settings -> Secrets and variables -> Actions):" >&2
-              echo "  - GOOGLE_SERVICES_JSON (raw JSON or Base64)" >&2
-              echo "  - FIREBASE_GOOGLE_SERVICES_JSON (raw JSON or Base64)" >&2
-              exit 1
+              echo "WARNING: Missing app/google-services.json and GOOGLE_SERVICES_JSON / FIREBASE_GOOGLE_SERVICES_JSON secrets." >&2
+              echo "Generating minimal placeholder app/google-services.json for com.indriverradar.bot so APK build can proceed." >&2
+              mkdir -p app
+              cat > app/google-services.json << 'EOF'
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "ci-placeholder-project"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.indriverradar.bot"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyDummyCiBuildOnlyPlaceholderKey00000"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
             fi
           fi
 

@@ -37,75 +37,45 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ -s app/google-services.json ]; then
+          GS_PAYLOAD=""
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            GS_PAYLOAD="$GOOGLE_SERVICES_JSON"
+          elif [ -n "${FIREBASE_GOOGLE_SERVICES_JSON:-}" ]; then
+            GS_PAYLOAD="$FIREBASE_GOOGLE_SERVICES_JSON"
+          fi
+
+          if [ -n "$GS_PAYLOAD" ]; then
+            mkdir -p app
+            FIRST_CHAR=$(printf '%s' "$GS_PAYLOAD" | tr -d '[:space:]' | cut -c1)
+            if [ "$FIRST_CHAR" = "{" ]; then
+              printf '%s\n' "$GS_PAYLOAD" > app/google-services.json
+            else
+              printf '%s' "$GS_PAYLOAD" | tr -d '\r\n[:space:]' | base64 -d > app/google-services.json
+            fi
+            echo "Created app/google-services.json from GitHub Actions secret."
+          elif [ -s app/google-services.json ]; then
             echo "Using app/google-services.json from repository."
           else
-            GS_PAYLOAD=""
-            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
-              GS_PAYLOAD="$GOOGLE_SERVICES_JSON"
-            elif [ -n "${FIREBASE_GOOGLE_SERVICES_JSON:-}" ]; then
-              GS_PAYLOAD="$FIREBASE_GOOGLE_SERVICES_JSON"
-            fi
-
-            if [ -n "$GS_PAYLOAD" ]; then
-              mkdir -p app
-              FIRST_CHAR=$(printf '%s' "$GS_PAYLOAD" | tr -d '[:space:]' | cut -c1)
-              if [ "$FIRST_CHAR" = "{" ]; then
-                printf '%s\n' "$GS_PAYLOAD" > app/google-services.json
-              else
-                printf '%s' "$GS_PAYLOAD" | tr -d '\r\n[:space:]' | base64 -d > app/google-services.json
-              fi
-              if [ ! -s app/google-services.json ] || ! python3 -c 'import json; json.load(open("app/google-services.json"))' >/dev/null 2>&1; then
-                echo "ERROR: Secret GOOGLE_SERVICES_JSON / FIREBASE_GOOGLE_SERVICES_JSON is not valid JSON." >&2
-                exit 1
-              fi
-              echo "Created app/google-services.json from GitHub Actions secret."
-            else
-              echo "WARNING: Missing app/google-services.json and GOOGLE_SERVICES_JSON / FIREBASE_GOOGLE_SERVICES_JSON secrets." >&2
-              echo "Generating minimal placeholder app/google-services.json for com.indriverradar.bot so APK build can proceed." >&2
-              mkdir -p app
-              cat > app/google-services.json << 'EOF'
-          {
-            "project_info": {
-              "project_number": "000000000000",
-              "project_id": "ci-placeholder-project"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
-                  "android_client_info": {
-                    "package_name": "com.indriverradar.bot"
-                  }
-                },
-                "oauth_client": [
-                  {
-                    "client_id": "000000000000-ci-placeholder",
-                    "client_type": 3
-                  }
-                ],
-                "api_key": [
-                  {
-                    "current_key": "AIzaSyDummyCiBuildOnlyPlaceholderKey00000"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": []
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
-            fi
-          fi
-
-          if ! python3 -c 'import json; json.load(open("app/google-services.json"))' >/dev/null 2>&1; then
-            echo "ERROR: app/google-services.json exists but is not valid JSON." >&2
+            echo "ERROR: Falta GOOGLE_SERVICES_JSON / FIREBASE_GOOGLE_SERVICES_JSON y no existe app/google-services.json en el repo." >&2
             exit 1
           fi
+
+          python3 - << 'PY'
+          import json, sys
+          try:
+              with open("app/google-services.json", "r", encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception as exc:
+              print(f"ERROR: app/google-services.json no es JSON valido: {exc}", file=sys.stderr)
+              sys.exit(1)
+
+          pid = (data.get("project_info") or {}).get("project_id", "").strip()
+          if not pid or pid == "ci-placeholder-project" or "placeholder" in pid.lower():
+              print(f"ERROR: app/google-services.json usa un project_id invalido o placeholder ({pid!r}). Configura el secret GOOGLE_SERVICES_JSON real.", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Verified real Firebase project_id: {pid}")
+          PY
 
           if [ ! -s app/src/main/res/values/firebase_applet_config.xml ]; then
             mkdir -p app/src/main/res/values

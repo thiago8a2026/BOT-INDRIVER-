@@ -157,10 +157,10 @@ jobs:
           fi
 
           if [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ] && [ -f "${KEYSTORE_PATH:-my-upload-key.jks}" ]; then
-            "$GRADLE_BIN" :app:assembleRelease -x test --no-daemon --stacktrace
+            "$GRADLE_BIN" :app:assembleRelease -x test --no-daemon --no-configuration-cache --stacktrace
             APK_FILE=$(find app/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
           else
-            "$GRADLE_BIN" :app:assembleDebug -x test --no-daemon --stacktrace
+            "$GRADLE_BIN" :app:assembleDebug -x test --no-daemon --no-configuration-cache --stacktrace
             APK_FILE=$(find app/build/outputs/apk/debug -type f -name "*.apk" | head -n 1)
           fi
 

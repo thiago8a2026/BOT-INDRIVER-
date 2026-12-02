@@ -3,15 +3,19 @@ package com.indriverradar.bot
 import kotlin.math.roundToInt
 
 /**
- * Oferta de viaje extraída desde los nodos visibles en pantalla.
+ * Oferta de viaje extraída desde una tarjeta o pantalla de oferta.
+ * Todas las distancias se convierten a metros enteros para evitar errores decimales:
+ * - metros_totales = pickupMeters + tripMeters
+ * - valor_por_km = (fare / totalMeters) * 1000
  */
 data class ParsedOffer(
     val pickupMeters: Int,
     val tripMeters: Int,
+    val totalMeters: Int,
     val fare: Double,
     val ratePerKm: Double,
 ) {
-    /** Firma determinística para evitar aceptar dos veces la misma tarjeta consecutiva. */
+    /** Firma determinística para evitar repetir la misma tarjeta consecutiva. */
     val signature: String
         get() = "${pickupMeters}_${tripMeters}_${fare.roundToInt()}"
 }
@@ -26,10 +30,31 @@ data class OfferEvaluation(
 )
 
 /**
+ * Representación ligera e independiente de Android de un nodo del árbol de accesibilidad
+ * para escaneo puro de tarjetas visibles en la sábana de inDriver.
+ */
+data class OfferNodeSnapshot(
+    val nodeId: Int,
+    val texts: List<String>,
+    val isClickable: Boolean = false,
+    val children: List<OfferNodeSnapshot> = emptyList(),
+)
+
+/**
+ * Tarjeta válida detectada en la sábana junto con su evaluación.
+ */
+data class ScannedOfferCard(
+    val nodeId: Int,
+    val offer: ParsedOffer,
+    val evaluation: OfferEvaluation,
+)
+
+/**
  * Analizador puro de textos extraídos del árbol AccessibilityNodeInfo.
- * Soporta formatos comunes en inDriver:
- * - Distancias: "450 m", "450m", "1.2 km", "1,2 km", "15 km"
- * - Tarifas: "$7.500", "COP 7.500", "COP 7,500", "7500", "$12.50"
+ * Realiza toda la aritmética de distancia en metros enteros:
+ * - Distancias en km se multiplican por 1000 -> metros.
+ * - metros_totales = metros_recogida + metros_trayecto
+ * - valor_por_km = (tarifa / metros_totales) * 1000
  */
 object OfferParser {
 
@@ -61,7 +86,7 @@ object OfferParser {
             val text = raw.trim()
             if (text.isEmpty()) continue
 
-            // 1. Buscar todas las distancias presentes en el texto del nodo
+            // 1. Buscar todas las distancias presentes en el texto del nodo y convertir todo a metros
             val distMatches = distanceRegex.findAll(text).toList()
             if (distMatches.isNotEmpty()) {
                 for (match in distMatches) {
@@ -108,18 +133,21 @@ object OfferParser {
         val fare = detectedFare ?: return null
         if (distancesMeters.isEmpty()) return null
 
-        // Si hay 2+ distancias en la tarjeta: la primera suele ser recogida y la segunda el viaje.
-        // Si solo hay 1 distancia visible, se asume como distancia del trayecto (recogida = 0 m).
+        // Si hay 2+ distancias en la tarjeta: la primera es recogida y la segunda el trayecto.
+        // Si solo hay 1 distancia visible, recogida = 0 m y trayecto = distancia única.
         val pickupMeters = if (distancesMeters.size >= 2) distancesMeters[0] else 0
         val tripMeters = if (distancesMeters.size >= 2) distancesMeters[1] else distancesMeters[0]
         if (tripMeters <= 0) return null
 
-        val tripKm = tripMeters / 1000.0
-        val ratePerKm = fare / tripKm
+        val totalMeters = pickupMeters + tripMeters
+        if (totalMeters <= 0) return null
+
+        val ratePerKm = (fare / totalMeters.toDouble()) * 1000.0
 
         return ParsedOffer(
             pickupMeters = pickupMeters,
             tripMeters = tripMeters,
+            totalMeters = totalMeters,
             fare = fare,
             ratePerKm = ratePerKm,
         )
@@ -131,7 +159,7 @@ object OfferParser {
             settings.maxTripMeters < settings.minTripMeters ||
             !settings.minRatePerKm.isFinite() ||
             !settings.maxRatePerKm.isFinite() ||
-            settings.maxRatePerKm < settings.minRatePerKm
+            (settings.maxRatePerKm > 0.0 && settings.maxRatePerKm < settings.minRatePerKm)
         ) {
             return OfferEvaluation(
                 offer = offer,
@@ -153,18 +181,65 @@ object OfferParser {
                 reason = "Trayecto ${offer.tripMeters}m fuera de [${settings.minTripMeters}..${settings.maxTripMeters}]m"
             )
         }
-        if (offer.ratePerKm < settings.minRatePerKm || offer.ratePerKm > settings.maxRatePerKm) {
+        if (offer.ratePerKm < settings.minRatePerKm) {
             return OfferEvaluation(
                 offer = offer,
                 matches = false,
-                reason = "Tarifa/km ${offer.ratePerKm.roundToInt()} fuera de [${settings.minRatePerKm.roundToInt()}..${settings.maxRatePerKm.roundToInt()}]"
+                reason = "Valor/km $${offer.ratePerKm.roundToInt()} < mín $${settings.minRatePerKm.roundToInt()}"
+            )
+        }
+        if (settings.maxRatePerKm > 0.0 && offer.ratePerKm > settings.maxRatePerKm) {
+            return OfferEvaluation(
+                offer = offer,
+                matches = false,
+                reason = "Valor/km $${offer.ratePerKm.roundToInt()} > máx $${settings.maxRatePerKm.roundToInt()}"
             )
         }
         return OfferEvaluation(
             offer = offer,
             matches = true,
-            reason = "Aceptada • ${offer.pickupMeters}m recogida, ${offer.tripMeters}m viaje, $${offer.ratePerKm.roundToInt()}/km"
+            reason = "Válida • ${offer.pickupMeters}m+${offer.tripMeters}m=${offer.totalMeters}m, $${offer.ratePerKm.roundToInt()}/km"
         )
+    }
+
+    /**
+     * Escanea un árbol de nodos y extrae cada tarjeta individual visible en la sábana.
+     * Evita confundir contenedores padres (como RecyclerView) con una sola tarjeta combinada:
+     * si algún hijo ya produce tarjetas válidas, se devuelven exclusivamente las tarjetas hijas.
+     */
+    fun extractCardsFromSnapshot(
+        root: OfferNodeSnapshot,
+        settings: BotSettings,
+    ): List<ScannedOfferCard> {
+        val childCards = mutableListOf<ScannedOfferCard>()
+        for (child in root.children) {
+            childCards.addAll(extractCardsFromSnapshot(child, settings))
+        }
+        if (childCards.isNotEmpty()) {
+            return childCards
+        }
+
+        val subtreeTexts = mutableListOf<String>()
+        collectSnapshotTexts(root, subtreeTexts)
+        val offer = parseFromTexts(subtreeTexts) ?: return emptyList()
+        val evaluation = evaluate(offer, settings)
+        return listOf(ScannedOfferCard(nodeId = root.nodeId, offer = offer, evaluation = evaluation))
+    }
+
+    /**
+     * Selecciona la mejor tarjeta visible que cumpla los filtros (mayor $/km).
+     */
+    fun selectBestCard(cards: List<ScannedOfferCard>): ScannedOfferCard? {
+        return cards.asSequence()
+            .filter { it.evaluation.matches }
+            .maxByOrNull { it.offer.ratePerKm }
+    }
+
+    private fun collectSnapshotTexts(node: OfferNodeSnapshot, out: MutableList<String>) {
+        out.addAll(node.texts)
+        for (child in node.children) {
+            collectSnapshotTexts(child, out)
+        }
     }
 
     /**

@@ -9,30 +9,33 @@ import org.junit.Test
 class OfferParserTest {
 
     @Test
-    fun `parses pickup meters, km with comma, and COP currency fare`() {
+    fun `computes totalMeters and ratePerKm purely in meters`() {
         val texts = listOf("450 m", "3,5 km", "COP 7.500", "Aceptar")
         val offer = OfferParser.parseFromTexts(texts)
 
         assertNotNull(offer)
         assertEquals(450, offer!!.pickupMeters)
         assertEquals(3500, offer.tripMeters)
+        assertEquals(3950, offer.totalMeters)
         assertEquals(7500.0, offer.fare, 0.01)
-        assertEquals(2142.85, offer.ratePerKm, 0.1)
+        assertEquals((7500.0 / 3950.0) * 1000.0, offer.ratePerKm, 0.01)
 
-        val evaluation = OfferParser.evaluate(offer, BotSettings())
-        assertTrue(evaluation.matches)
+        // Con mínimo 2000/km se rechaza (1898.73 < 2000), pero con mínimo 1800/km se acepta
+        assertFalse(OfferParser.evaluate(offer, BotSettings(minRatePerKm = 2000.0)).matches)
+        assertTrue(OfferParser.evaluate(offer, BotSettings(minRatePerKm = 1800.0)).matches)
     }
 
     @Test
-    fun `parses dot decimal km and dollar fare`() {
-        val texts = listOf("0.4 km", "4.2 km", "$8.400", "Accept")
+    fun `parses dot decimal km and accepts uncapped high rate per km`() {
+        val texts = listOf("0.4 km", "4.2 km", "$13.800", "Accept")
         val offer = OfferParser.parseFromTexts(texts)
 
         assertNotNull(offer)
         assertEquals(400, offer!!.pickupMeters)
         assertEquals(4200, offer.tripMeters)
-        assertEquals(8400.0, offer.fare, 0.01)
-        assertEquals(2000.0, offer.ratePerKm, 0.01)
+        assertEquals(4600, offer.totalMeters)
+        assertEquals(13800.0, offer.fare, 0.01)
+        assertEquals(3000.0, offer.ratePerKm, 0.01)
 
         val evaluation = OfferParser.evaluate(offer, BotSettings())
         assertTrue(evaluation.matches)
@@ -40,15 +43,61 @@ class OfferParserTest {
 
     @Test
     fun `rejects offer exceeding maxPickupMeters`() {
-        val texts = listOf("850 m", "4 km", "8000")
+        val texts = listOf("850 m", "4 km", "12000")
         val offer = OfferParser.parseFromTexts(texts)
 
         assertNotNull(offer)
         assertEquals(850, offer!!.pickupMeters)
         assertEquals(4000, offer.tripMeters)
-        assertEquals(8000.0, offer.fare, 0.01)
+        assertEquals(4850, offer.totalMeters)
 
         val evaluation = OfferParser.evaluate(offer, BotSettings(maxPickupMeters = 500))
         assertFalse(evaluation.matches)
+    }
+
+    @Test
+    fun `scans multi-card sheet independently and picks highest ratePerKm matching filters`() {
+        val card1ExcessPickup = OfferNodeSnapshot(
+            nodeId = 10,
+            texts = listOf("700 m", "2.0 km", "$9.000"),
+            isClickable = true
+        )
+        val card2Valid = OfferNodeSnapshot(
+            nodeId = 20,
+            texts = emptyList(),
+            isClickable = true,
+            children = listOf(
+                OfferNodeSnapshot(nodeId = 21, texts = listOf("400 m", "3,6 km")),
+                OfferNodeSnapshot(nodeId = 22, texts = listOf("COP 8.000"))
+            )
+        )
+        val card3Best = OfferNodeSnapshot(
+            nodeId = 30,
+            texts = listOf("300 m", "2.7 km", "$7.500"),
+            isClickable = true
+        )
+        val recyclerRoot = OfferNodeSnapshot(
+            nodeId = 1,
+            texts = listOf("Solicitudes"),
+            children = listOf(card1ExcessPickup, card2Valid, card3Best)
+        )
+
+        val settings = BotSettings(
+            maxPickupMeters = 500,
+            minRatePerKm = 2000.0,
+            maxRatePerKm = 0.0
+        )
+
+        val cards = OfferParser.extractCardsFromSnapshot(recyclerRoot, settings)
+        assertEquals(3, cards.size)
+        assertFalse(cards[0].evaluation.matches)
+        assertTrue(cards[1].evaluation.matches)
+        assertTrue(cards[2].evaluation.matches)
+
+        val best = OfferParser.selectBestCard(cards)
+        assertNotNull(best)
+        assertEquals(30, best!!.nodeId)
+        assertEquals(3000, best.offer.totalMeters)
+        assertEquals(2500.0, best.offer.ratePerKm, 0.01)
     }
 }

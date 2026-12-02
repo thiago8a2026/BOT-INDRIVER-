@@ -74,11 +74,14 @@ class RapidFireEngineTest {
         val defaults = BotSettings()
         assertEquals(BotProfile.INDRIVER, defaults.activeProfile)
         assertEquals(500, defaults.maxPickupMeters)
+        assertEquals(2000.0, defaults.minRatePerKm, 0.01)
+        assertEquals(0.0, defaults.maxRatePerKm, 0.01)
         assertEquals(100L, defaults.minDelayMs)
         assertEquals(120L, defaults.maxDelayMs)
         assertEquals(100L, defaults.rapidCooldownMs)
         assertEquals(8L, defaults.rapidGestureDurationMs)
-        assertEquals(4000L, defaults.rapidLockoutCooldownMs)
+        assertEquals(30_000L, defaults.rapidLockoutCooldownMs)
+        assertEquals(30_000L, BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS)
         assertFalse(defaults.rapidEnableOptionalFilters)
     }
 

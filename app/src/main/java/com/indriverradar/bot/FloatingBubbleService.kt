@@ -317,10 +317,21 @@ class FloatingBubbleService : Service() {
         }
 
         val currentSettings = BotConfig.getSettings(this)
+        val isInDriver = currentSettings.activeProfile == BotProfile.INDRIVER
+        val baseX = if (isInDriver) {
+            if (currentSettings.inDriverAcceptX > 0) currentSettings.inDriverAcceptX else 540
+        } else {
+            currentSettings.rapidTapX
+        }
+        val baseY = if (isInDriver) {
+            if (currentSettings.inDriverAcceptY > 0) currentSettings.inDriverAcceptY else 1800
+        } else {
+            currentSettings.rapidTapY
+        }
         val density = resources.displayMetrics.density
         val halfCrosshairPx = (28f * density).toInt()
-        val startX = (currentSettings.rapidTapX - halfCrosshairPx).coerceAtLeast(24)
-        val startY = (currentSettings.rapidTapY - halfCrosshairPx).coerceAtLeast(80)
+        val startX = (baseX - halfCrosshairPx).coerceAtLeast(24)
+        val startY = (baseY - halfCrosshairPx).coerceAtLeast(80)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -397,19 +408,34 @@ class FloatingBubbleService : Service() {
         btnConfirm.setOnClickListener {
             val (cx, cy) = readCrosshairCenter()
             val latest = BotConfig.getSettings(this)
-            BotConfig.saveSettings(
-                this,
-                latest.copy(
-                    rapidTapX = cx,
-                    rapidTapY = cy,
-                    rapidDirectCoordinateMode = true
+            if (latest.activeProfile == BotProfile.INDRIVER) {
+                BotConfig.saveSettings(
+                    this,
+                    latest.copy(
+                        inDriverAcceptX = cx,
+                        inDriverAcceptY = cy
+                    )
                 )
-            )
-            Toast.makeText(
-                this,
-                "Punto capturado: ($cx, $cy). Modo coordenada activado.",
-                Toast.LENGTH_SHORT
-            ).show()
+                Toast.makeText(
+                    this,
+                    "Respaldo Aceptar inDriver fijado: ($cx, $cy).",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                BotConfig.saveSettings(
+                    this,
+                    latest.copy(
+                        rapidTapX = cx,
+                        rapidTapY = cy,
+                        rapidDirectCoordinateMode = true
+                    )
+                )
+                Toast.makeText(
+                    this,
+                    "Punto capturado: ($cx, $cy). Modo coordenada activado.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
             removeTargetPicker()
         }
 

@@ -64,6 +64,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etMaxRatePerKm: TextInputEditText
     private lateinit var etMinDelayMs: TextInputEditText
     private lateinit var etMaxDelayMs: TextInputEditText
+    private lateinit var etInDriverAcceptX: TextInputEditText
+    private lateinit var etInDriverAcceptY: TextInputEditText
+    private lateinit var btnPickInDriverPoint: MaterialButton
 
     private lateinit var etRapidTargetPackage: TextInputEditText
     private lateinit var etRapidTriggerText: TextInputEditText
@@ -216,6 +219,9 @@ class MainActivity : AppCompatActivity() {
         etMaxRatePerKm = findViewById(R.id.etMaxRatePerKm)
         etMinDelayMs = findViewById(R.id.etMinDelayMs)
         etMaxDelayMs = findViewById(R.id.etMaxDelayMs)
+        etInDriverAcceptX = findViewById(R.id.etInDriverAcceptX)
+        etInDriverAcceptY = findViewById(R.id.etInDriverAcceptY)
+        btnPickInDriverPoint = findViewById(R.id.btnPickInDriverPoint)
 
         etRapidTargetPackage = findViewById(R.id.etRapidTargetPackage)
         etRapidTriggerText = findViewById(R.id.etRapidTriggerText)
@@ -260,6 +266,8 @@ class MainActivity : AppCompatActivity() {
         etMaxRatePerKm.setText(formatRate(settings.maxRatePerKm))
         etMinDelayMs.setText(settings.minDelayMs.toString())
         etMaxDelayMs.setText(settings.maxDelayMs.toString())
+        etInDriverAcceptX.setText(settings.inDriverAcceptX.toString())
+        etInDriverAcceptY.setText(settings.inDriverAcceptY.toString())
 
         etRapidTargetPackage.setText(settings.rapidTargetPackage)
         etRapidTriggerText.setText(settings.rapidTriggerText)
@@ -410,6 +418,10 @@ class MainActivity : AppCompatActivity() {
             saveFormConfiguration()
         }
 
+        btnPickInDriverPoint.setOnClickListener {
+            openOnScreenCoordinatePicker()
+        }
+
         btnSaveRapidConfig.setOnClickListener {
             saveFormConfiguration()
         }
@@ -501,6 +513,14 @@ class MainActivity : AppCompatActivity() {
                         val yText = settings.rapidTapY.toString()
                         if (!etRapidTapY.hasFocus() && etRapidTapY.text?.toString() != yText) {
                             etRapidTapY.setText(yText)
+                        }
+                        val inDriverXText = settings.inDriverAcceptX.toString()
+                        if (!etInDriverAcceptX.hasFocus() && etInDriverAcceptX.text?.toString() != inDriverXText) {
+                            etInDriverAcceptX.setText(inDriverXText)
+                        }
+                        val inDriverYText = settings.inDriverAcceptY.toString()
+                        if (!etInDriverAcceptY.hasFocus() && etInDriverAcceptY.text?.toString() != inDriverYText) {
+                            etInDriverAcceptY.setText(inDriverYText)
                         }
                     }
                 }
@@ -729,16 +749,19 @@ class MainActivity : AppCompatActivity() {
             val maxRate = etMaxRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
             val minDelay = etMinDelayMs.text?.toString()?.trim()?.toLongOrNull()
             val maxDelay = etMaxDelayMs.text?.toString()?.trim()?.toLongOrNull()
+            val acceptX = etInDriverAcceptX.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
+            val acceptY = etInDriverAcceptY.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
 
             if (maxPickup == null || minTrip == null || maxTrip == null ||
                 minRate == null || maxRate == null || minDelay == null || maxDelay == null ||
+                acceptX == null || acceptY == null ||
                 !minRate.isFinite() || !maxRate.isFinite()
             ) {
                 Toast.makeText(this, "Completa todos los campos de inDriver con números válidos.", Toast.LENGTH_SHORT).show()
                 return
             }
 
-            if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || minDelay < 0L) {
+            if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || maxRate < 0.0 || minDelay < 0L || acceptX < 0 || acceptY < 0) {
                 Toast.makeText(
                     this,
                     "Los parámetros deben ser mayores o iguales a cero (trayecto mínimo > 0).",
@@ -747,7 +770,7 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            if (minTrip > maxTrip || minRate > maxRate || minDelay > maxDelay) {
+            if (minTrip > maxTrip || (maxRate > 0.0 && minRate > maxRate) || minDelay > maxDelay) {
                 Toast.makeText(
                     this,
                     "Los valores mínimos no pueden ser mayores que los máximos.",
@@ -765,6 +788,8 @@ class MainActivity : AppCompatActivity() {
                 maxRatePerKm = maxRate,
                 minDelayMs = minDelay,
                 maxDelayMs = maxDelay,
+                inDriverAcceptX = acceptX,
+                inDriverAcceptY = acceptY,
                 botEnabled = switchBotEnabled.isChecked,
             )
             BotConfig.saveSettings(this, updated)
@@ -957,7 +982,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.startForegroundService(this, intent)
             Toast.makeText(
                 this,
-                "Arrastra la mira sobre el botón objetivo (ej. 3, 5 o 7) y pulsa 'Fijar (X, Y)'.",
+                "Arrastra la mira sobre el botón Aceptar objetivo y pulsa 'Fijar (X, Y)'.",
                 Toast.LENGTH_LONG
             ).show()
         } catch (e: Exception) {

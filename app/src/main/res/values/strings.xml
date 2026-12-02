@@ -21,9 +21,12 @@
     <string name="hint_min_trip">Trayecto mínimo (metros)</string>
     <string name="hint_max_trip">Trayecto máximo (metros)</string>
     <string name="hint_min_rate">Tarifa mínima por km ($)</string>
-    <string name="hint_max_rate">Tarifa máxima por km ($)</string>
+    <string name="hint_max_rate">Tarifa máxima $/km (0 = sin tope)</string>
     <string name="hint_min_delay">Retraso mínimo humano (ms)</string>
     <string name="hint_max_delay">Retraso máximo humano (ms)</string>
+    <string name="hint_indriver_accept_x">Respaldo Aceptar X (px, 0=off)</string>
+    <string name="hint_indriver_accept_y">Respaldo Aceptar Y (px, 0=off)</string>
+    <string name="btn_pick_indriver_point">Capturar respaldo Aceptar (X, Y)</string>
 
     <string name="btn_save_config">Guardar Configuración</string>
     <string name="btn_open_accessibility">Abrir Ajustes de Accesibilidad</string>
@@ -57,7 +60,7 @@
     <string name="hint_rapid_y">Coordenada Y (px)</string>
     <string name="hint_rapid_duration">Duración toque (5-10 ms)</string>
     <string name="hint_rapid_cooldown">Anti-rebote entre disparos (80-120 ms)</string>
-    <string name="hint_rapid_lockout_cooldown">Bloqueo tras NO DISPONIBLE (ms, ej. 4000)</string>
+    <string name="hint_rapid_lockout_cooldown">Bloqueo tras NO DISPONIBLE (ms, ej. 30000)</string>
     <string name="btn_pick_rapid_point">Capturar punto en pantalla (X, Y)</string>
     <string name="btn_test_rapid_shot">Probar disparo (3s)</string>
     <string name="btn_picker_confirm">Fijar (X, Y)</string>

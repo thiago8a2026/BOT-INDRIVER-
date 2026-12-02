@@ -22,19 +22,23 @@ enum class BotProfile(val storageValue: String) {
 
 /**
  * Modelo inmutable con parámetros independientes para el perfil inDriver y el perfil Disparo Rápido.
- * Tiempos estandarizados en milisegundos para reacción ágil sin rebotes ni bloqueos largos.
+ * Tiempos estandarizados en milisegundos para reacción ágil sin rebotes ni bloqueos inválidos.
  */
 data class BotSettings(
     val activeProfile: BotProfile = BotProfile.INDRIVER,
     val maxPickupMeters: Int = 500,
     val minTripMeters: Int = 300,
     val maxTripMeters: Int = 15000,
-    val minRatePerKm: Double = 1800.0,
-    val maxRatePerKm: Double = 2300.0,
+    val minRatePerKm: Double = 2000.0,
+    // 0.0 = sin tope máximo para priorizar siempre la tarjeta con mayor $/km
+    val maxRatePerKm: Double = 0.0,
     val minDelayMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
     val maxDelayMs: Long = BotConfig.MAX_RAPID_COOLDOWN_MS,
+    // Coordenada (X, Y) calibrada opcional como respaldo para el botón Aceptar en pantalla detalle inDriver
+    val inDriverAcceptX: Int = 0,
+    val inDriverAcceptY: Int = 0,
     val botEnabled: Boolean = false,
-    // Configuración exclusiva del perfil Disparo Rápido / Aviso Superior
+    // Configuración exclusiva del perfil Disparo Rápido / Aviso Superior (P1000)
     val rapidTargetPackage: String = "",
     val rapidTriggerText: String = "Aceptar,Tomar,SERVICIO DISPONIBLE",
     val rapidTriggerViewId: String = "",
@@ -45,7 +49,7 @@ data class BotSettings(
     val rapidGestureDurationMs: Long = BotConfig.DEFAULT_RAPID_GESTURE_DURATION_MS,
     // Anti-rebote estandarizado (80 ms - 120 ms)
     val rapidCooldownMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
-    // Bloqueo ágil tras detectar "NO DISPONIBLE" (3000 ms - 5000 ms por defecto)
+    // Bloqueo tras detectar "NO DISPONIBLE" (30000 ms)
     val rapidLockoutCooldownMs: Long = BotConfig.DEFAULT_RAPID_LOCKOUT_MS,
     // Filtros opcionales DESACTIVADOS por defecto para no bloquear avisos válidos
     val rapidEnableOptionalFilters: Boolean = false,
@@ -67,10 +71,12 @@ object BotConfig {
     const val DEFAULT_RAPID_COOLDOWN_MS = 100L
 
     const val MIN_RAPID_LOCKOUT_MS = 1000L
-    const val DEFAULT_RAPID_LOCKOUT_MS = 4000L
+    const val DEFAULT_RAPID_LOCKOUT_MS = 30_000L
+    const val INDRIVER_UNAVAILABLE_LOCKOUT_MS = 30_000L
 
     private const val PREFS_NAME = "indriver_radar_bot_prefs"
     private const val KEY_TIMINGS_V3_MIGRATED = "timings_v3_migrated"
+    private const val KEY_LOCKOUT_30S_V4_MIGRATED = "lockout_30s_v4_migrated"
     private const val KEY_ACTIVE_PROFILE = "active_profile"
     private const val KEY_MAX_PICKUP_METERS = "max_pickup_meters"
     private const val KEY_MIN_TRIP_METERS = "min_trip_meters"
@@ -79,6 +85,8 @@ object BotConfig {
     private const val KEY_MAX_RATE_PER_KM = "max_rate_per_km"
     private const val KEY_MIN_DELAY_MS = "min_delay_ms"
     private const val KEY_MAX_DELAY_MS = "max_delay_ms"
+    private const val KEY_INDRIVER_ACCEPT_X = "indriver_accept_x"
+    private const val KEY_INDRIVER_ACCEPT_Y = "indriver_accept_y"
     private const val KEY_BOT_ENABLED = "bot_enabled"
 
     private const val KEY_RAPID_TARGET_PACKAGE = "rapid_target_package"
@@ -131,7 +139,8 @@ object BotConfig {
     fun saveSettings(context: Context, settings: BotSettings) {
         val safeMinTrip = settings.minTripMeters.coerceAtLeast(1)
         val safeMinRate = settings.minRatePerKm.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
-        val safeMaxRate = settings.maxRatePerKm.takeIf { it.isFinite() }?.coerceAtLeast(safeMinRate) ?: safeMinRate
+        val rawMaxRate = settings.maxRatePerKm.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+        val safeMaxRate = if (rawMaxRate <= 0.0) 0.0 else rawMaxRate.coerceAtLeast(safeMinRate)
         val safeMinDelay = settings.minDelayMs.coerceAtLeast(0L)
 
         val normalized = settings.copy(
@@ -142,6 +151,8 @@ object BotConfig {
             maxRatePerKm = safeMaxRate,
             minDelayMs = safeMinDelay,
             maxDelayMs = settings.maxDelayMs.coerceAtLeast(safeMinDelay),
+            inDriverAcceptX = settings.inDriverAcceptX.coerceAtLeast(0),
+            inDriverAcceptY = settings.inDriverAcceptY.coerceAtLeast(0),
             rapidTargetPackage = settings.rapidTargetPackage.trim(),
             rapidTriggerText = settings.rapidTriggerText.trim(),
             rapidTriggerViewId = settings.rapidTriggerViewId.trim(),
@@ -159,6 +170,7 @@ object BotConfig {
         )
         prefs(context).edit()
             .putBoolean(KEY_TIMINGS_V3_MIGRATED, true)
+            .putBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, true)
             .putString(KEY_ACTIVE_PROFILE, normalized.activeProfile.storageValue)
             .putInt(KEY_MAX_PICKUP_METERS, normalized.maxPickupMeters)
             .putInt(KEY_MIN_TRIP_METERS, normalized.minTripMeters)
@@ -167,6 +179,8 @@ object BotConfig {
             .putFloat(KEY_MAX_RATE_PER_KM, normalized.maxRatePerKm.toFloat())
             .putLong(KEY_MIN_DELAY_MS, normalized.minDelayMs)
             .putLong(KEY_MAX_DELAY_MS, normalized.maxDelayMs)
+            .putInt(KEY_INDRIVER_ACCEPT_X, normalized.inDriverAcceptX)
+            .putInt(KEY_INDRIVER_ACCEPT_Y, normalized.inDriverAcceptY)
             .putBoolean(KEY_BOT_ENABLED, normalized.botEnabled)
             .putString(KEY_RAPID_TARGET_PACKAGE, normalized.rapidTargetPackage)
             .putString(KEY_RAPID_TRIGGER_TEXT, normalized.rapidTriggerText)
@@ -221,24 +235,35 @@ object BotConfig {
     }
 
     private fun migrateLegacyTimingsIfNeeded(sp: SharedPreferences) {
-        if (sp.getBoolean(KEY_TIMINGS_V3_MIGRATED, false)) return
-        val editor = sp.edit().putBoolean(KEY_TIMINGS_V3_MIGRATED, true)
-        if (sp.contains(KEY_RAPID_LOCKOUT_COOLDOWN_MS)) {
-            val oldLockout = sp.getLong(KEY_RAPID_LOCKOUT_COOLDOWN_MS, DEFAULT_RAPID_LOCKOUT_MS)
-            if (oldLockout >= 15_000L) {
-                editor.putLong(KEY_RAPID_LOCKOUT_COOLDOWN_MS, DEFAULT_RAPID_LOCKOUT_MS)
+        val needV3 = !sp.getBoolean(KEY_TIMINGS_V3_MIGRATED, false)
+        val needV4 = !sp.getBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, false)
+        if (!needV3 && !needV4) return
+
+        val editor = sp.edit()
+            .putBoolean(KEY_TIMINGS_V3_MIGRATED, true)
+            .putBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, true)
+
+        if (needV3) {
+            if (sp.contains(KEY_RAPID_COOLDOWN_MS)) {
+                val oldCooldown = sp.getLong(KEY_RAPID_COOLDOWN_MS, DEFAULT_RAPID_COOLDOWN_MS)
+                if (oldCooldown !in MIN_RAPID_COOLDOWN_MS..MAX_RAPID_COOLDOWN_MS) {
+                    editor.putLong(KEY_RAPID_COOLDOWN_MS, DEFAULT_RAPID_COOLDOWN_MS)
+                }
+            }
+            if (sp.contains(KEY_RAPID_GESTURE_DURATION_MS)) {
+                val oldDuration = sp.getLong(KEY_RAPID_GESTURE_DURATION_MS, DEFAULT_RAPID_GESTURE_DURATION_MS)
+                if (oldDuration !in MIN_RAPID_GESTURE_DURATION_MS..MAX_RAPID_GESTURE_DURATION_MS) {
+                    editor.putLong(KEY_RAPID_GESTURE_DURATION_MS, DEFAULT_RAPID_GESTURE_DURATION_MS)
+                }
             }
         }
-        if (sp.contains(KEY_RAPID_COOLDOWN_MS)) {
-            val oldCooldown = sp.getLong(KEY_RAPID_COOLDOWN_MS, DEFAULT_RAPID_COOLDOWN_MS)
-            if (oldCooldown !in MIN_RAPID_COOLDOWN_MS..MAX_RAPID_COOLDOWN_MS) {
-                editor.putLong(KEY_RAPID_COOLDOWN_MS, DEFAULT_RAPID_COOLDOWN_MS)
-            }
-        }
-        if (sp.contains(KEY_RAPID_GESTURE_DURATION_MS)) {
-            val oldDuration = sp.getLong(KEY_RAPID_GESTURE_DURATION_MS, DEFAULT_RAPID_GESTURE_DURATION_MS)
-            if (oldDuration !in MIN_RAPID_GESTURE_DURATION_MS..MAX_RAPID_GESTURE_DURATION_MS) {
-                editor.putLong(KEY_RAPID_GESTURE_DURATION_MS, DEFAULT_RAPID_GESTURE_DURATION_MS)
+
+        if (needV4) {
+            if (sp.contains(KEY_RAPID_LOCKOUT_COOLDOWN_MS)) {
+                val oldLockout = sp.getLong(KEY_RAPID_LOCKOUT_COOLDOWN_MS, DEFAULT_RAPID_LOCKOUT_MS)
+                if (oldLockout < DEFAULT_RAPID_LOCKOUT_MS) {
+                    editor.putLong(KEY_RAPID_LOCKOUT_COOLDOWN_MS, DEFAULT_RAPID_LOCKOUT_MS)
+                }
             }
         }
         editor.apply()
@@ -257,6 +282,8 @@ object BotConfig {
             maxRatePerKm = sp.getFloat(KEY_MAX_RATE_PER_KM, defaults.maxRatePerKm.toFloat()).toDouble(),
             minDelayMs = sp.getLong(KEY_MIN_DELAY_MS, defaults.minDelayMs),
             maxDelayMs = sp.getLong(KEY_MAX_DELAY_MS, defaults.maxDelayMs),
+            inDriverAcceptX = sp.getInt(KEY_INDRIVER_ACCEPT_X, defaults.inDriverAcceptX),
+            inDriverAcceptY = sp.getInt(KEY_INDRIVER_ACCEPT_Y, defaults.inDriverAcceptY),
             botEnabled = sp.getBoolean(KEY_BOT_ENABLED, defaults.botEnabled),
             rapidTargetPackage = sp.getString(KEY_RAPID_TARGET_PACKAGE, defaults.rapidTargetPackage).orEmpty(),
             rapidTriggerText = sp.getString(KEY_RAPID_TRIGGER_TEXT, defaults.rapidTriggerText).orEmpty(),

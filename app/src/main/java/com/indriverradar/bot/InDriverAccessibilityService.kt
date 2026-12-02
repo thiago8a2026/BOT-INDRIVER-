@@ -2,6 +2,7 @@ package com.indriverradar.bot
 
 import android.accessibilityservice.AccessibilityService
 import android.app.Notification
+import android.graphics.Rect
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -10,18 +11,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
-import kotlin.random.Random
 
 /**
- * Servicio de accesibilidad para automatización de ultra baja latencia:
- * - Perfil inDriver: evalúa tarjetas visibles y pulsa Aceptar según rangos configurados.
- * - Perfil Disparo Rápido: gatillo inmediato por aviso superior / alerta inicial en milisegundos,
- *   sin lógica de 3/5/7 min ni persecución de pantallas posteriores tras tomar el servicio.
+ * Servicio de accesibilidad de ultra baja latencia con dos perfiles independientes:
+ * - Perfil inDriver: flujo en 2 pasos encadenados con aritmética 100% en metros:
+ *   1) Escaneo de sábana, cálculo en metros y toque automático en la mejor tarjeta ($/km más alto).
+ *   2) Disparo inmediato en botón Aceptar (o coordenada X, Y calibrada como respaldo) al abrir detalle,
+ *      respetando anti-rebote y bloqueo de 30000 ms tras NO DISPONIBLE.
+ * - Perfil Disparo Rápido (P1000): gatillo directo en milisegundos al aparecer aviso/servicio o
+ *   coordenada calibrada (X, Y), sin lógica ni dependencia de tiempos de llegada, con anti-rebote
+ *   y bloqueo de 30000 ms tras NO DISPONIBLE.
  */
 class InDriverAccessibilityService : AccessibilityService() {
 
@@ -43,6 +45,23 @@ class InDriverAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastScreenHash: Int = 0
 
+    // Estado de flujo en 2 pasos y bloqueo para modo inDriver
+    @Volatile
+    private var armedInDriverDetailUntilMs: Long = 0L
+
+    @Volatile
+    private var lastStep1ScreenHash: Int = 0
+
+    @Volatile
+    private var lastInDriverCardTapMs: Long = 0L
+
+    @Volatile
+    private var lastInDriverAcceptShotMs: Long = 0L
+
+    @Volatile
+    private var inDriverUnavailableLockUntilMs: Long = 0L
+
+    // Estado para modo P1000 / Disparo Rápido
     @Volatile
     private var lastRapidShotTimestampMs: Long = 0L
 
@@ -113,14 +132,22 @@ class InDriverAccessibilityService : AccessibilityService() {
         if (settings.maxPickupMeters < 0 ||
             settings.minTripMeters <= 0 ||
             settings.maxTripMeters < settings.minTripMeters ||
-            settings.maxRatePerKm < settings.minRatePerKm ||
+            !settings.minRatePerKm.isFinite() ||
+            !settings.maxRatePerKm.isFinite() ||
+            (settings.maxRatePerKm > 0.0 && settings.maxRatePerKm < settings.minRatePerKm) ||
             settings.maxDelayMs < settings.minDelayMs
         ) {
             return
         }
 
         val now = System.currentTimeMillis()
-        if ((now - lastReadTimestampMs) < READ_COOLDOWN_MS) return
+        if (now < inDriverUnavailableLockUntilMs) return
+
+        val isWindowStateChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val isStep2Armed = now < armedInDriverDetailUntilMs
+        if (!isWindowStateChange && !isStep2Armed && (now - lastReadTimestampMs) < READ_COOLDOWN_MS) {
+            return
+        }
 
         val root = rootInActiveWindow ?: return
         val activePackage = (event.packageName ?: root.packageName)?.toString() ?: return
@@ -128,11 +155,134 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         lastReadTimestampMs = now
 
-        val collectedTexts = mutableListOf<String>()
-        runCatching { collectNodeTexts(root, collectedTexts) }
-        if (collectedTexts.isEmpty()) return
+        val nodeMap = HashMap<Int, AccessibilityNodeInfo>(128)
+        val allTexts = ArrayList<String>(96)
+        val scanMeta = InDriverTreeScanMeta()
+        val rootSnapshot = runCatching {
+            captureInDriverSnapshot(
+                node = root,
+                nextId = intArrayOf(0),
+                nodeMap = nodeMap,
+                allTexts = allTexts,
+                meta = scanMeta
+            )
+        }.getOrNull() ?: return
 
-        val screenHash = collectedTexts.hashCode()
+        if (scanMeta.hasUnavailableText) {
+            activateInDriverLockout(now)
+            return
+        }
+
+        if (allTexts.isEmpty()) return
+
+        val screenHash = allTexts.hashCode()
+        val cards = OfferParser.extractCardsFromSnapshot(rootSnapshot, settings)
+        val antiBounceMs = settings.minDelayMs.coerceIn(
+            BotConfig.MIN_RAPID_COOLDOWN_MS,
+            BotConfig.MAX_RAPID_COOLDOWN_MS
+        )
+        val tapDurationMs = settings.rapidGestureDurationMs.coerceIn(
+            BotConfig.MIN_RAPID_GESTURE_DURATION_MS,
+            BotConfig.MAX_RAPID_GESTURE_DURATION_MS
+        )
+
+        // PASO 2: Pantalla de detalle/aceptar de una tarjeta (disparo inmediato en milisegundos)
+        val isDetailCandidate = cards.size <= 1 && (
+            scanMeta.acceptButtonNode != null ||
+                (isStep2Armed && (isWindowStateChange || screenHash != lastStep1ScreenHash))
+            )
+
+        if (isDetailCandidate) {
+            val detailCard = cards.firstOrNull()
+            if (!isStep2Armed && detailCard != null && !detailCard.evaluation.matches) {
+                if (screenHash != lastScreenHash) {
+                    lastScreenHash = screenHash
+                    reportAsync {
+                        BotConfig.updateLastOfferSummary(
+                            "Detalle descartado: ${detailCard.offer.pickupMeters}m+${detailCard.offer.tripMeters}m=${detailCard.offer.totalMeters}m • " +
+                                "$${detailCard.offer.fare.roundToInt()} ($${detailCard.offer.ratePerKm.roundToInt()}/km) -> ${detailCard.evaluation.reason}"
+                        )
+                    }
+                }
+                return
+            }
+
+            if ((now - lastInDriverAcceptShotMs) < antiBounceMs) return
+
+            val acceptNode = scanMeta.acceptButtonNode
+            if (acceptNode != null) {
+                lastInDriverAcceptShotMs = now
+                lastProcessedTimestampMs = now
+                lastScreenHash = screenHash
+                if (detailCard != null) lastOfferSignature = detailCard.offer.signature
+                armedInDriverDetailUntilMs = 0L
+
+                val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(acceptNode) }.getOrDefault(false)
+                if (clicked) {
+                    val summaryMetrics = detailCard?.let {
+                        "${it.offer.pickupMeters}m+${it.offer.tripMeters}m=${it.offer.totalMeters}m • $${it.offer.ratePerKm.roundToInt()}/km"
+                    } ?: "Botón Aceptar"
+                    reportAsync {
+                        val count = BotConfig.incrementAcceptedCount()
+                        BotConfig.updateLastOfferSummary("inDriver ACEPTADA ($summaryMetrics) • Total: $count")
+                        Log.i(TAG, "Paso 2 Aceptar ejecutado ($summaryMetrics). Total: $count")
+                    }
+                    return
+                }
+
+                val coords = RapidFireEngine.resolveNodeCenterOrFallback(
+                    node = acceptNode,
+                    fallbackX = settings.inDriverAcceptX,
+                    fallbackY = settings.inDriverAcceptY
+                )
+                if (coords != null) {
+                    val dispatched = RapidFireEngine.dispatchUltraFastTap(
+                        service = this,
+                        x = coords.first,
+                        y = coords.second,
+                        durationMs = tapDurationMs
+                    ) { ok ->
+                        if (ok) {
+                            reportAsync {
+                                val count = BotConfig.incrementAcceptedCount()
+                                BotConfig.updateLastOfferSummary(
+                                    "inDriver ACEPTADA gesto (${coords.first.toInt()}, ${coords.second.toInt()}) • Total: $count"
+                                )
+                            }
+                        }
+                    }
+                    if (dispatched) return
+                }
+            } else if (isStep2Armed && settings.inDriverAcceptX > 0 && settings.inDriverAcceptY > 0) {
+                lastInDriverAcceptShotMs = now
+                lastProcessedTimestampMs = now
+                lastScreenHash = screenHash
+                armedInDriverDetailUntilMs = 0L
+
+                val fallbackX = settings.inDriverAcceptX.toFloat()
+                val fallbackY = settings.inDriverAcceptY.toFloat()
+                RapidFireEngine.dispatchUltraFastTap(
+                    service = this,
+                    x = fallbackX,
+                    y = fallbackY,
+                    durationMs = tapDurationMs
+                ) { ok ->
+                    if (ok) {
+                        reportAsync {
+                            val count = BotConfig.incrementAcceptedCount()
+                            BotConfig.updateLastOfferSummary(
+                                "inDriver RESPALDO (${fallbackX.toInt()}, ${fallbackY.toInt()}) • Total: $count"
+                            )
+                        }
+                    }
+                }
+                return
+            }
+        }
+
+        // PASO 1: Escaneo completo de sábana (todas las tarjetas visibles en metros -> mejor $/km)
+        if (cards.isEmpty()) return
+
         if (screenHash == lastScreenHash &&
             (now - lastProcessedTimestampMs) < SAME_SCREEN_COOLDOWN_MS
         ) {
@@ -140,60 +290,172 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
         lastScreenHash = screenHash
 
-        val parsedOffer = OfferParser.parseFromTexts(collectedTexts) ?: return
+        val bestCard = OfferParser.selectBestCard(cards)
+        if (bestCard == null) {
+            val highestSeen = cards.maxByOrNull { it.offer.ratePerKm }
+            reportAsync {
+                val extra = highestSeen?.let {
+                    " | Mayor vista: ${it.offer.pickupMeters}m+${it.offer.tripMeters}m=${it.offer.totalMeters}m ($${it.offer.ratePerKm.roundToInt()}/km -> ${it.evaluation.reason})"
+                }.orEmpty()
+                BotConfig.updateLastOfferSummary("Sábana (${cards.size} tarjetas): sin coincidencias$extra")
+            }
+            return
+        }
 
-        if (parsedOffer.signature == lastOfferSignature &&
+        val bestNode = nodeMap[bestCard.nodeId] ?: return
+
+        // Si la tarjeta ganadora ya contiene un botón Aceptar directo dentro de su propio subárbol
+        val inlineAcceptNode = findAcceptButtonInSubtree(bestNode)
+        if (inlineAcceptNode != null) {
+            if ((now - lastInDriverAcceptShotMs) < antiBounceMs) return
+            if (bestCard.offer.signature == lastOfferSignature &&
+                (now - lastProcessedTimestampMs) < DUPLICATE_COOLDOWN_MS
+            ) {
+                return
+            }
+
+            lastInDriverAcceptShotMs = now
+            lastOfferSignature = bestCard.offer.signature
+            lastProcessedTimestampMs = now
+            armedInDriverDetailUntilMs = 0L
+
+            val clickedInline = runCatching {
+                RapidFireEngine.tryClickNodeOrAncestor(inlineAcceptNode)
+            }.getOrDefault(false)
+            if (clickedInline) {
+                reportAsync {
+                    val count = BotConfig.incrementAcceptedCount()
+                    BotConfig.updateLastOfferSummary(
+                        "Sábana (${cards.size}) ACEPTADA: ${bestCard.offer.pickupMeters}m+${bestCard.offer.tripMeters}m=${bestCard.offer.totalMeters}m • " +
+                            "$${bestCard.offer.fare.roundToInt()} ($${bestCard.offer.ratePerKm.roundToInt()}/km) • Total: $count"
+                    )
+                }
+                return
+            }
+        }
+
+        if ((now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return
+        if (bestCard.offer.signature == lastOfferSignature &&
             (now - lastProcessedTimestampMs) < DUPLICATE_COOLDOWN_MS
         ) {
             return
         }
 
-        val evaluation = OfferParser.evaluate(parsedOffer, settings)
-        BotConfig.updateLastOfferSummary(
-            "${parsedOffer.pickupMeters}m / ${parsedOffer.tripMeters}m • " +
-                "$${parsedOffer.fare.roundToInt()} ($${parsedOffer.ratePerKm.roundToInt()}/km) -> ${evaluation.reason}"
-        )
-
-        if (!evaluation.matches) {
-            lastOfferSignature = parsedOffer.signature
-            lastProcessedTimestampMs = now
-            Log.d(TAG, "Oferta descartada: ${evaluation.reason}")
-            return
-        }
-
-        lastOfferSignature = parsedOffer.signature
+        lastInDriverCardTapMs = now
+        lastOfferSignature = bestCard.offer.signature
         lastProcessedTimestampMs = now
+        lastStep1ScreenHash = screenHash
+        armedInDriverDetailUntilMs = now + INDRIVER_STEP2_WINDOW_MS
 
-        val minDelay = settings.minDelayMs.coerceAtLeast(0L)
-        val maxDelay = settings.maxDelayMs.coerceAtLeast(minDelay)
-        val humanDelayMs = if (maxDelay > minDelay) {
-            Random.nextLong(minDelay, maxDelay + 1L)
-        } else {
-            minDelay
+        reportAsync {
+            BotConfig.updateLastOfferSummary(
+                "Sábana (${cards.size}): Mejor ${bestCard.offer.pickupMeters}m+${bestCard.offer.tripMeters}m=${bestCard.offer.totalMeters}m • " +
+                    "$${bestCard.offer.fare.roundToInt()} ($${bestCard.offer.ratePerKm.roundToInt()}/km) -> Abriendo"
+            )
         }
 
+        val clickedCard = runCatching { RapidFireEngine.tryClickNodeOrAncestor(bestNode) }.getOrDefault(false)
+        if (!clickedCard) {
+            val rect = Rect()
+            bestNode.getBoundsInScreen(rect)
+            if (!rect.isEmpty && rect.centerX() > 0 && rect.centerY() > 0) {
+                RapidFireEngine.dispatchUltraFastTap(
+                    service = this,
+                    x = rect.centerX().toFloat(),
+                    y = rect.centerY().toFloat(),
+                    durationMs = tapDurationMs
+                )
+            } else {
+                armedInDriverDetailUntilMs = 0L
+            }
+        }
+    }
+
+    private fun activateInDriverLockout(now: Long) {
+        inDriverUnavailableLockUntilMs = now + BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS
+        armedInDriverDetailUntilMs = 0L
         pendingClickJob?.cancel()
-        pendingClickJob = serviceScope.launch {
-            delay(humanDelayMs)
+        reportAsync {
+            BotConfig.updateLastOfferSummary(
+                "inDriver NO DISPONIBLE • Bloqueo ${BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS}ms"
+            )
+            Log.w(TAG, "Estado NO DISPONIBLE en inDriver. Bloqueo ${BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS}ms")
+        }
+    }
 
-            val latest = BotConfig.getSettings(this@InDriverAccessibilityService)
-            if (!latest.botEnabled || latest.activeProfile != BotProfile.INDRIVER) {
-                return@launch
+    private fun captureInDriverSnapshot(
+        node: AccessibilityNodeInfo,
+        nextId: IntArray,
+        nodeMap: MutableMap<Int, AccessibilityNodeInfo>,
+        allTexts: MutableList<String>,
+        meta: InDriverTreeScanMeta,
+    ): OfferNodeSnapshot? {
+        if (nextId[0] >= MAX_INDRIVER_NODES) return null
+
+        val myId = nextId[0]++
+        nodeMap[myId] = node
+
+        val nodeTexts = ArrayList<String>(4)
+        val rawText = node.text?.toString()?.trim()
+        val rawDesc = node.contentDescription?.toString()?.trim()
+
+        if (!rawText.isNullOrEmpty()) {
+            nodeTexts.add(rawText)
+            allTexts.add(rawText)
+            if (rawText.contains(UNAVAILABLE_KEYWORD, ignoreCase = true)) {
+                meta.hasUnavailableText = true
             }
-
-            withContext(Dispatchers.Main.immediate) {
-                val freshRoot = rootInActiveWindow ?: return@withContext
-                val pkg = freshRoot.packageName?.toString()
-                if (pkg !in TARGET_PACKAGES) return@withContext
-
-                val clicked = findAndClickAcceptButton(freshRoot)
-                if (clicked) {
-                    val count = BotConfig.incrementAcceptedCount()
-                    Log.i(TAG, "Oferta aceptada tras ${humanDelayMs}ms. Total sesión: $count")
-                } else {
-                    Log.w(TAG, "Oferta válida pero no se encontró botón clickable 'Aceptar/Accept'")
-                }
+        }
+        if (!rawDesc.isNullOrEmpty() && rawDesc != rawText) {
+            nodeTexts.add(rawDesc)
+            allTexts.add(rawDesc)
+            if (rawDesc.contains(UNAVAILABLE_KEYWORD, ignoreCase = true)) {
+                meta.hasUnavailableText = true
             }
+        }
+
+        if (meta.acceptButtonNode == null && isAcceptKeywordNode(rawText, rawDesc)) {
+            meta.acceptButtonNode = node
+        }
+
+        val childSnapshots = ArrayList<OfferNodeSnapshot>(node.childCount.coerceAtLeast(0))
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val snap = captureInDriverSnapshot(child, nextId, nodeMap, allTexts, meta)
+            if (snap != null) {
+                childSnapshots.add(snap)
+            }
+        }
+
+        return OfferNodeSnapshot(
+            nodeId = myId,
+            texts = nodeTexts,
+            isClickable = node.isClickable,
+            children = childSnapshots
+        )
+    }
+
+    private fun findAcceptButtonInSubtree(node: AccessibilityNodeInfo, visited: IntArray = intArrayOf(0)): AccessibilityNodeInfo? {
+        if (visited[0] >= 50) return null
+        visited[0]++
+
+        val text = node.text?.toString()?.trim()
+        val desc = node.contentDescription?.toString()?.trim()
+        if (isAcceptKeywordNode(text, desc)) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findAcceptButtonInSubtree(child, visited)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun isAcceptKeywordNode(text: String?, desc: String?): Boolean {
+        return ACCEPT_KEYWORDS.any { kw ->
+            (!text.isNullOrEmpty() && text.contains(kw, ignoreCase = true)) ||
+                (!desc.isNullOrEmpty() && desc.contains(kw, ignoreCase = true))
         }
     }
 
@@ -269,7 +531,6 @@ class InDriverAccessibilityService : AccessibilityService() {
                             )
                         }
                     } else {
-                        // Si el gesto fue cancelado, re-arma brevemente para capturar el banner/alerta visual
                         highPriorityArmedUntilMs = System.currentTimeMillis() + HIGH_PRIORITY_WINDOW_MS
                         postCaptureHoldUntilMs = 0L
                     }
@@ -359,13 +620,13 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3) GATILLO EN ALERTA INICIAL DE LA APP OBJETIVO (sin perseguir pantallas posteriores)
+        // 3) GATILLO DIRECTO EN AVISO/SERVICIO DE LA APP OBJETIVO (sin esperar minutos de llegada)
         if (!RapidFireEngine.isTargetPackageMatch(settings.rapidTargetPackage, eventPkg, rootPkg)) {
             return
         }
 
         val wasPreArmed = now < highPriorityArmedUntilMs
-        val optionalTexts = if (settings.rapidEnableOptionalFilters) mutableListOf<String>() else null
+        val windowTexts = mutableListOf<String>()
 
         val scan = runCatching {
             RapidFireEngine.scanAlertWindow(
@@ -373,7 +634,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                 configuredViewId = settings.rapidTriggerViewId,
                 keywords = keywords,
                 allowGenericClickableFallback = wasPreArmed,
-                collectedTextsOut = optionalTexts
+                collectedTextsOut = windowTexts
             )
         }.getOrNull() ?: return
 
@@ -382,13 +643,11 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Vista posterior de revisión manual ("Confirmar Servicio"): NUNCA perseguir ni disparar aquí
         if (scan.isPostCaptureReviewScreen) {
             highPriorityArmedUntilMs = 0L
             return
         }
 
-        // Una vez tomado el servicio en este ciclo, no perseguir pantallas posteriores
         if (now < postCaptureHoldUntilMs) return
 
         if (!RapidFireEngine.isCooldownElapsed(now, lastRapidShotTimestampMs, settings.rapidCooldownMs)) {
@@ -396,13 +655,21 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
         if (scan.signature == lastRapidSignature) return
 
-        if (optionalTexts != null && !RapidFireEngine.passesOptionalFilters(optionalTexts, settings)) {
+        if (settings.rapidEnableOptionalFilters &&
+            !RapidFireEngine.passesOptionalFilters(windowTexts, settings)
+        ) {
             lastRapidSignature = scan.signature
             return
         }
 
+        val hasAlertText = RapidFireEngine.isTopServiceAlert(
+            texts = windowTexts,
+            eventPackage = eventPkg,
+            configuredTargetPackage = settings.rapidTargetPackage,
+            keywords = keywords
+        )
         val allowCoord = settings.rapidDirectCoordinateMode &&
-            (wasPreArmed || scan.firstUsefulNode != null || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            (wasPreArmed || hasAlertText || scan.firstUsefulNode != null || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
 
         dispatchRapidAction(
             settings = settings,
@@ -553,8 +820,8 @@ class InDriverAccessibilityService : AccessibilityService() {
         lastRapidSignature = null
         lastAlertFingerprint = null
         reportAsync {
-            BotConfig.updateLastOfferSummary("NO DISPONIBLE • Pausa ágil ${safeLockout}ms")
-            Log.w(TAG, "Estado NO DISPONIBLE detectado. Bloqueo ágil ${safeLockout}ms")
+            BotConfig.updateLastOfferSummary("NO DISPONIBLE • Bloqueo ${safeLockout}ms")
+            Log.w(TAG, "Estado NO DISPONIBLE detectado. Bloqueo ${safeLockout}ms")
         }
     }
 
@@ -595,56 +862,24 @@ class InDriverAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun collectNodeTexts(node: AccessibilityNodeInfo, out: MutableList<String>) {
-        if (out.size >= MAX_COLLECTED_NODES) return
-
-        node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
-        node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { desc ->
-            if (out.lastOrNull() != desc) out.add(desc)
-        }
-
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            collectNodeTexts(child, out)
-        }
-    }
-
-    private fun findAndClickAcceptButton(node: AccessibilityNodeInfo): Boolean {
-        val text = node.text?.toString()?.trim().orEmpty()
-        val desc = node.contentDescription?.toString()?.trim().orEmpty()
-        val matchesLabel = ACCEPT_KEYWORDS.any { kw ->
-            text.contains(kw, ignoreCase = true) || desc.contains(kw, ignoreCase = true)
-        }
-
-        if (matchesLabel) {
-            var target: AccessibilityNodeInfo? = node
-            var depth = 0
-            while (target != null && depth < 4) {
-                if (target.isClickable && target.isEnabled) {
-                    return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                }
-                target = target.parent
-                depth++
-            }
-        }
-
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            if (findAndClickAcceptButton(child)) return true
-        }
-        return false
-    }
+    private class InDriverTreeScanMeta(
+        var acceptButtonNode: AccessibilityNodeInfo? = null,
+        var hasUnavailableText: Boolean = false,
+    )
 
     companion object {
         private const val TAG = "InDriverA11yService"
-        private const val MAX_COLLECTED_NODES = 60
-        private const val READ_COOLDOWN_MS = 80L
+        private const val MAX_INDRIVER_NODES = 220
+        private const val READ_COOLDOWN_MS = 60L
         private const val SAME_SCREEN_COOLDOWN_MS = 120L
-        private const val DUPLICATE_COOLDOWN_MS = 2500L
+        private const val INDRIVER_CARD_TAP_COOLDOWN_MS = 250L
+        private const val INDRIVER_STEP2_WINDOW_MS = 3500L
+        private const val DUPLICATE_COOLDOWN_MS = 1800L
         private const val HIGH_PRIORITY_WINDOW_MS = 4000L
         private const val POST_CAPTURE_HOLD_MS = 2500L
         private const val DISPATCH_IN_FLIGHT_TIMEOUT_MS = 180L
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+        private const val UNAVAILABLE_KEYWORD = "NO DISPONIBLE"
 
         @Volatile
         private var activeInstance: WeakReference<InDriverAccessibilityService>? = null

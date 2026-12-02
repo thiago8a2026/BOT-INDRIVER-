@@ -9,7 +9,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 /**
  * Resultado ligero de una única pasada rápida sobre el aviso superior o ventana inicial.
- * Sin lógica ni dependencias de botones de minutos ("3", "5", "7") en "Confirmar Servicio".
+ * Sin lógica, validación ni dependencia de tiempos de llegada en pantalla posterior.
  */
 data class FastCaptureScan(
     val isUnavailable: Boolean,

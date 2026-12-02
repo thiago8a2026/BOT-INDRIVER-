@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "558183844323",
+    "project_id": "bot-indriver-2fbe8",
+    "storage_bucket": "bot-indriver-2fbe8.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:558183844323:android:9fe671e5f850aa249bf8d6",
+        "android_client_info": {
+          "package_name": "com.indriverradar.bot"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "558183844323-fdcaptvu5c0alo7cuv93hihtupotjg2g.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.indriverradar.bot",
+            "certificate_hash": "16c0789641a3170835d3dfc91cef350068818f49"
+          }
+        },
+        {
+          "client_id": "558183844323-h1iqnfti1js0qscmvfu2jkahnhat381l.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC9WWvUrDaiBrBfC5xrVkGM6g4WPDdFveQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "558183844323-h1iqnfti1js0qscmvfu2jkahnhat381l.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

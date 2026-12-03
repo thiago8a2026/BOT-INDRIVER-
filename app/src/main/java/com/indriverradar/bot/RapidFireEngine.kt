@@ -322,4 +322,44 @@ object RapidFireEngine {
             )
         }.getOrDefault(false)
     }
+
+    fun dispatchSwipeGesture(
+        service: AccessibilityService,
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Long = 160L,
+        onResult: (Boolean) -> Unit = {},
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        if (!startX.isFinite() || !startY.isFinite() || !endX.isFinite() || !endY.isFinite()) return false
+        if (startX < 0f || startY < 0f || endX < 0f || endY < 0f) return false
+
+        val safeDuration = durationMs.coerceIn(60L, 600L)
+        val path = Path().apply {
+            moveTo(startX, startY)
+            lineTo(endX, endY)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
+        val gesture = GestureDescription.Builder()
+            .addStroke(stroke)
+            .build()
+
+        return runCatching {
+            service.dispatchGesture(
+                gesture,
+                object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        onResult(true)
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        onResult(false)
+                    }
+                },
+                null
+            )
+        }.getOrDefault(false)
+    }
 }

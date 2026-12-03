@@ -60,6 +60,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etMaxDelayMs: TextInputEditText
     private lateinit var etInDriverAcceptX: TextInputEditText
     private lateinit var etInDriverAcceptY: TextInputEditText
+    private lateinit var etInDriverPencilX: TextInputEditText
+    private lateinit var etInDriverPencilY: TextInputEditText
     private lateinit var switchCounterOfferEnabled: MaterialSwitch
     private lateinit var etCounterOfferMarginPercent: TextInputEditText
     private lateinit var btnPickInDriverPoint: MaterialButton
@@ -187,6 +189,8 @@ class MainActivity : AppCompatActivity() {
         etMaxDelayMs = findViewById(R.id.etMaxDelayMs)
         etInDriverAcceptX = findViewById(R.id.etInDriverAcceptX)
         etInDriverAcceptY = findViewById(R.id.etInDriverAcceptY)
+        etInDriverPencilX = findViewById(R.id.etInDriverPencilX)
+        etInDriverPencilY = findViewById(R.id.etInDriverPencilY)
         switchCounterOfferEnabled = findViewById(R.id.switchCounterOfferEnabled)
         etCounterOfferMarginPercent = findViewById(R.id.etCounterOfferMarginPercent)
         btnPickInDriverPoint = findViewById(R.id.btnPickInDriverPoint)
@@ -236,6 +240,8 @@ class MainActivity : AppCompatActivity() {
         etMaxDelayMs.setText(settings.maxDelayMs.toString())
         etInDriverAcceptX.setText(settings.inDriverAcceptX.toString())
         etInDriverAcceptY.setText(settings.inDriverAcceptY.toString())
+        etInDriverPencilX.setText(settings.inDriverPencilX.toString())
+        etInDriverPencilY.setText(settings.inDriverPencilY.toString())
         switchCounterOfferEnabled.isChecked = settings.counterOfferEnabled
         etCounterOfferMarginPercent.setText(settings.counterOfferMaxMarginPercent.toString())
 
@@ -493,6 +499,8 @@ class MainActivity : AppCompatActivity() {
             val maxDelay = etMaxDelayMs.text?.toString()?.trim()?.toLongOrNull()
             val acceptX = etInDriverAcceptX.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
             val acceptY = etInDriverAcceptY.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
+            val pencilX = etInDriverPencilX.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
+            val pencilY = etInDriverPencilY.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
             val counterOfferEnabled = switchCounterOfferEnabled.isChecked
             val counterMargin = etCounterOfferMarginPercent.text?.toString()?.trim()
                 ?.ifEmpty { BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT.toString() }?.toIntOrNull()
@@ -500,7 +508,8 @@ class MainActivity : AppCompatActivity() {
             if (maxPickup == null || ratePer1000m == null ||
                 serviceFloorFare == null || stopMultiplier == null ||
                 minDelay == null || maxDelay == null ||
-                acceptX == null || acceptY == null || counterMargin == null ||
+                acceptX == null || acceptY == null ||
+                pencilX == null || pencilY == null || counterMargin == null ||
                 !ratePer1000m.isFinite() || !serviceFloorFare.isFinite() || !stopMultiplier.isFinite()
             ) {
                 Toast.makeText(this, "Completa todos los campos de inDriver con números válidos.", Toast.LENGTH_SHORT).show()
@@ -509,7 +518,7 @@ class MainActivity : AppCompatActivity() {
 
             if (maxPickup < 0 || ratePer1000m <= 0.0 || serviceFloorFare < 0.0 ||
                 stopMultiplier !in BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER..BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER ||
-                minDelay < 0L || acceptX < 0 || acceptY < 0 ||
+                minDelay < 0L || acceptX < 0 || acceptY < 0 || pencilX < 0 || pencilY < 0 ||
                 counterMargin !in 0..BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT
             ) {
                 Toast.makeText(
@@ -540,6 +549,8 @@ class MainActivity : AppCompatActivity() {
                 maxDelayMs = maxDelay,
                 inDriverAcceptX = acceptX,
                 inDriverAcceptY = acceptY,
+                inDriverPencilX = pencilX,
+                inDriverPencilY = pencilY,
                 counterOfferEnabled = counterOfferEnabled,
                 counterOfferMaxMarginPercent = counterMargin,
                 botEnabled = switchBotEnabled.isChecked,

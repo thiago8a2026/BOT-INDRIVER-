@@ -36,6 +36,9 @@ data class BotSettings(
     // Coordenada (X, Y) calibrada opcional como respaldo para el botón Aceptar en pantalla detalle inDriver
     val inDriverAcceptX: Int = 0,
     val inDriverAcceptY: Int = 0,
+    // Coordenada (X, Y) opcional de respaldo para el ícono del lápiz de contraoferta en inDriver
+    val inDriverPencilX: Int = 0,
+    val inDriverPencilY: Int = 0,
     // Contraoferta automática mediante ícono del lápiz en inDriver
     val counterOfferEnabled: Boolean = true,
     val counterOfferMaxMarginPercent: Int = BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT,
@@ -95,6 +98,8 @@ object BotConfig {
     private const val KEY_MAX_DELAY_MS = "max_delay_ms"
     private const val KEY_INDRIVER_ACCEPT_X = "indriver_accept_x"
     private const val KEY_INDRIVER_ACCEPT_Y = "indriver_accept_y"
+    private const val KEY_INDRIVER_PENCIL_X = "indriver_pencil_x"
+    private const val KEY_INDRIVER_PENCIL_Y = "indriver_pencil_y"
     private const val KEY_COUNTER_OFFER_ENABLED = "counter_offer_enabled"
     private const val KEY_COUNTER_OFFER_MARGIN_PERCENT = "counter_offer_margin_percent"
     private const val KEY_BOT_ENABLED = "bot_enabled"
@@ -165,6 +170,8 @@ object BotConfig {
             maxDelayMs = settings.maxDelayMs.coerceAtLeast(safeMinDelay),
             inDriverAcceptX = settings.inDriverAcceptX.coerceAtLeast(0),
             inDriverAcceptY = settings.inDriverAcceptY.coerceAtLeast(0),
+            inDriverPencilX = settings.inDriverPencilX.coerceAtLeast(0),
+            inDriverPencilY = settings.inDriverPencilY.coerceAtLeast(0),
             counterOfferMaxMarginPercent = settings.counterOfferMaxMarginPercent.coerceIn(
                 0,
                 MAX_COUNTER_OFFER_MARGIN_PERCENT
@@ -198,6 +205,8 @@ object BotConfig {
             .putLong(KEY_MAX_DELAY_MS, normalized.maxDelayMs)
             .putInt(KEY_INDRIVER_ACCEPT_X, normalized.inDriverAcceptX)
             .putInt(KEY_INDRIVER_ACCEPT_Y, normalized.inDriverAcceptY)
+            .putInt(KEY_INDRIVER_PENCIL_X, normalized.inDriverPencilX)
+            .putInt(KEY_INDRIVER_PENCIL_Y, normalized.inDriverPencilY)
             .putBoolean(KEY_COUNTER_OFFER_ENABLED, normalized.counterOfferEnabled)
             .putInt(KEY_COUNTER_OFFER_MARGIN_PERCENT, normalized.counterOfferMaxMarginPercent)
             .putBoolean(KEY_BOT_ENABLED, normalized.botEnabled)
@@ -325,6 +334,8 @@ object BotConfig {
             maxDelayMs = sp.getLong(KEY_MAX_DELAY_MS, defaults.maxDelayMs),
             inDriverAcceptX = sp.getInt(KEY_INDRIVER_ACCEPT_X, defaults.inDriverAcceptX),
             inDriverAcceptY = sp.getInt(KEY_INDRIVER_ACCEPT_Y, defaults.inDriverAcceptY),
+            inDriverPencilX = sp.getInt(KEY_INDRIVER_PENCIL_X, defaults.inDriverPencilX),
+            inDriverPencilY = sp.getInt(KEY_INDRIVER_PENCIL_Y, defaults.inDriverPencilY),
             counterOfferEnabled = sp.getBoolean(KEY_COUNTER_OFFER_ENABLED, defaults.counterOfferEnabled),
             counterOfferMaxMarginPercent = sp.getInt(
                 KEY_COUNTER_OFFER_MARGIN_PERCENT,

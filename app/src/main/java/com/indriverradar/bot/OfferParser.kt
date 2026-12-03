@@ -60,6 +60,7 @@ data class OfferEvaluation(
     val requiredFare: Double = 0.0,
     val counterOfferAmount: Int? = null,
     val auditCode: String = action.auditLabel,
+    val configuredRatePerKm: Double = 0.0,
 ) {
     val minRequired: Double
         get() = requiredFare
@@ -100,9 +101,7 @@ data class ScannedOfferCard(
  */
 object OfferParser {
 
-    const val DEFAULT_RATE_PER_1KM = 2200.0
-
-    // Captura distancias en m/km limpiando "~" y espacios (ej. "~3,6 km", "10.2 km", "500 m", "850 mts")
+    // Captura distancias en m/km limpiando "~" y espacios (ej. "~3,6 km", "10.2 km", "500 m", "~0 metro")
     private val distanceRegex = Regex(
         """~?\s*(\d+(?:[.,]\d+)?)\s*(kms?|mts?|metros?|meters?|m)\b""",
         RegexOption.IGNORE_CASE
@@ -148,7 +147,7 @@ object OfferParser {
                     val value = parseLocalizedNumber(match.groupValues[1]) ?: continue
                     val unit = match.groupValues[2].lowercase()
                     val km = if (unit.startsWith("k")) value else value / 1000.0
-                    if (km.isFinite() && km > 0.0 && km <= 200.0) {
+                    if (km.isFinite() && km >= 0.0 && km <= 200.0) {
                         distancesKm.add(km)
                     }
                 }
@@ -191,8 +190,7 @@ object OfferParser {
         val pickupKm = distancesKm[0]
         val tripKm = if (distancesKm.size >= 2) distancesKm[1] else 0.0
         val totalKm = pickupKm + tripKm
-        if (!isPickupOnly && tripKm <= 0.0) return null
-        if (totalKm <= 0.0) return null
+        if (!pickupKm.isFinite() || pickupKm < 0.0 || !tripKm.isFinite() || tripKm < 0.0) return null
 
         val pickupMeters = (pickupKm * 1000.0).roundToInt()
         val tripMeters = (tripKm * 1000.0).roundToInt()
@@ -238,17 +236,15 @@ object OfferParser {
     }
 
     private fun evaluateInitialRejection(offer: ParsedOffer, settings: BotSettings): Pair<String, String>? {
+        if (!settings.ratePer1Km.isFinite() || settings.ratePer1Km <= 0.0) {
+            return "SIN_TARIFA_KM" to "Sin tarifa por km válida (> 0)"
+        }
+
         if (!settings.maxPickupKm.isFinite() ||
             settings.maxPickupKm < 0.0 ||
-            !settings.ratePer1Km.isFinite() ||
-            settings.ratePer1Km <= 0.0 ||
             !offer.fare.isFinite()
         ) {
             return "SKIP" to "Parámetros inválidos"
-        }
-
-        if (!offer.isPickupOnlyPreview && offer.tripKm <= 0.0) {
-            return "SIN_AB" to "Sin distancia A->B"
         }
 
         if (offer.pickupKm > settings.maxPickupKm + 1e-6) {
@@ -257,6 +253,10 @@ object OfferParser {
 
         if (offer.hasIntermediateStop && settings.rejectIntermediateStops) {
             return "SKIP_STOP" to "Parada intermedia detectada (A→B)"
+        }
+
+        if (!offer.isPickupOnlyPreview && offer.tripKm <= 0.0) {
+            return "SIN_AB" to "Sin distancia A->B"
         }
 
         return null
@@ -321,7 +321,8 @@ object OfferParser {
                 action = OfferAction.OPEN_PREVIEW,
                 requiredFare = 0.0,
                 counterOfferAmount = null,
-                auditCode = "OPEN"
+                auditCode = "OPEN",
+                configuredRatePerKm = settings.ratePer1Km
             )
         }
 
@@ -345,7 +346,8 @@ object OfferParser {
                 action = OfferAction.ACCEPT,
                 requiredFare = minRequired,
                 counterOfferAmount = null,
-                auditCode = "ACCEPT"
+                auditCode = "ACCEPT",
+                configuredRatePerKm = settings.ratePer1Km
             )
         }
 
@@ -358,7 +360,8 @@ object OfferParser {
                 action = OfferAction.COUNTER_OFFER,
                 requiredFare = minRequired,
                 counterOfferAmount = targetCounter,
-                auditCode = "COUNTER"
+                auditCode = "COUNTER",
+                configuredRatePerKm = settings.ratePer1Km
             )
         }
 
@@ -369,7 +372,8 @@ object OfferParser {
             action = OfferAction.REJECT,
             requiredFare = minRequired,
             counterOfferAmount = null,
-            auditCode = "SKIP_PRICE"
+            auditCode = "SKIP_PRICE",
+            configuredRatePerKm = settings.ratePer1Km
         )
     }
 
@@ -412,9 +416,10 @@ object OfferParser {
                 matches = false,
                 reason = rejection.second,
                 action = OfferAction.REJECT,
-                requiredFare = if (rejection.first == "SKIP_PICKUP" || rejection.first == "SIN_AB") 0.0 else profitability.minRequired,
+                requiredFare = if (rejection.first == "SKIP_PICKUP" || rejection.first == "SIN_AB" || rejection.first == "SIN_TARIFA_KM") 0.0 else profitability.minRequired,
                 counterOfferAmount = null,
-                auditCode = rejection.first
+                auditCode = rejection.first,
+                configuredRatePerKm = settings.ratePer1Km.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
             )
         }
 
@@ -423,12 +428,12 @@ object OfferParser {
 
     /**
      * Formato de diagnóstico unificado en vivo:
-     * `A->B:{tripKm}km | Min:{Math.round(minRequired)} | Of:{offer} | Cnt:{counterAmount} | {action}`
+     * `Rec:{pickupKm}km | A->B:{tripKm}km | Rate:{ratePerKm} | Cnt:{usedAmount} | {status}`
      */
     fun formatDebugSummary(offer: ParsedOffer, evaluation: OfferEvaluation): String {
         val tripDisplay = if (offer.isPickupOnlyPreview) 0.0 else offer.tripKm
         val cntDisplay = evaluation.counterOfferAmount ?: 0
-        return "A->B:${formatKm(tripDisplay)}km | Min:${evaluation.requiredFare.roundToInt()} | Of:${offer.fare.roundToInt()} | Cnt:$cntDisplay | ${evaluation.decisionLabel}"
+        return "Rec:${formatKm(offer.pickupKm)}km | A->B:${formatKm(tripDisplay)}km | Rate:${formatRateDisplay(evaluation.configuredRatePerKm)} | Cnt:$cntDisplay | ${evaluation.decisionLabel}"
     }
 
     /**
@@ -534,6 +539,21 @@ object OfferParser {
 
     fun formatKmPublic(km: Double): String = formatKm(km)
 
+    fun formatRatePublic(rate: Double): String = formatRateDisplay(rate)
+
+    /**
+     * Normaliza la entrada viva de la casilla Valor por km aceptando separadores ('.' o ',').
+     * Devuelve 0.0 si está vacía, es <= 0 o no es un número válido.
+     */
+    fun parsePositiveRateInput(raw: String?): Double {
+        if (raw.isNullOrBlank()) return 0.0
+        val cleaned = raw.trim()
+            .replace(Regex("""[^\d.,]"""), "")
+        if (cleaned.isEmpty()) return 0.0
+        val parsed = parseLocalizedNumber(cleaned) ?: return 0.0
+        return if (parsed.isFinite() && parsed > 0.0) parsed else 0.0
+    }
+
     /**
      * Extrae únicamente la tarifa visible en una lista de textos (para validación cruzada en detalle).
      */
@@ -588,11 +608,21 @@ object OfferParser {
     }
 
     private fun formatKm(km: Double): String {
-        val rounded2 = (km * 100.0).roundToInt() / 100.0
+        val safeKm = if (km.isFinite() && km >= 0.0) km else 0.0
+        val rounded2 = (safeKm * 100.0).roundToInt() / 100.0
         return if (abs(rounded2 * 10.0 - (rounded2 * 10.0).roundToInt()) < 1e-6) {
             String.format(Locale.US, "%.1f", rounded2)
         } else {
             String.format(Locale.US, "%.2f", rounded2)
+        }
+    }
+
+    private fun formatRateDisplay(rate: Double): String {
+        if (!rate.isFinite() || rate <= 0.0) return "0"
+        return if (abs(rate - rate.roundToInt()) < 1e-6) {
+            rate.roundToInt().toString()
+        } else {
+            String.format(Locale.US, "%.1f", rate)
         }
     }
 

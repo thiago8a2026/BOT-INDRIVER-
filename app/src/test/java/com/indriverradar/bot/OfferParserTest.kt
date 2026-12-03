@@ -36,7 +36,7 @@ class OfferParserTest {
         assertEquals(OfferAction.REJECT, OfferParser.evaluate(low11_2km, settings).action)
         assertEquals(OfferAction.ACCEPT, OfferParser.evaluate(valid11_2km, settings).action)
         assertEquals(
-            "A->B:11.2km | Min:24640 | Of:24640 | Cnt:0 | ACCEPT",
+            "Rec:1.7km | A->B:11.2km | Rate:2200 | Cnt:0 | ACCEPT",
             OfferParser.formatDebugSummary(valid11_2km, OfferParser.evaluate(valid11_2km, settings))
         )
     }
@@ -75,7 +75,7 @@ class OfferParserTest {
         assertEquals("SKIP_PICKUP", farEval.decisionLabel)
         assertFalse(farEval.matches)
         assertEquals(
-            "A->B:0.0km | Min:0 | Of:14000 | Cnt:0 | SKIP_PICKUP",
+            "Rec:3.6km | A->B:0.0km | Rate:2200 | Cnt:0 | SKIP_PICKUP",
             OfferParser.formatDebugSummary(farPreview, farEval)
         )
 
@@ -88,7 +88,7 @@ class OfferParserTest {
         assertEquals("OPEN", nearEval.decisionLabel)
         assertFalse(nearEval.matches)
         assertEquals(
-            "A->B:0.0km | Min:0 | Of:14000 | Cnt:0 | OPEN",
+            "Rec:1.2km | A->B:0.0km | Rate:2200 | Cnt:0 | OPEN",
             OfferParser.formatDebugSummary(nearPreview, nearEval)
         )
         assertEquals(
@@ -114,7 +114,7 @@ class OfferParserTest {
         assertEquals("COUNTER", counterEval.decisionLabel)
         assertEquals(24700, counterEval.counterOfferAmount)
         assertEquals(
-            "A->B:11.2km | Min:24640 | Of:20000 | Cnt:24700 | COUNTER",
+            "Rec:1.7km | A->B:11.2km | Rate:2200 | Cnt:24700 | COUNTER",
             OfferParser.formatDebugSummary(counterCandidate, counterEval)
         )
 
@@ -125,7 +125,7 @@ class OfferParserTest {
         assertEquals("COUNTER", deepEval.decisionLabel)
         assertEquals(24700, deepEval.counterOfferAmount)
         assertEquals(
-            "A->B:11.2km | Min:24640 | Of:15000 | Cnt:24700 | COUNTER",
+            "Rec:1.7km | A->B:11.2km | Rate:2200 | Cnt:24700 | COUNTER",
             OfferParser.formatDebugSummary(deepBelow, deepEval)
         )
 
@@ -266,7 +266,7 @@ class OfferParserTest {
         assertEquals(null, OfferParser.selectBestCard(extracted))
         assertNotNull(OfferParser.selectBestCounterOfferCard(extracted))
         assertEquals(
-            "A->B:11.0km | Min:24200 | Of:12200 | Cnt:24200 | COUNTER",
+            "Rec:1.7km | A->B:11.0km | Rate:2200 | Cnt:24200 | COUNTER",
             OfferParser.formatDebugSummary(extracted[0].offer, extracted[0].evaluation)
         )
     }
@@ -304,7 +304,7 @@ class OfferParserTest {
         assertEquals(OfferAction.COUNTER_OFFER, multEval.action)
         assertEquals(12400, multEval.counterOfferAmount)
         assertEquals(
-            "A->B:4.5km | Min:12375 | Of:11500 | Cnt:12400 | COUNTER",
+            "Rec:0.5km | A->B:4.5km | Rate:2200 | Cnt:12400 | COUNTER",
             OfferParser.formatDebugSummary(stopOffer, multEval)
         )
 
@@ -320,9 +320,49 @@ class OfferParserTest {
         assertEquals(OfferAction.REJECT, shortEval.action)
         assertEquals("SKIP_PRICE", shortEval.decisionLabel)
         assertEquals(
-            "A->B:1.7km | Min:8000 | Of:7500 | Cnt:0 | SKIP_PRICE",
+            "Rec:0.3km | A->B:1.7km | Rate:2200 | Cnt:0 | SKIP_PRICE",
             OfferParser.formatDebugSummary(shortOffer, shortEval)
         )
+    }
+
+    @Test
+    fun `rejects with SIN_TARIFA_KM when ratePer1Km is zero or empty and normalizes rate separators`() {
+        assertEquals(2500.0, OfferParser.parsePositiveRateInput("2.500"), 0.01)
+        assertEquals(2500.0, OfferParser.parsePositiveRateInput("2,500"), 0.01)
+        assertEquals(2500.0, OfferParser.parsePositiveRateInput("2500"), 0.01)
+        assertEquals(0.0, OfferParser.parsePositiveRateInput(""), 0.01)
+        assertEquals(0.0, OfferParser.parsePositiveRateInput("0"), 0.01)
+        assertEquals(0.0, OfferParser.parsePositiveRateInput("abc"), 0.01)
+
+        val offer = OfferParser.parseFromTexts(listOf("500 m", "4.0 km", "$12.000"))!!
+        val zeroRateSettings = BotSettings(maxPickupKm = 1.5, ratePer1Km = 0.0, counterOfferEnabled = true)
+        val eval = OfferParser.evaluate(offer, zeroRateSettings)
+        assertEquals(OfferAction.REJECT, eval.action)
+        assertEquals("SIN_TARIFA_KM", eval.decisionLabel)
+        assertEquals(null, eval.counterOfferAmount)
+        assertEquals(
+            "Rec:0.5km | A->B:4.0km | Rate:0 | Cnt:0 | SIN_TARIFA_KM",
+            OfferParser.formatDebugSummary(offer, eval)
+        )
+    }
+
+    @Test
+    fun `handles zero meter pickup or missing A to B without discarding real trip distance`() {
+        val zeroPickupWithTrip = OfferParser.parseFromTexts(listOf("~0 metro", "5,2 km", "COL$ 14.000"))!!
+        assertFalse(zeroPickupWithTrip.isPickupOnlyPreview)
+        assertEquals(0.0, zeroPickupWithTrip.pickupKm, 0.001)
+        assertEquals(5.2, zeroPickupWithTrip.tripKm, 0.001)
+
+        val eval = OfferParser.evaluate(
+            zeroPickupWithTrip,
+            BotSettings(maxPickupKm = 1.5, ratePer1Km = 2500.0, counterOfferEnabled = true)
+        )
+        assertEquals(13000.0, eval.requiredFare, 0.01)
+        assertEquals(OfferAction.ACCEPT, eval.action)
+
+        val zeroTripCard = OfferParser.parseFromTexts(listOf("400 m", "~0 metro", "$9.000"))!!
+        assertEquals(0.4, zeroTripCard.pickupKm, 0.001)
+        assertEquals(0.0, zeroTripCard.tripKm, 0.001)
     }
 }
 

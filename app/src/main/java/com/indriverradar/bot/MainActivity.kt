@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -102,6 +103,7 @@ class MainActivity : AppCompatActivity() {
 
     private var updatingSwitchProgrammatically = false
     private var updatingProfileProgrammatically = false
+    private var updatingRateFieldProgrammatically = false
     private var pendingOpenTargetPicker = false
     private var testShotJob: Job? = null
 
@@ -231,8 +233,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadFieldsFromConfig(settings: BotSettings) {
+        updatingRateFieldProgrammatically = true
         etMaxPickupKm.setText(formatRate(settings.maxPickupKm))
-        etRatePer1Km.setText(formatRate(settings.ratePer1Km))
+        etRatePer1Km.setText(if (settings.ratePer1Km > 0.0) formatRate(settings.ratePer1Km) else "")
+        updatingRateFieldProgrammatically = false
         etServiceFloorFare.setText(formatRate(settings.serviceFloorFare))
         etIntermediateStopMultiplier.setText(formatRate(settings.intermediateStopMultiplier))
         switchRejectIntermediateStops.isChecked = settings.rejectIntermediateStops
@@ -351,6 +355,22 @@ class MainActivity : AppCompatActivity() {
             BotConfig.setActiveProfile(this, selectedProfile)
         }
 
+        etRatePer1Km.doAfterTextChanged { editable ->
+            if (updatingRateFieldProgrammatically) return@doAfterTextChanged
+            val parsedRate = OfferParser.parsePositiveRateInput(editable?.toString())
+            BotConfig.updateLiveRatePer1Km(this@MainActivity, parsedRate)
+        }
+
+        etMaxPickupKm.doAfterTextChanged { editable ->
+            if (updatingRateFieldProgrammatically) return@doAfterTextChanged
+            val raw = editable?.toString()?.trim().orEmpty()
+            if (raw.isEmpty()) return@doAfterTextChanged
+            val parsedKm = OfferParser.parseLocalizedNumber(raw)
+            if (parsedKm != null && parsedKm.isFinite() && parsedKm >= 0.0) {
+                BotConfig.updateLiveMaxPickupKm(this@MainActivity, parsedKm)
+            }
+        }
+
         btnSaveConfig.setOnClickListener {
             saveFormConfiguration()
         }
@@ -423,6 +443,12 @@ class MainActivity : AppCompatActivity() {
                         if (!etRapidTapY.hasFocus() && etRapidTapY.text?.toString() != yText) {
                             etRapidTapY.setText(yText)
                         }
+                        val rateText = if (settings.ratePer1Km > 0.0) formatRate(settings.ratePer1Km) else ""
+                        if (!etRatePer1Km.hasFocus() && etRatePer1Km.text?.toString() != rateText) {
+                            updatingRateFieldProgrammatically = true
+                            etRatePer1Km.setText(rateText)
+                            updatingRateFieldProgrammatically = false
+                        }
                         val inDriverXText = settings.inDriverAcceptX.toString()
                         if (!etInDriverAcceptX.hasFocus() && etInDriverAcceptX.text?.toString() != inDriverXText) {
                             etInDriverAcceptX.setText(inDriverXText)
@@ -487,10 +513,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (activeProfile == BotProfile.INDRIVER) {
-            val maxPickupKm = etMaxPickupKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
-            val ratePer1Km = etRatePer1Km.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
-            val serviceFloorFare = etServiceFloorFare.text?.toString()?.trim()
-                ?.ifEmpty { "0" }?.replace(',', '.')?.toDoubleOrNull()
+            val maxPickupKm = OfferParser.parseLocalizedNumber(etMaxPickupKm.text?.toString()?.trim().orEmpty())
+            val ratePer1Km = OfferParser.parsePositiveRateInput(etRatePer1Km.text?.toString())
+            val rawFloor = etServiceFloorFare.text?.toString()?.trim().orEmpty()
+            val serviceFloorFare = if (rawFloor.isEmpty()) 0.0 else OfferParser.parseLocalizedNumber(rawFloor)
             val rejectStops = switchRejectIntermediateStops.isChecked
             val stopMultiplier = etIntermediateStopMultiplier.text?.toString()?.trim()
                 ?.ifEmpty { BotConfig.DEFAULT_INTERMEDIATE_STOP_MULTIPLIER.toString() }
@@ -505,26 +531,26 @@ class MainActivity : AppCompatActivity() {
             val counterMargin = etCounterOfferMarginPercent.text?.toString()?.trim()
                 ?.ifEmpty { BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT.toString() }?.toIntOrNull()
 
-            if (maxPickupKm == null || ratePer1Km == null ||
+            if (maxPickupKm == null ||
                 serviceFloorFare == null || stopMultiplier == null ||
                 minDelay == null || maxDelay == null ||
                 acceptX == null || acceptY == null ||
                 pencilX == null || pencilY == null || counterMargin == null ||
-                !maxPickupKm.isFinite() || !ratePer1Km.isFinite() ||
+                !maxPickupKm.isFinite() ||
                 !serviceFloorFare.isFinite() || !stopMultiplier.isFinite()
             ) {
                 Toast.makeText(this, "Completa todos los campos de inDriver con números válidos.", Toast.LENGTH_SHORT).show()
                 return
             }
 
-            if (maxPickupKm < 0.0 || ratePer1Km <= 0.0 || serviceFloorFare < 0.0 ||
+            if (maxPickupKm < 0.0 || serviceFloorFare < 0.0 ||
                 stopMultiplier !in BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER..BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER ||
                 minDelay < 0L || acceptX < 0 || acceptY < 0 || pencilX < 0 || pencilY < 0 ||
                 counterMargin !in 0..BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT
             ) {
                 Toast.makeText(
                     this,
-                    "Recogida (km) >= 0, valor por 1 km > 0, piso >= 0, multiplicador ${BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER}-${BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER} y margen 0-${BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT}%.",
+                    "Recogida (km) >= 0, piso >= 0, multiplicador ${BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER}-${BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER} y margen 0-${BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT}%.",
                     Toast.LENGTH_LONG
                 ).show()
                 return
@@ -557,7 +583,15 @@ class MainActivity : AppCompatActivity() {
                 botEnabled = switchBotEnabled.isChecked,
             )
             BotConfig.saveSettings(this, updated)
-            notifySaveOutcome(updated.botEnabled)
+            if (ratePer1Km <= 0.0) {
+                Toast.makeText(
+                    this,
+                    "Sin tarifa por 1 km (> 0): SIN_TARIFA_KM activa (no enviará ofertas).",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                notifySaveOutcome(updated.botEnabled)
+            }
             return
         }
 

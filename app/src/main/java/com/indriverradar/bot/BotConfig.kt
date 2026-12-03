@@ -27,8 +27,9 @@ enum class BotProfile(val storageValue: String) {
 data class BotSettings(
     val activeProfile: BotProfile = BotProfile.INDRIVER,
     val maxPickupKm: Double = BotConfig.DEFAULT_MAX_PICKUP_KM,
-    val ratePer1Km: Double = OfferParser.DEFAULT_RATE_PER_1KM,
+    val ratePer1Km: Double = 0.0,
     val serviceFloorFare: Double = 0.0,
+    val inDriverFallbackTripKm: Double = BotConfig.DEFAULT_FALLBACK_TRIP_KM,
     val rejectIntermediateStops: Boolean = true,
     val intermediateStopMultiplier: Double = BotConfig.DEFAULT_INTERMEDIATE_STOP_MULTIPLIER,
     val minDelayMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
@@ -83,6 +84,7 @@ object BotConfig {
     const val DEFAULT_RAPID_LOCKOUT_MS = 30_000L
     const val INDRIVER_UNAVAILABLE_LOCKOUT_MS = 30_000L
     const val DEFAULT_MAX_PICKUP_KM = 1.5
+    const val DEFAULT_FALLBACK_TRIP_KM = 2.0
     const val DEFAULT_COUNTER_OFFER_MARGIN_PERCENT = 25
     const val MAX_COUNTER_OFFER_MARGIN_PERCENT = 90
     const val DEFAULT_INTERMEDIATE_STOP_MULTIPLIER = 1.25
@@ -92,12 +94,12 @@ object BotConfig {
     private const val PREFS_NAME = "indriver_radar_bot_prefs"
     private const val KEY_TIMINGS_V3_MIGRATED = "timings_v3_migrated"
     private const val KEY_LOCKOUT_30S_V4_MIGRATED = "lockout_30s_v4_migrated"
-    private const val KEY_RATE_2200_V5_MIGRATED = "rate_2200_v5_migrated"
     private const val KEY_ACTIVE_PROFILE = "active_profile"
     private const val KEY_MAX_PICKUP_METERS = "max_pickup_meters"
     private const val KEY_MAX_PICKUP_KM = "max_pickup_km"
     private const val KEY_MIN_RATE_PER_KM = "min_rate_per_km"
     private const val KEY_SERVICE_FLOOR_FARE = "service_floor_fare"
+    private const val KEY_FALLBACK_TRIP_KM = "indriver_fallback_trip_km"
     private const val KEY_REJECT_INTERMEDIATE_STOPS = "reject_intermediate_stops"
     private const val KEY_INTERMEDIATE_STOP_MULTIPLIER = "intermediate_stop_multiplier"
     private const val KEY_MIN_DELAY_MS = "min_delay_ms"
@@ -163,9 +165,10 @@ object BotConfig {
     fun saveSettings(context: Context, settings: BotSettings) {
         val safeMaxPickupKm = settings.maxPickupKm.takeIf { it.isFinite() && it >= 0.0 }
             ?: DEFAULT_MAX_PICKUP_KM
-        val safeRatePer1Km = settings.ratePer1Km.takeIf { it.isFinite() && it > 0.0 }
-            ?: OfferParser.DEFAULT_RATE_PER_1KM
+        val safeRatePer1Km = settings.ratePer1Km.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val safeServiceFloor = settings.serviceFloorFare.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val safeFallbackTripKm = settings.inDriverFallbackTripKm.takeIf { it.isFinite() && it >= 0.0 }
+            ?: DEFAULT_FALLBACK_TRIP_KM
         val safeStopMultiplier = settings.intermediateStopMultiplier
             .takeIf { it.isFinite() }
             ?.coerceIn(MIN_INTERMEDIATE_STOP_MULTIPLIER, MAX_INTERMEDIATE_STOP_MULTIPLIER)
@@ -176,6 +179,7 @@ object BotConfig {
             maxPickupKm = safeMaxPickupKm,
             ratePer1Km = safeRatePer1Km,
             serviceFloorFare = safeServiceFloor,
+            inDriverFallbackTripKm = safeFallbackTripKm,
             intermediateStopMultiplier = safeStopMultiplier,
             minDelayMs = safeMinDelay,
             maxDelayMs = settings.maxDelayMs.coerceAtLeast(safeMinDelay),
@@ -207,11 +211,11 @@ object BotConfig {
         prefs(context).edit()
             .putBoolean(KEY_TIMINGS_V3_MIGRATED, true)
             .putBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, true)
-            .putBoolean(KEY_RATE_2200_V5_MIGRATED, true)
             .putString(KEY_ACTIVE_PROFILE, normalized.activeProfile.storageValue)
             .putFloat(KEY_MAX_PICKUP_KM, normalized.maxPickupKm.toFloat())
             .putFloat(KEY_MIN_RATE_PER_KM, normalized.ratePer1Km.toFloat())
             .putFloat(KEY_SERVICE_FLOOR_FARE, normalized.serviceFloorFare.toFloat())
+            .putFloat(KEY_FALLBACK_TRIP_KM, normalized.inDriverFallbackTripKm.toFloat())
             .putBoolean(KEY_REJECT_INTERMEDIATE_STOPS, normalized.rejectIntermediateStops)
             .putFloat(KEY_INTERMEDIATE_STOP_MULTIPLIER, normalized.intermediateStopMultiplier.toFloat())
             .putLong(KEY_MIN_DELAY_MS, normalized.minDelayMs)
@@ -252,6 +256,20 @@ object BotConfig {
         val current = getSettings(context)
         if (current.botEnabled == enabled) return
         saveSettings(context, current.copy(botEnabled = enabled))
+    }
+
+    fun updateLiveRatePer1Km(context: Context, ratePerKm: Double) {
+        val safeRate = if (ratePerKm.isFinite() && ratePerKm > 0.0) ratePerKm else 0.0
+        val current = getSettings(context)
+        if (kotlin.math.abs(current.ratePer1Km - safeRate) < 1e-6) return
+        saveSettings(context, current.copy(ratePer1Km = safeRate))
+    }
+
+    fun updateLiveMaxPickupKm(context: Context, maxPickupKm: Double) {
+        if (!maxPickupKm.isFinite() || maxPickupKm < 0.0) return
+        val current = getSettings(context)
+        if (kotlin.math.abs(current.maxPickupKm - maxPickupKm) < 1e-6) return
+        saveSettings(context, current.copy(maxPickupKm = maxPickupKm))
     }
 
     fun setRapidDirectCoordinateMode(context: Context, enabled: Boolean) {
@@ -295,13 +313,11 @@ object BotConfig {
     private fun migrateLegacyTimingsIfNeeded(sp: SharedPreferences) {
         val needV3 = !sp.getBoolean(KEY_TIMINGS_V3_MIGRATED, false)
         val needV4 = !sp.getBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, false)
-        val needV5 = !sp.getBoolean(KEY_RATE_2200_V5_MIGRATED, false)
-        if (!needV3 && !needV4 && !needV5) return
+        if (!needV3 && !needV4) return
 
         val editor = sp.edit()
             .putBoolean(KEY_TIMINGS_V3_MIGRATED, true)
             .putBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, true)
-            .putBoolean(KEY_RATE_2200_V5_MIGRATED, true)
 
         if (needV3) {
             if (sp.contains(KEY_RAPID_COOLDOWN_MS)) {
@@ -326,13 +342,6 @@ object BotConfig {
                 }
             }
         }
-
-        if (needV5 && sp.contains(KEY_MIN_RATE_PER_KM)) {
-            val oldRate = sp.getFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_RATE_PER_1KM.toFloat())
-            if (oldRate <= 2000f) {
-                editor.putFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_RATE_PER_1KM.toFloat())
-            }
-        }
         editor.apply()
     }
 
@@ -353,12 +362,15 @@ object BotConfig {
                 sp.getString(KEY_ACTIVE_PROFILE, defaults.activeProfile.storageValue)
             ),
             maxPickupKm = storedPickupKm,
-            ratePer1Km = sp.getFloat(KEY_MIN_RATE_PER_KM, defaults.ratePer1Km.toFloat())
+            ratePer1Km = sp.getFloat(KEY_MIN_RATE_PER_KM, 0f)
                 .toDouble()
-                .takeIf { it.isFinite() && it > 0.0 } ?: defaults.ratePer1Km,
+                .takeIf { it.isFinite() && it > 0.0 } ?: 0.0,
             serviceFloorFare = sp.getFloat(KEY_SERVICE_FLOOR_FARE, defaults.serviceFloorFare.toFloat())
                 .toDouble()
                 .takeIf { it.isFinite() && it >= 0.0 } ?: defaults.serviceFloorFare,
+            inDriverFallbackTripKm = sp.getFloat(KEY_FALLBACK_TRIP_KM, defaults.inDriverFallbackTripKm.toFloat())
+                .toDouble()
+                .takeIf { it.isFinite() && it >= 0.0 } ?: defaults.inDriverFallbackTripKm,
             rejectIntermediateStops = sp.getBoolean(
                 KEY_REJECT_INTERMEDIATE_STOPS,
                 defaults.rejectIntermediateStops

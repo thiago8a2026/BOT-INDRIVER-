@@ -40,11 +40,88 @@ enum class VerticalSwipeDir(val storageValue: String, val badge: String) {
     }
 }
 
+data class OverlayPointerBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val width: Int get() = (right - left).coerceAtLeast(1)
+    val height: Int get() = (bottom - top).coerceAtLeast(1)
+    val centerX: Int get() = (left + right) / 2
+    val centerY: Int get() = (top + bottom) / 2
+
+    fun contains(px: Int, py: Int): Boolean =
+        px in left..right && py in top..bottom
+
+    fun clampPoint(px: Float, py: Float, insetPx: Int = 4): Pair<Float, Float> {
+        val safeInsetX = insetPx.coerceAtMost((width / 4).coerceAtLeast(0))
+        val safeInsetY = insetPx.coerceAtMost((height / 4).coerceAtLeast(0))
+        val minX = (left + safeInsetX).toFloat()
+        val maxX = (right - safeInsetX).toFloat().coerceAtLeast(minX)
+        val minY = (top + safeInsetY).toFloat()
+        val maxY = (bottom - safeInsetY).toFloat().coerceAtLeast(minY)
+        return px.coerceIn(minX, maxX) to py.coerceIn(minY, maxY)
+    }
+
+    fun samplePoint(attemptIndex: Int = 0, hintY: Float? = null, insetPx: Int = 4): Pair<Float, Float> {
+        val clampedHintY = hintY
+            ?.takeIf { it.isFinite() && it >= top.toFloat() && it <= bottom.toFloat() }
+        val (rx, ry) = when (attemptIndex % 5) {
+            0 -> 0.50f to null
+            1 -> 0.72f to 0.50f
+            2 -> 0.28f to 0.50f
+            3 -> 0.50f to 0.30f
+            else -> 0.50f to 0.72f
+        }
+        val rawX = left + width * rx
+        val rawY = when {
+            ry == null && clampedHintY != null -> clampedHintY
+            ry != null -> top + height * ry
+            else -> top + height * 0.50f
+        }
+        return clampPoint(rawX, rawY, insetPx)
+    }
+}
+
 data class OverlayPointerState(
     val enabled: Boolean,
     val x: Int,
     val y: Int,
-)
+    val width: Int = 0,
+    val height: Int = 0,
+) {
+    fun resolvedBounds(
+        defaultWidth: Int,
+        defaultHeight: Int,
+        defaultCenterX: Int,
+        defaultCenterY: Int,
+        screenWidth: Int = Int.MAX_VALUE,
+        screenHeight: Int = Int.MAX_VALUE,
+    ): OverlayPointerBounds {
+        val w = (if (width > 0) width else defaultWidth).coerceAtLeast(48).coerceAtMost(screenWidth)
+        val h = (if (height > 0) height else defaultHeight).coerceAtLeast(48).coerceAtMost(screenHeight)
+        val maxLeft = (screenWidth - w).coerceAtLeast(0)
+        val maxTop = (screenHeight - h).coerceAtLeast(0)
+        val rawLeft: Int
+        val rawTop: Int
+        if (width > 0 && height > 0) {
+            rawLeft = x
+            rawTop = y
+        } else if (x > 0 || y > 0) {
+            val cx = if (x > 0) x else defaultCenterX
+            val cy = if (y > 0) y else defaultCenterY
+            rawLeft = cx - w / 2
+            rawTop = cy - h / 2
+        } else {
+            rawLeft = defaultCenterX - w / 2
+            rawTop = defaultCenterY - h / 2
+        }
+        val l = rawLeft.coerceIn(0, maxLeft)
+        val t = rawTop.coerceIn(0, maxTop)
+        return OverlayPointerBounds(left = l, top = t, right = l + w, bottom = t + h)
+    }
+}
 
 data class OverlayProfilePointers(
     val id: String,
@@ -181,12 +258,62 @@ object OverlayPointerConfig {
         return resultingDir
     }
 
+    fun savePointerBounds(
+        context: Context,
+        kind: OverlayPointerKind,
+        left: Int,
+        top: Int,
+        width: Int,
+        height: Int,
+    ) {
+        val safeLeft = left.coerceAtLeast(0)
+        val safeTop = top.coerceAtLeast(0)
+        val safeWidth = width.coerceAtLeast(48)
+        val safeHeight = height.coerceAtLeast(48)
+        val current = getBundle(context)
+        val active = current.activeProfile
+        val existing = active.pointerFor(kind)
+        if (existing.x == safeLeft &&
+            existing.y == safeTop &&
+            existing.width == safeWidth &&
+            existing.height == safeHeight
+        ) {
+            return
+        }
+
+        val updatedProfiles = current.profiles.map { profile ->
+            if (profile.id == active.id) {
+                profile.withPointer(
+                    kind,
+                    existing.copy(x = safeLeft, y = safeTop, width = safeWidth, height = safeHeight)
+                )
+            } else {
+                profile
+            }
+        }
+        saveBundle(context, current.copy(profiles = updatedProfiles))
+        if (active.id == "indriver" && kind == OverlayPointerKind.HORIZONTAL) {
+            BotConfig.saveSwipePointerCoords(context, safeLeft + safeWidth / 2, safeTop + safeHeight / 2)
+        }
+    }
+
     fun savePointerCoords(context: Context, kind: OverlayPointerKind, x: Int, y: Int) {
         val safeX = x.coerceAtLeast(1)
         val safeY = y.coerceAtLeast(1)
         val current = getBundle(context)
         val active = current.activeProfile
         val existing = active.pointerFor(kind)
+        if (existing.width > 0 && existing.height > 0) {
+            savePointerBounds(
+                context = context,
+                kind = kind,
+                left = (safeX - existing.width / 2).coerceAtLeast(0),
+                top = (safeY - existing.height / 2).coerceAtLeast(0),
+                width = existing.width,
+                height = existing.height
+            )
+            return
+        }
         if (existing.x == safeX && existing.y == safeY) return
 
         val updatedProfiles = current.profiles.map { profile ->
@@ -349,12 +476,18 @@ object OverlayPointerConfig {
                 put("h_en", p.horizontal.enabled)
                 put("h_x", p.horizontal.x)
                 put("h_y", p.horizontal.y)
+                put("h_w", p.horizontal.width)
+                put("h_h", p.horizontal.height)
                 put("v_en", p.vertical.enabled)
                 put("v_x", p.vertical.x)
                 put("v_y", p.vertical.y)
+                put("v_w", p.vertical.width)
+                put("v_h", p.vertical.height)
                 put("t_en", p.tap.enabled)
                 put("t_x", p.tap.x)
                 put("t_y", p.tap.y)
+                put("t_w", p.tap.width)
+                put("t_h", p.tap.height)
                 put("h_dir", p.horizontalDir.storageValue)
                 put("v_dir", p.verticalDir.storageValue)
             }
@@ -379,17 +512,23 @@ object OverlayPointerConfig {
                         horizontal = OverlayPointerState(
                             enabled = obj.optBoolean("h_en", false),
                             x = obj.optInt("h_x", 0).coerceAtLeast(0),
-                            y = obj.optInt("h_y", 0).coerceAtLeast(0)
+                            y = obj.optInt("h_y", 0).coerceAtLeast(0),
+                            width = obj.optInt("h_w", 0).coerceAtLeast(0),
+                            height = obj.optInt("h_h", 0).coerceAtLeast(0)
                         ),
                         vertical = OverlayPointerState(
                             enabled = obj.optBoolean("v_en", false),
                             x = obj.optInt("v_x", 0).coerceAtLeast(0),
-                            y = obj.optInt("v_y", 0).coerceAtLeast(0)
+                            y = obj.optInt("v_y", 0).coerceAtLeast(0),
+                            width = obj.optInt("v_w", 0).coerceAtLeast(0),
+                            height = obj.optInt("v_h", 0).coerceAtLeast(0)
                         ),
                         tap = OverlayPointerState(
                             enabled = obj.optBoolean("t_en", false),
                             x = obj.optInt("t_x", 0).coerceAtLeast(0),
-                            y = obj.optInt("t_y", 0).coerceAtLeast(0)
+                            y = obj.optInt("t_y", 0).coerceAtLeast(0),
+                            width = obj.optInt("t_w", 0).coerceAtLeast(0),
+                            height = obj.optInt("t_h", 0).coerceAtLeast(0)
                         ),
                         horizontalDir = HorizontalSwipeDir.fromStorage(obj.optString("h_dir")),
                         verticalDir = VerticalSwipeDir.fromStorage(obj.optString("v_dir")),

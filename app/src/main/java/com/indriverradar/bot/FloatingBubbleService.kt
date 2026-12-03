@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -40,7 +41,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 import java.util.EnumMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
@@ -96,6 +100,7 @@ class FloatingBubbleService : Service() {
         val params: WindowManager.LayoutParams,
         val iconView: ImageView,
         val badgeView: TextView,
+        val resizeView: TextView,
     )
 
     private val activePointers = EnumMap<OverlayPointerKind, PointerWindowHolder>(OverlayPointerKind::class.java)
@@ -111,6 +116,7 @@ class FloatingBubbleService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = WeakReference(this)
         BotConfig.init(this)
         OverlayPointerConfig.init(this)
         LicenseSessionGuard.ensureStarted(this)
@@ -648,11 +654,28 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun defaultPointerCenter(kind: OverlayPointerKind, screenWidth: Int, screenHeight: Int): Pair<Int, Int> {
+    private fun defaultPointerCenter(
+        kind: OverlayPointerKind,
+        profileId: String,
+        screenWidth: Int,
+        screenHeight: Int,
+    ): Pair<Int, Int> {
         return when (kind) {
             OverlayPointerKind.HORIZONTAL -> (screenWidth * 0.86f).toInt() to (screenHeight * 0.84f).toInt()
             OverlayPointerKind.VERTICAL -> (screenWidth * 0.78f).toInt() to (screenHeight * 0.54f).toInt()
-            OverlayPointerKind.TAP -> (screenWidth * 0.50f).toInt() to (screenHeight * 0.77f).toInt()
+            OverlayPointerKind.TAP -> if (profileId == "indriver") {
+                (screenWidth * 0.86f).toInt() to (screenHeight * 0.84f).toInt()
+            } else {
+                (screenWidth * 0.50f).toInt() to (screenHeight * 0.77f).toInt()
+            }
+        }
+    }
+
+    private fun defaultPointerFrameSize(kind: OverlayPointerKind, density: Float): Pair<Int, Int> {
+        return when (kind) {
+            OverlayPointerKind.HORIZONTAL -> (84f * density).toInt().coerceAtLeast(48) to (52f * density).toInt().coerceAtLeast(48)
+            OverlayPointerKind.VERTICAL -> (54f * density).toInt().coerceAtLeast(48) to (84f * density).toInt().coerceAtLeast(48)
+            OverlayPointerKind.TAP -> (88f * density).toInt().coerceAtLeast(48) to (64f * density).toInt().coerceAtLeast(48)
         }
     }
 
@@ -671,19 +694,29 @@ class FloatingBubbleService : Service() {
         val screenWidth = dm.widthPixels.coerceAtLeast(720)
         val screenHeight = dm.heightPixels.coerceAtLeast(1280)
         val density = dm.density
-        val pointerSizePx = (50f * density).toInt().coerceAtLeast(48)
-        val halfPointerPx = pointerSizePx / 2
+        val minSizePx = (48f * density).toInt().coerceAtLeast(48)
+        val maxFrameW = (screenWidth * 0.90f).toInt().coerceAtLeast(minSizePx)
+        val maxFrameH = (screenHeight * 0.55f).toInt().coerceAtLeast(minSizePx)
 
-        val (defX, defY) = defaultPointerCenter(kind, screenWidth, screenHeight)
-        val centerX = (if (state.x > 0) state.x else defX).coerceIn(halfPointerPx, (screenWidth - halfPointerPx).coerceAtLeast(halfPointerPx))
-        val centerY = (if (state.y > 0) state.y else defY).coerceIn(halfPointerPx, (screenHeight - halfPointerPx).coerceAtLeast(halfPointerPx))
+        val (defW, defH) = defaultPointerFrameSize(kind, density)
+        val (defX, defY) = defaultPointerCenter(kind, profile.id, screenWidth, screenHeight)
+        val bounds = state.resolvedBounds(
+            defaultWidth = defW,
+            defaultHeight = defH,
+            defaultCenterX = defX,
+            defaultCenterY = defY,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
+        )
 
         val existing = activePointers[kind]
         if (existing != null) {
             updatePointerVisuals(existing, profile, locked)
-            if (forceMoveToSaved) {
-                existing.params.x = (centerX - halfPointerPx).coerceAtLeast(0)
-                existing.params.y = (centerY - halfPointerPx).coerceAtLeast(0)
+            if (forceMoveToSaved || existing.params.width != bounds.width || existing.params.height != bounds.height) {
+                existing.params.x = bounds.left
+                existing.params.y = bounds.top
+                existing.params.width = bounds.width
+                existing.params.height = bounds.height
                 runCatching { wm.updateViewLayout(existing.view, existing.params) }
             }
             return
@@ -693,6 +726,7 @@ class FloatingBubbleService : Service() {
         val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_overlay_pointer, null)
         val iconView = view.findViewById<ImageView>(R.id.ivOverlayPointerIcon)
         val badgeView = view.findViewById<TextView>(R.id.tvOverlayPointerBadge)
+        val resizeView = view.findViewById<TextView>(R.id.vOverlayPointerResize)
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -702,18 +736,18 @@ class FloatingBubbleService : Service() {
         }
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            bounds.width,
+            bounds.height,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (centerX - halfPointerPx).coerceAtLeast(0)
-            y = (centerY - halfPointerPx).coerceAtLeast(0)
+            x = bounds.left
+            y = bounds.top
         }
 
-        val holder = PointerWindowHolder(kind, view, params, iconView, badgeView)
+        val holder = PointerWindowHolder(kind, view, params, iconView, badgeView, resizeView)
         updatePointerVisuals(holder, profile, locked)
 
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
@@ -744,8 +778,8 @@ class FloatingBubbleService : Service() {
                             isDragging = true
                         }
                         if (isDragging) {
-                            val w = if (view.width > 0) view.width else pointerSizePx
-                            val h = if (view.height > 0) view.height else pointerSizePx
+                            val w = params.width.coerceAtLeast(minSizePx)
+                            val h = params.height.coerceAtLeast(minSizePx)
                             params.x = (initialX + dx).coerceIn(0, (screenWidth - w).coerceAtLeast(0))
                             params.y = (initialY + dy).coerceIn(0, (screenHeight - h).coerceAtLeast(0))
                             runCatching { wm.updateViewLayout(view, params) }
@@ -755,20 +789,70 @@ class FloatingBubbleService : Service() {
                     MotionEvent.ACTION_UP -> {
                         val loc = IntArray(2)
                         view.getLocationOnScreen(loc)
-                        val w = if (view.width > 0) view.width else pointerSizePx
-                        val h = if (view.height > 0) view.height else pointerSizePx
-                        val cx = (loc[0] + w / 2).coerceAtLeast(1)
-                        val cy = (loc[1] + h / 2).coerceAtLeast(1)
+                        val w = (if (view.width > 0) view.width else params.width).coerceAtLeast(minSizePx)
+                        val h = (if (view.height > 0) view.height else params.height).coerceAtLeast(minSizePx)
+                        val left = loc[0].coerceAtLeast(0)
+                        val top = loc[1].coerceAtLeast(0)
+                        val frameRect = Rect(left, top, left + w, top + h)
 
                         if (isDragging && !isLockedNow) {
-                            OverlayPointerConfig.savePointerCoords(this@FloatingBubbleService, kind, cx, cy)
-                            showShortToast("${bundle.activeProfile.name} ${kindBadgeTitle(kind)} (${cx}, ${cy})")
+                            OverlayPointerConfig.savePointerBounds(this@FloatingBubbleService, kind, left, top, w, h)
+                            showShortToast("${bundle.activeProfile.name} ${kindBadgeTitle(kind)} (${left},${top} • ${w}x${h})")
                         } else {
                             if (!isLockedNow) {
-                                OverlayPointerConfig.savePointerCoords(this@FloatingBubbleService, kind, cx, cy)
+                                OverlayPointerConfig.savePointerBounds(this@FloatingBubbleService, kind, left, top, w, h)
                             }
-                            executePointerGesture(kind, cx, cy, bundle.activeProfile)
+                            executePointerGestureInRect(
+                                kind = kind,
+                                frameRect = frameRect,
+                                touchX = event.rawX,
+                                touchY = event.rawY,
+                                profile = bundle.activeProfile
+                            )
                         }
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+
+        resizeView.setOnTouchListener(object : View.OnTouchListener {
+            private var startW = 0
+            private var startH = 0
+            private var startRawX = 0f
+            private var startRawY = 0f
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                val bundle = OverlayPointerConfig.getBundle(this@FloatingBubbleService)
+                if (bundle.locked) return false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startW = params.width.coerceAtLeast(minSizePx)
+                        startH = params.height.coerceAtLeast(minSizePx)
+                        startRawX = event.rawX
+                        startRawY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - startRawX).toInt()
+                        val dy = (event.rawY - startRawY).toInt()
+                        val availW = (screenWidth - params.x).coerceAtLeast(minSizePx).coerceAtMost(maxFrameW)
+                        val availH = (screenHeight - params.y).coerceAtLeast(minSizePx).coerceAtMost(maxFrameH)
+                        params.width = (startW + dx).coerceIn(minSizePx, availW)
+                        params.height = (startH + dy).coerceIn(minSizePx, availH)
+                        runCatching { wm.updateViewLayout(view, params) }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val loc = IntArray(2)
+                        view.getLocationOnScreen(loc)
+                        val left = loc[0].coerceAtLeast(0)
+                        val top = loc[1].coerceAtLeast(0)
+                        val w = params.width.coerceAtLeast(minSizePx)
+                        val h = params.height.coerceAtLeast(minSizePx)
+                        OverlayPointerConfig.savePointerBounds(this@FloatingBubbleService, kind, left, top, w, h)
+                        showShortToast("${bundle.activeProfile.name} ${kindBadgeTitle(kind)} ${w}x${h}")
                         return true
                     }
                 }
@@ -803,29 +887,34 @@ class FloatingBubbleService : Service() {
         val badgeText = when (holder.kind) {
             OverlayPointerKind.HORIZONTAL -> "X${profile.horizontalDir.badge}"
             OverlayPointerKind.VERTICAL -> "Y${profile.verticalDir.badge}"
-            OverlayPointerKind.TAP -> "TAP"
+            OverlayPointerKind.TAP -> "RECT"
         }
+        val strokeColor = ContextCompat.getColor(this, strokeColorRes)
         holder.iconView.setImageResource(iconRes)
-        holder.iconView.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(this, strokeColorRes))
+        holder.iconView.imageTintList = ColorStateList.valueOf(strokeColor)
         holder.badgeView.text = if (locked) "$badgeText•" else badgeText
-        holder.badgeView.setTextColor(ContextCompat.getColor(this, strokeColorRes))
+        holder.badgeView.setTextColor(strokeColor)
+        holder.resizeView.visibility = if (locked) View.GONE else View.VISIBLE
+        holder.resizeView.setTextColor(strokeColor)
         holder.view.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(if (locked) 0xEB0A0E14.toInt() else 0xCC121821.toInt())
-            setStroke(((if (locked) 2.5f else 1.8f) * density).toInt(), ContextCompat.getColor(this@FloatingBubbleService, strokeColorRes))
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 8f * density
+            setColor(if (locked) 0x1A0A0E14 else 0x2E121821)
+            setStroke(((if (locked) 2.2f else 1.8f) * density).toInt(), strokeColor)
         }
     }
 
     private fun kindBadgeTitle(kind: OverlayPointerKind): String = when (kind) {
         OverlayPointerKind.HORIZONTAL -> "X↔"
         OverlayPointerKind.VERTICAL -> "Y↕"
-        OverlayPointerKind.TAP -> "TAP"
+        OverlayPointerKind.TAP -> "RECT"
     }
 
-    private fun executePointerGesture(
+    private fun executePointerGestureInRect(
         kind: OverlayPointerKind,
-        centerX: Int,
-        centerY: Int,
+        frameRect: Rect,
+        touchX: Float,
+        touchY: Float,
         profile: OverlayProfilePointers,
     ) {
         if (manualGestureInFlight) return
@@ -838,26 +927,30 @@ class FloatingBubbleService : Service() {
             runCatching { wm.updateViewLayout(holder.view, holder.params) }
         }
 
+        val bounds = OverlayPointerBounds(frameRect.left, frameRect.top, frameRect.right, frameRect.bottom)
+        val (clampedX, clampedY) = bounds.clampPoint(touchX, touchY)
+
         val failsafeDelayMs = if (kind == OverlayPointerKind.TAP) 240L else 450L
         mainHandler.postDelayed({
             val dispatched = when (kind) {
                 OverlayPointerKind.HORIZONTAL -> {
                     InDriverAccessibilityService.triggerManualHorizontalSwipe(
-                        yPx = centerY.toFloat(),
+                        yPx = clampedY,
                         leftToRight = (profile.horizontalDir == HorizontalSwipeDir.LEFT_TO_RIGHT)
                     ) { restoreAllPointersTouchability() }
                 }
                 OverlayPointerKind.VERTICAL -> {
                     InDriverAccessibilityService.triggerManualVerticalSwipe(
-                        xPx = centerX.toFloat(),
-                        yPx = centerY.toFloat(),
+                        xPx = clampedX,
+                        yPx = clampedY,
                         topToBottom = (profile.verticalDir == VerticalSwipeDir.TOP_TO_BOTTOM)
                     ) { restoreAllPointersTouchability() }
                 }
                 OverlayPointerKind.TAP -> {
-                    InDriverAccessibilityService.triggerManualTap(
-                        xPx = centerX.toFloat(),
-                        yPx = centerY.toFloat(),
+                    InDriverAccessibilityService.triggerManualTapInRect(
+                        rect = frameRect,
+                        preferX = clampedX,
+                        preferY = clampedY,
                         profileLabel = profile.name
                     ) { restoreAllPointersTouchability() }
                 }
@@ -870,6 +963,37 @@ class FloatingBubbleService : Service() {
                 mainHandler.postDelayed({ restoreAllPointersTouchability() }, failsafeDelayMs)
             }
         }, 30L)
+    }
+
+    private fun applyAutomationPassThrough(passThrough: Boolean) {
+        if (manualGestureInFlight) return
+        val updateAction = {
+            val wm = windowManager
+            if (wm != null) {
+                for (holder in activePointers.values) {
+                    holder.params.flags = if (passThrough) {
+                        holder.params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    } else {
+                        holder.params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                    }
+                    holder.view.alpha = if (passThrough) 0.35f else 1.0f
+                    runCatching { wm.updateViewLayout(holder.view, holder.params) }
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            updateAction()
+        } else {
+            val latch = CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    updateAction()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            runCatching { latch.await(80L, TimeUnit.MILLISECONDS) }
+        }
     }
 
     private fun restoreAllPointersTouchability() {
@@ -1226,6 +1350,7 @@ class FloatingBubbleService : Service() {
     }
 
     override fun onDestroy() {
+        activeInstance = null
         BotConfig.setBubbleRunning(false)
         serviceScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
@@ -1242,5 +1367,12 @@ class FloatingBubbleService : Service() {
         const val ACTION_OPEN_TARGET_PICKER = "com.indriverradar.bot.ACTION_OPEN_TARGET_PICKER"
         private const val CHANNEL_ID = "indriver_radar_bubble_channel"
         private const val NOTIFICATION_ID = 4001
+
+        @Volatile
+        private var activeInstance: WeakReference<FloatingBubbleService>? = null
+
+        fun setAutomationPassThrough(passThrough: Boolean) {
+            activeInstance?.get()?.applyAutomationPassThrough(passThrough)
+        }
     }
 }

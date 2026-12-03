@@ -1260,7 +1260,165 @@ class InDriverAccessibilityService : AccessibilityService() {
                 return@launch
             }
 
-            // 1. Localizar el área rectangular derecha (flechita -> luego lápiz en la misma área)
+            val editableRect = resolveEditableCounterRect()
+            if (editableRect != null) {
+                val (node1, tap1Coords) = findTargetPointInsideRect(
+                    rect = editableRect,
+                    meta = currentMeta,
+                    preferPencil = false,
+                    attemptIndex = 0
+                )
+                val tap1Ok = dispatchTapInsideRectWithPassThrough(
+                    node = node1,
+                    rect = editableRect,
+                    x = tap1Coords.first,
+                    y = tap1Coords.second,
+                    tapDurationMs = tapDurationMs
+                )
+                if (!tap1Ok) {
+                    closeDetailCardFromSequence("COUNTER_TAP1_FAIL • $debugLine", tapDurationMs)
+                    return@launch
+                }
+
+                Log.i(
+                    TAG,
+                    "COUNTER_TAP1_ARROW | (${tap1Coords.first.roundToInt()},${tap1Coords.second.roundToInt()}) | rect=[${editableRect.left},${editableRect.top},${editableRect.right},${editableRect.bottom}]"
+                )
+                pendingCounterPencilTappedAtMs = System.currentTimeMillis()
+                pendingCounterPencilAwaitingVerify = true
+                pendingCounterOfferUntilMs = pendingCounterPencilTappedAtMs + COUNTER_ARROW_TO_PENCIL_DELAY_MS + COUNTER_OFFER_WINDOW_MS
+                BotConfig.updateLastOfferSummary("Flechita tocada • esperando ${COUNTER_ARROW_TO_PENCIL_DELAY_MS}ms...")
+
+                // 2. Espera exacta de 2000 ms para absorber latencia de red / renderizado
+                delay(COUNTER_ARROW_TO_PENCIL_DELAY_MS)
+                if (!serviceActive || !LicenseSessionGuard.isOperationAuthorized()) {
+                    clearPendingCounterOffer(cancelJob = false)
+                    return@launch
+                }
+                val liveSettingsAfterWait = BotConfig.getSettings(this@InDriverAccessibilityService)
+                if (!liveSettingsAfterWait.botEnabled ||
+                    liveSettingsAfterWait.activeProfile != BotProfile.INDRIVER ||
+                    !liveSettingsAfterWait.counterOfferEnabled
+                ) {
+                    clearPendingCounterOffer(cancelJob = false)
+                    return@launch
+                }
+
+                val postWait = rescanWindowMetaWithTexts()
+                if (postWait == null) {
+                    clearPendingCounterOffer(cancelJob = false)
+                    return@launch
+                }
+                val (afterWaitMeta, afterWaitTexts) = postWait
+                val chipMaxAfterWait = extractMaxQuickChipAmount(afterWaitMeta)
+                if (chipMaxAfterWait > pendingCounterMaxQuickChipAmount) {
+                    pendingCounterMaxQuickChipAmount = chipMaxAfterWait
+                }
+
+                if (!hasCounterOfferViewOpen(afterWaitMeta, cardCount = 1)) {
+                    clearPendingCounterOffer(cancelJob = false)
+                    return@launch
+                }
+
+                if (afterWaitMeta.counterInputNode != null) {
+                    pendingCounterPencilAwaitingVerify = false
+                    Log.i(TAG, "PENCIL_TAP_OK | Campo numérico abierto tras flechita + ${COUNTER_ARROW_TO_PENCIL_DELAY_MS}ms")
+                    if (!refreshPendingCounterTargetFromScreen(afterWaitMeta, afterWaitTexts, tapDurationMs)) {
+                        return@launch
+                    }
+                    writeAndSubmitCounterInSequence(afterWaitMeta, afterWaitTexts, tapDurationMs)
+                    return@launch
+                }
+
+                // 3. Toque 2 dentro del MISMO rectángulo/cuadrado sobre el lápiz (ajustado a su posición dentro del marco)
+                val activeRectAfterWait = resolveEditableCounterRect() ?: editableRect
+                val (node2, tap2Coords) = findTargetPointInsideRect(
+                    rect = activeRectAfterWait,
+                    meta = afterWaitMeta,
+                    preferPencil = true,
+                    attemptIndex = 0
+                )
+                val tap2Ok = dispatchTapInsideRectWithPassThrough(
+                    node = node2,
+                    rect = activeRectAfterWait,
+                    x = tap2Coords.first,
+                    y = tap2Coords.second,
+                    tapDurationMs = tapDurationMs
+                )
+                if (!tap2Ok) {
+                    pendingCounterPencilAwaitingVerify = false
+                    closeDetailCardFromSequence("PENCIL_TAP_FAIL • $debugLine", tapDurationMs)
+                    return@launch
+                }
+
+                Log.i(
+                    TAG,
+                    "COUNTER_TAP2_PENCIL | (${tap2Coords.first.roundToInt()},${tap2Coords.second.roundToInt()}) | rect=[${activeRectAfterWait.left},${activeRectAfterWait.top},${activeRectAfterWait.right},${activeRectAfterWait.bottom}]"
+                )
+                pendingCounterPencilTappedAtMs = System.currentTimeMillis()
+                pendingCounterPencilAwaitingVerify = true
+                pendingCounterOfferUntilMs = pendingCounterPencilTappedAtMs + COUNTER_OFFER_WINDOW_MS
+
+                delay(INPUT_OPEN_WAIT_MS)
+                if (!pendingCounterPencilAwaitingVerify || pendingCounterOfferAmount <= 0) return@launch
+
+                var openPair = rescanWindowMetaWithTexts()
+                if (openPair?.first?.counterInputNode == null) {
+                    delay(INPUT_OPEN_RETRY_WAIT_MS)
+                    if (!pendingCounterPencilAwaitingVerify || pendingCounterOfferAmount <= 0) return@launch
+                    openPair = rescanWindowMetaWithTexts()
+                }
+
+                // Si no hubo nodo explícito y el campo aún no abrió, muestrear otros puntos dentro del mismo rectángulo
+                var sampleAttempt = 1
+                while (openPair?.first?.counterInputNode == null && node2 == null && sampleAttempt <= 2) {
+                    val latestMeta = openPair?.first ?: afterWaitMeta
+                    if (!hasCounterOfferViewOpen(latestMeta, cardCount = 1)) {
+                        clearPendingCounterOffer(cancelJob = false)
+                        return@launch
+                    }
+                    val (_, sampleCoords) = findTargetPointInsideRect(
+                        rect = activeRectAfterWait,
+                        meta = latestMeta,
+                        preferPencil = true,
+                        attemptIndex = sampleAttempt
+                    )
+                    val sampleOk = dispatchTapInsideRectWithPassThrough(
+                        node = null,
+                        rect = activeRectAfterWait,
+                        x = sampleCoords.first,
+                        y = sampleCoords.second,
+                        tapDurationMs = tapDurationMs
+                    )
+                    if (!sampleOk) break
+                    Log.i(
+                        TAG,
+                        "COUNTER_TAP2_SAMPLE_$sampleAttempt | (${sampleCoords.first.roundToInt()},${sampleCoords.second.roundToInt()})"
+                    )
+                    delay(INPUT_OPEN_RETRY_WAIT_MS)
+                    if (!pendingCounterPencilAwaitingVerify || pendingCounterOfferAmount <= 0) return@launch
+                    openPair = rescanWindowMetaWithTexts()
+                    sampleAttempt++
+                }
+
+                val openedMeta = openPair?.first
+                val openedTexts = openPair?.second.orEmpty()
+                if (openedMeta?.counterInputNode != null) {
+                    pendingCounterPencilAwaitingVerify = false
+                    Log.i(TAG, "PENCIL_TAP_OK | Campo de monto abierto dentro del rectángulo")
+                    if (!refreshPendingCounterTargetFromScreen(openedMeta, openedTexts, tapDurationMs)) {
+                        return@launch
+                    }
+                    writeAndSubmitCounterInSequence(openedMeta, openedTexts, tapDurationMs)
+                    return@launch
+                }
+
+                pendingCounterPencilAwaitingVerify = false
+                closeDetailCardFromSequence("PENCIL_TAP_FAIL • $debugLine", tapDurationMs)
+                return@launch
+            }
+
+            // 1. Localizar el área rectangular derecha automática si el puntero editable no está activo
             val area = findCounterRectangularArea(
                 meta = currentMeta,
                 settings = settings,
@@ -1984,7 +2142,9 @@ class InDriverAccessibilityService : AccessibilityService() {
             val isClose = isCloseKeywordNode(rawText, rawDesc)
             val isArrow = isQuickOfferArrowNode(rawText, rawDesc, rawId)
             val isQuickChip = isQuickOfferChipNode(node, rawText, rawDesc)
-            val hasActionableAncestorOrSelf = node.isClickable || node.parent?.isClickable == true
+            val hasActionableAncestorOrSelf = node.isClickable ||
+                node.parent?.isClickable == true ||
+                node.parent?.parent?.isClickable == true
             val isCompactIconLike = hasActionableAncestorOrSelf &&
                 !isAcceptKeywordNode(rawText, rawDesc) &&
                 !isClose &&
@@ -2016,6 +2176,21 @@ class InDriverAccessibilityService : AccessibilityService() {
                     } else if (isCompactIconLike) {
                         meta.clickableIconCandidates.add(item)
                     }
+                }
+            } else if (!isAcceptKeywordNode(rawText, rawDesc) && !isCounterInputNode(node, rawId)) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty && rect.width() in 16..380 && rect.height() in 16..380) {
+                    meta.visibleRectCandidates.add(
+                        ScannedNodeBounds(
+                            node = node,
+                            bounds = rect,
+                            text = rawText.orEmpty(),
+                            desc = rawDesc.orEmpty(),
+                            viewId = rawId.orEmpty(),
+                            className = rawClass
+                        )
+                    )
                 }
             }
         }
@@ -2420,6 +2595,148 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
             .minByOrNull { abs(it.bounds.centerX() - areaX) + abs(it.bounds.centerY() - areaY) }
         return candidate?.node
+    }
+
+    private fun resolveEditableCounterRect(): Rect? {
+        val bundle = OverlayPointerConfig.getBundle(this)
+        val inDriverProfile = bundle.profiles.firstOrNull { it.id == "indriver" } ?: return null
+        val tapState = inDriverProfile.tap
+        if (!tapState.enabled) return null
+
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+        val density = dm.density
+        val defaultW = (88f * density).toInt().coerceAtLeast(48)
+        val defaultH = (64f * density).toInt().coerceAtLeast(48)
+        val bounds = tapState.resolvedBounds(
+            defaultWidth = defaultW,
+            defaultHeight = defaultH,
+            defaultCenterX = (screenWidth * 0.86f).toInt(),
+            defaultCenterY = (screenHeight * 0.84f).toInt(),
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
+        )
+        return Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+    }
+
+    private fun findTargetPointInsideRect(
+        rect: Rect,
+        meta: InDriverTreeScanMeta,
+        preferPencil: Boolean,
+        attemptIndex: Int = 0,
+    ): Pair<AccessibilityNodeInfo?, Pair<Float, Float>> {
+        val pointerBounds = OverlayPointerBounds(rect.left, rect.top, rect.right, rect.bottom)
+
+        fun intersectionCenterIfInside(nodeRect: Rect): Pair<Float, Float>? {
+            if (nodeRect.isEmpty) return null
+            val interLeft = maxOf(rect.left, nodeRect.left)
+            val interTop = maxOf(rect.top, nodeRect.top)
+            val interRight = minOf(rect.right, nodeRect.right)
+            val interBottom = minOf(rect.bottom, nodeRect.bottom)
+            if (interRight <= interLeft || interBottom <= interTop) return null
+            val cx = (interLeft + interRight) / 2f
+            val cy = (interTop + interBottom) / 2f
+            return pointerBounds.clampPoint(cx, cy, insetPx = 3)
+        }
+
+        fun checkNode(node: AccessibilityNodeInfo?): Pair<AccessibilityNodeInfo?, Pair<Float, Float>>? {
+            if (node == null) return null
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            val pt = intersectionCenterIfInside(r) ?: return null
+            return node to pt
+        }
+
+        if (preferPencil) {
+            checkNode(meta.pencilButtonNode)?.let { return it }
+            checkNode(findRelativePencilNode(null, meta))?.let { return it }
+            meta.quickOfferArrowNode?.let { arrow ->
+                intersectionCenterIfInside(arrow.bounds)?.let { return arrow.node to it }
+            }
+        } else {
+            meta.quickOfferArrowNode?.let { arrow ->
+                intersectionCenterIfInside(arrow.bounds)?.let { return arrow.node to it }
+            }
+            findQuickOfferArrowNode(meta)?.let { arrow ->
+                intersectionCenterIfInside(arrow.bounds)?.let { return arrow.node to it }
+            }
+            checkNode(meta.pencilButtonNode)?.let { return it }
+        }
+
+        val iconInRect = meta.clickableIconCandidates
+            .asSequence()
+            .filter { cand ->
+                !QUICK_FARE_TEXT_REGEX.containsMatchIn(cand.text) &&
+                    !isAcceptKeywordNode(cand.text, cand.desc) &&
+                    !isCloseKeywordNode(cand.text, cand.desc) &&
+                    intersectionCenterIfInside(cand.bounds) != null
+            }
+            .sortedWith(
+                compareByDescending<ScannedNodeBounds> {
+                    if (it.text.isEmpty() || it.className.contains("Image", ignoreCase = true)) 1 else 0
+                }.thenBy { it.bounds.width() * it.bounds.height() }
+            )
+            .firstOrNull()
+        if (iconInRect != null) {
+            intersectionCenterIfInside(iconInRect.bounds)?.let { return iconInRect.node to it }
+        }
+
+        val visibleInRect = meta.visibleRectCandidates
+            .asSequence()
+            .filter { cand ->
+                !QUICK_FARE_TEXT_REGEX.containsMatchIn(cand.text) &&
+                    !isAcceptKeywordNode(cand.text, cand.desc) &&
+                    !isCloseKeywordNode(cand.text, cand.desc) &&
+                    intersectionCenterIfInside(cand.bounds) != null
+            }
+            .sortedWith(
+                compareByDescending<ScannedNodeBounds> {
+                    if (it.className.contains("Image", ignoreCase = true)) 1 else 0
+                }.thenBy { it.bounds.width() * it.bounds.height() }
+            )
+            .firstOrNull()
+        if (visibleInRect != null) {
+            intersectionCenterIfInside(visibleInRect.bounds)?.let { return visibleInRect.node to it }
+        }
+
+        // Sin nodo específico: ajustar altura a la fila de chips/tarifa si cae dentro del rectángulo o muestrear dentro del marco
+        val rowHintY = selectBestQuickOfferRow(meta.quickOfferChips, meta.closeButtonBounds)
+            .takeIf { it.isNotEmpty() }
+            ?.map { it.bounds.centerY() }
+            ?.average()
+            ?.toFloat()
+            ?.takeIf { it >= rect.top && it <= rect.bottom }
+        val sampled = pointerBounds.samplePoint(attemptIndex = attemptIndex, hintY = rowHintY, insetPx = 4)
+        return null to sampled
+    }
+
+    private suspend fun dispatchTapInsideRectWithPassThrough(
+        node: AccessibilityNodeInfo?,
+        rect: Rect,
+        x: Float,
+        y: Float,
+        tapDurationMs: Long,
+    ): Boolean {
+        val pointerBounds = OverlayPointerBounds(rect.left, rect.top, rect.right, rect.bottom)
+        val (safeX, safeY) = pointerBounds.clampPoint(x, y, insetPx = 2)
+        FloatingBubbleService.setAutomationPassThrough(true)
+        return try {
+            val tapped = RapidFireEngine.dispatchUltraFastTap(
+                service = this@InDriverAccessibilityService,
+                x = safeX,
+                y = safeY,
+                durationMs = tapDurationMs
+            )
+            if (!tapped && node != null) {
+                clickNodeOrBounds(node, tapDurationMs)
+            } else {
+                tapped
+            }
+        } finally {
+            delay(40L)
+            FloatingBubbleService.setAutomationPassThrough(false)
+        }
     }
 
     private fun hasCounterInputErrorOrRedState(
@@ -3042,6 +3359,24 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun dispatchManualTapInRect(
+        rect: Rect,
+        preferX: Float,
+        preferY: Float,
+        profileLabel: String,
+        onResult: (Boolean) -> Unit,
+    ): Boolean {
+        val meta = rescanWindowMeta()
+        val pointerBounds = OverlayPointerBounds(rect.left, rect.top, rect.right, rect.bottom)
+        val targetCoords = if (meta != null) {
+            val (foundNode, nodePt) = findTargetPointInsideRect(rect, meta, preferPencil = false, attemptIndex = 0)
+            if (foundNode != null) nodePt else pointerBounds.clampPoint(preferX, preferY)
+        } else {
+            pointerBounds.clampPoint(preferX, preferY)
+        }
+        return dispatchManualTap(targetCoords.first, targetCoords.second, profileLabel, onResult)
+    }
+
     private fun dispatchManualTap(
         xPx: Float,
         yPx: Float,
@@ -3113,6 +3448,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         var quickOfferArrowNode: ScannedNodeBounds? = null,
         val quickOfferChips: MutableList<ScannedNodeBounds> = ArrayList(8),
         val clickableIconCandidates: MutableList<ScannedNodeBounds> = ArrayList(16),
+        val visibleRectCandidates: MutableList<ScannedNodeBounds> = ArrayList(24),
         var hasUnavailableText: Boolean = false,
     )
 
@@ -3209,6 +3545,19 @@ class InDriverAccessibilityService : AccessibilityService() {
             if (!service.serviceActive) return false
             if (!LicenseSessionGuard.isOperationAuthorized()) return false
             return service.dispatchManualTap(xPx, yPx, profileLabel, onResult)
+        }
+
+        fun triggerManualTapInRect(
+            rect: Rect,
+            preferX: Float,
+            preferY: Float,
+            profileLabel: String,
+            onResult: (Boolean) -> Unit = {},
+        ): Boolean {
+            val service = activeInstance?.get() ?: return false
+            if (!service.serviceActive) return false
+            if (!LicenseSessionGuard.isOperationAuthorized()) return false
+            return service.dispatchManualTapInRect(rect, preferX, preferY, profileLabel, onResult)
         }
 
         val TARGET_PACKAGES = setOf(

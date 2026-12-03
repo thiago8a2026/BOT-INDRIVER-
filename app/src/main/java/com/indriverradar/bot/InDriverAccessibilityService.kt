@@ -1679,13 +1679,28 @@ class InDriverAccessibilityService : AccessibilityService() {
         lastCounterTextSetAtMs = System.currentTimeMillis()
         pendingCounterOfferUntilMs = lastCounterTextSetAtMs + COUNTER_OFFER_WINDOW_MS
 
+        // Pausa corta (~250-400 ms) para fijar el monto y pulsar de inmediato el botón Enviar/Ofertar
         delay(COUNTER_SUBMIT_VERIFY_DELAY_MS)
         if (pendingCounterOfferAmount <= 0) return
 
-        val (verifyMeta, verifyTexts) = rescanWindowMetaWithTexts() ?: (initialMeta to initialTexts)
-        val verifyInput = verifyMeta.counterInputNode
-        val verifySubmit = verifyMeta.counterSubmitNode ?: verifyMeta.acceptButtonNode
-        val actualDigits = extractDigitsInt(verifyInput?.text?.toString())
+        var (verifyMeta, verifyTexts) = rescanWindowMetaWithTexts() ?: (initialMeta to initialTexts)
+        var verifyInput = verifyMeta.counterInputNode
+        var verifySubmit = verifyMeta.counterSubmitNode ?: verifyMeta.acceptButtonNode
+        var actualDigits = extractDigitsInt(verifyInput?.text?.toString())
+        if (actualDigits == 0 && verifyInput != null) {
+            writeCounterAmountToInput(verifyInput, targetAmount.toString())
+            lastCounterTextSetAtMs = System.currentTimeMillis()
+            delay(COUNTER_SUBMIT_VERIFY_DELAY_MS)
+            if (pendingCounterOfferAmount <= 0) return
+            val retryRescan = rescanWindowMetaWithTexts()
+            if (retryRescan != null) {
+                verifyMeta = retryRescan.first
+                verifyTexts = retryRescan.second
+                verifyInput = verifyMeta.counterInputNode
+                verifySubmit = verifyMeta.counterSubmitNode ?: verifyMeta.acceptButtonNode
+                actualDigits = extractDigitsInt(verifyInput?.text?.toString())
+            }
+        }
         val hasRedOrError = hasCounterInputErrorOrRedState(
             inputNode = verifyInput,
             submitNode = verifySubmit,
@@ -3653,7 +3668,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val CARD_OPEN_STABILIZE_DELAY_MS = 450L
         private const val CARD_CLOSE_STABILIZE_DELAY_MS = 350L
         private const val SIN_AB_LOAD_GRACE_MS = 400L
-        private const val COUNTER_SENT_WAIT_MS = 2800L
+        private const val COUNTER_SENT_WAIT_MS = 3000L
         private const val SEEN_CARD_TTL_MS = 90_000L
         private const val COUNTER_OFFER_WINDOW_MS = 6000L
         private const val COUNTER_DUPLICATE_COOLDOWN_MS = 5000L
@@ -3662,8 +3677,8 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MANUAL_SWIPE_Y_RATIO = 0.84f
         private const val INPUT_OPEN_WAIT_MS = 300L
         private const val INPUT_OPEN_RETRY_WAIT_MS = 350L
-        private const val COUNTER_SUBMIT_VERIFY_DELAY_MS = 150L
-        private const val COUNTER_CAP_RETRY_DELAY_MS = 130L
+        private const val COUNTER_SUBMIT_VERIFY_DELAY_MS = 300L
+        private const val COUNTER_CAP_RETRY_DELAY_MS = 250L
         private const val DUPLICATE_COOLDOWN_MS = 1800L
         private const val HIGH_PRIORITY_WINDOW_MS = 4000L
         private const val POST_CAPTURE_HOLD_MS = 2500L

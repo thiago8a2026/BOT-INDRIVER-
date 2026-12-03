@@ -59,13 +59,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchRejectIntermediateStops: MaterialSwitch
     private lateinit var etMinDelayMs: TextInputEditText
     private lateinit var etMaxDelayMs: TextInputEditText
-    private lateinit var etInDriverAcceptX: TextInputEditText
-    private lateinit var etInDriverAcceptY: TextInputEditText
-    private lateinit var etInDriverPencilX: TextInputEditText
-    private lateinit var etInDriverPencilY: TextInputEditText
     private lateinit var switchCounterOfferEnabled: MaterialSwitch
-    private lateinit var etCounterOfferMarginPercent: TextInputEditText
-    private lateinit var btnPickInDriverPoint: MaterialButton
 
     private lateinit var etRapidTargetPackage: TextInputEditText
     private lateinit var etRapidTriggerText: TextInputEditText
@@ -189,13 +183,7 @@ class MainActivity : AppCompatActivity() {
         switchRejectIntermediateStops = findViewById(R.id.switchRejectIntermediateStops)
         etMinDelayMs = findViewById(R.id.etMinDelayMs)
         etMaxDelayMs = findViewById(R.id.etMaxDelayMs)
-        etInDriverAcceptX = findViewById(R.id.etInDriverAcceptX)
-        etInDriverAcceptY = findViewById(R.id.etInDriverAcceptY)
-        etInDriverPencilX = findViewById(R.id.etInDriverPencilX)
-        etInDriverPencilY = findViewById(R.id.etInDriverPencilY)
         switchCounterOfferEnabled = findViewById(R.id.switchCounterOfferEnabled)
-        etCounterOfferMarginPercent = findViewById(R.id.etCounterOfferMarginPercent)
-        btnPickInDriverPoint = findViewById(R.id.btnPickInDriverPoint)
 
         etRapidTargetPackage = findViewById(R.id.etRapidTargetPackage)
         etRapidTriggerText = findViewById(R.id.etRapidTriggerText)
@@ -242,12 +230,7 @@ class MainActivity : AppCompatActivity() {
         switchRejectIntermediateStops.isChecked = settings.rejectIntermediateStops
         etMinDelayMs.setText(settings.minDelayMs.toString())
         etMaxDelayMs.setText(settings.maxDelayMs.toString())
-        etInDriverAcceptX.setText(settings.inDriverAcceptX.toString())
-        etInDriverAcceptY.setText(settings.inDriverAcceptY.toString())
-        etInDriverPencilX.setText(settings.inDriverPencilX.toString())
-        etInDriverPencilY.setText(settings.inDriverPencilY.toString())
         switchCounterOfferEnabled.isChecked = settings.counterOfferEnabled
-        etCounterOfferMarginPercent.setText(settings.counterOfferMaxMarginPercent.toString())
 
         etRapidTargetPackage.setText(settings.rapidTargetPackage)
         etRapidTriggerText.setText(settings.rapidTriggerText)
@@ -375,10 +358,6 @@ class MainActivity : AppCompatActivity() {
             saveFormConfiguration()
         }
 
-        btnPickInDriverPoint.setOnClickListener {
-            openOnScreenCoordinatePicker()
-        }
-
         btnSaveRapidConfig.setOnClickListener {
             saveFormConfiguration()
         }
@@ -449,14 +428,6 @@ class MainActivity : AppCompatActivity() {
                             etRatePer1Km.setText(rateText)
                             updatingRateFieldProgrammatically = false
                         }
-                        val inDriverXText = settings.inDriverAcceptX.toString()
-                        if (!etInDriverAcceptX.hasFocus() && etInDriverAcceptX.text?.toString() != inDriverXText) {
-                            etInDriverAcceptX.setText(inDriverXText)
-                        }
-                        val inDriverYText = settings.inDriverAcceptY.toString()
-                        if (!etInDriverAcceptY.hasFocus() && etInDriverAcceptY.text?.toString() != inDriverYText) {
-                            etInDriverAcceptY.setText(inDriverYText)
-                        }
                     }
                 }
                 launch {
@@ -523,19 +494,11 @@ class MainActivity : AppCompatActivity() {
                 ?.replace(',', '.')?.toDoubleOrNull()
             val minDelay = etMinDelayMs.text?.toString()?.trim()?.toLongOrNull()
             val maxDelay = etMaxDelayMs.text?.toString()?.trim()?.toLongOrNull()
-            val acceptX = etInDriverAcceptX.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
-            val acceptY = etInDriverAcceptY.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
-            val pencilX = etInDriverPencilX.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
-            val pencilY = etInDriverPencilY.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
             val counterOfferEnabled = switchCounterOfferEnabled.isChecked
-            val counterMargin = etCounterOfferMarginPercent.text?.toString()?.trim()
-                ?.ifEmpty { BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT.toString() }?.toIntOrNull()
 
             if (maxPickupKm == null ||
                 serviceFloorFare == null || stopMultiplier == null ||
                 minDelay == null || maxDelay == null ||
-                acceptX == null || acceptY == null ||
-                pencilX == null || pencilY == null || counterMargin == null ||
                 !maxPickupKm.isFinite() ||
                 !serviceFloorFare.isFinite() || !stopMultiplier.isFinite()
             ) {
@@ -545,12 +508,11 @@ class MainActivity : AppCompatActivity() {
 
             if (maxPickupKm < 0.0 || serviceFloorFare < 0.0 ||
                 stopMultiplier !in BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER..BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER ||
-                minDelay < 0L || acceptX < 0 || acceptY < 0 || pencilX < 0 || pencilY < 0 ||
-                counterMargin !in 0..BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT
+                minDelay < 0L
             ) {
                 Toast.makeText(
                     this,
-                    "Recogida (km) >= 0, piso >= 0, multiplicador ${BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER}-${BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER} y margen 0-${BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT}%.",
+                    "Recogida (km) >= 0, piso >= 0 y multiplicador ${BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER}-${BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER}.",
                     Toast.LENGTH_LONG
                 ).show()
                 return
@@ -574,12 +536,7 @@ class MainActivity : AppCompatActivity() {
                 intermediateStopMultiplier = stopMultiplier,
                 minDelayMs = minDelay,
                 maxDelayMs = maxDelay,
-                inDriverAcceptX = acceptX,
-                inDriverAcceptY = acceptY,
-                inDriverPencilX = pencilX,
-                inDriverPencilY = pencilY,
                 counterOfferEnabled = counterOfferEnabled,
-                counterOfferMaxMarginPercent = counterMargin,
                 botEnabled = switchBotEnabled.isChecked,
             )
             BotConfig.saveSettings(this, updated)

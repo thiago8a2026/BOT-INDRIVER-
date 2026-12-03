@@ -350,14 +350,14 @@ object OfferParser {
         }
 
         val marginPct = settings.counterOfferMaxMarginPercent.coerceIn(0, 95)
-        if (settings.counterOfferEnabled && marginPct > 0 && minRequired > 0.0) {
-            val maxDiffAllowed = (minRequired * (marginPct / 100.0)) + 1e-6
-            if ((minRequired - normalizedOffer.fare) <= maxDiffAllowed) {
+        if (settings.counterOfferEnabled && marginPct > 0 && minRequired > 0.0 && normalizedOffer.fare < minRequired) {
+            val deficitPct = ((minRequired - normalizedOffer.fare) / minRequired) * 100.0
+            if (deficitPct <= marginPct + 1e-6) {
                 val targetCounter = roundUpToHundred(minRequired)
                 return OfferEvaluation(
                     offer = normalizedOffer,
                     matches = false,
-                    reason = "COUNTER $$targetCounter (ofrecida $${normalizedOffer.fare.roundToInt()} < min $${minRequired.roundToInt()})",
+                    reason = "COUNTER $$targetCounter (deficit ${String.format(Locale.US, "%.1f", deficitPct)}% <= $marginPct%)",
                     action = OfferAction.COUNTER_OFFER,
                     requiredFare = minRequired,
                     counterOfferAmount = targetCounter,
@@ -427,11 +427,12 @@ object OfferParser {
 
     /**
      * Formato de diagnóstico unificado en vivo:
-     * `Rec:{pickupKm}km | A->B:{tripKm}km | Min:{Math.round(minRequired)} | Of:{offer} | {action}`
+     * `A->B:{tripKm}km | Min:{Math.round(minRequired)} | Of:{offer} | Cnt:{counterAmount} | {action}`
      */
     fun formatDebugSummary(offer: ParsedOffer, evaluation: OfferEvaluation): String {
         val tripDisplay = if (offer.isPickupOnlyPreview) 0.0 else offer.tripKm
-        return "Rec:${formatKm(offer.pickupKm)}km | A->B:${formatKm(tripDisplay)}km | Min:${evaluation.requiredFare.roundToInt()} | Of:${offer.fare.roundToInt()} | ${evaluation.decisionLabel}"
+        val cntDisplay = evaluation.counterOfferAmount ?: 0
+        return "A->B:${formatKm(tripDisplay)}km | Min:${evaluation.requiredFare.roundToInt()} | Of:${offer.fare.roundToInt()} | Cnt:$cntDisplay | ${evaluation.decisionLabel}"
     }
 
     /**

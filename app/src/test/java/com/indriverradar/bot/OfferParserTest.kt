@@ -36,7 +36,7 @@ class OfferParserTest {
         assertEquals(OfferAction.REJECT, OfferParser.evaluate(low11_2km, settings).action)
         assertEquals(OfferAction.ACCEPT, OfferParser.evaluate(valid11_2km, settings).action)
         assertEquals(
-            "Rec:1.7km | A->B:11.2km | Min:24640 | Of:24640 | ACCEPT",
+            "A->B:11.2km | Min:24640 | Of:24640 | Cnt:0 | ACCEPT",
             OfferParser.formatDebugSummary(valid11_2km, OfferParser.evaluate(valid11_2km, settings))
         )
     }
@@ -75,7 +75,7 @@ class OfferParserTest {
         assertEquals("SKIP_PICKUP", farEval.decisionLabel)
         assertFalse(farEval.matches)
         assertEquals(
-            "Rec:3.6km | A->B:0.0km | Min:0 | Of:14000 | SKIP_PICKUP",
+            "A->B:0.0km | Min:0 | Of:14000 | Cnt:0 | SKIP_PICKUP",
             OfferParser.formatDebugSummary(farPreview, farEval)
         )
 
@@ -88,7 +88,7 @@ class OfferParserTest {
         assertEquals("OPEN", nearEval.decisionLabel)
         assertFalse(nearEval.matches)
         assertEquals(
-            "Rec:1.2km | A->B:0.0km | Min:0 | Of:14000 | OPEN",
+            "A->B:0.0km | Min:0 | Of:14000 | Cnt:0 | OPEN",
             OfferParser.formatDebugSummary(nearPreview, nearEval)
         )
         assertEquals(
@@ -114,7 +114,7 @@ class OfferParserTest {
         assertEquals("COUNTER", counterEval.decisionLabel)
         assertEquals(24700, counterEval.counterOfferAmount)
         assertEquals(
-            "Rec:1.7km | A->B:11.2km | Min:24640 | Of:20000 | COUNTER",
+            "A->B:11.2km | Min:24640 | Of:20000 | Cnt:24700 | COUNTER",
             OfferParser.formatDebugSummary(counterCandidate, counterEval)
         )
 
@@ -243,7 +243,7 @@ class OfferParserTest {
         assertEquals(null, OfferParser.selectBestCard(extracted))
         assertEquals(null, OfferParser.selectBestCounterOfferCard(extracted))
         assertEquals(
-            "Rec:1.7km | A->B:11.0km | Min:24200 | Of:12200 | SKIP_PRICE",
+            "A->B:11.0km | Min:24200 | Of:12200 | Cnt:0 | SKIP_PRICE",
             OfferParser.formatDebugSummary(extracted[0].offer, extracted[0].evaluation)
         )
     }
@@ -281,7 +281,7 @@ class OfferParserTest {
         assertEquals(OfferAction.COUNTER_OFFER, multEval.action)
         assertEquals(12400, multEval.counterOfferAmount)
         assertEquals(
-            "Rec:0.5km | A->B:4.5km | Min:12375 | Of:11500 | COUNTER",
+            "A->B:4.5km | Min:12375 | Of:11500 | Cnt:12400 | COUNTER",
             OfferParser.formatDebugSummary(stopOffer, multEval)
         )
 
@@ -297,7 +297,7 @@ class OfferParserTest {
         assertEquals(OfferAction.REJECT, shortEval.action)
         assertEquals("SKIP_PRICE", shortEval.decisionLabel)
         assertEquals(
-            "Rec:0.3km | A->B:1.7km | Min:8000 | Of:7500 | SKIP_PRICE",
+            "A->B:1.7km | Min:8000 | Of:7500 | Cnt:0 | SKIP_PRICE",
             OfferParser.formatDebugSummary(shortOffer, shortEval)
         )
     }

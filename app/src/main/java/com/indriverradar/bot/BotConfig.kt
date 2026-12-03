@@ -27,11 +27,7 @@ enum class BotProfile(val storageValue: String) {
 data class BotSettings(
     val activeProfile: BotProfile = BotProfile.INDRIVER,
     val maxPickupMeters: Int = 500,
-    val minTripMeters: Int = 300,
-    val maxTripMeters: Int = 15000,
-    val minRatePerKm: Double = OfferParser.DEFAULT_BASE_RATE_PER_KM,
-    // 0.0 = sin tope máximo (límite superior desactivado)
-    val maxRatePerKm: Double = 0.0,
+    val ratePer1000m: Double = OfferParser.DEFAULT_RATE_PER_1000M,
     val minDelayMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
     val maxDelayMs: Long = BotConfig.MAX_RAPID_COOLDOWN_MS,
     // Coordenada (X, Y) calibrada opcional como respaldo para el botón Aceptar en pantalla detalle inDriver
@@ -85,10 +81,7 @@ object BotConfig {
     private const val KEY_RATE_2200_V5_MIGRATED = "rate_2200_v5_migrated"
     private const val KEY_ACTIVE_PROFILE = "active_profile"
     private const val KEY_MAX_PICKUP_METERS = "max_pickup_meters"
-    private const val KEY_MIN_TRIP_METERS = "min_trip_meters"
-    private const val KEY_MAX_TRIP_METERS = "max_trip_meters"
     private const val KEY_MIN_RATE_PER_KM = "min_rate_per_km"
-    private const val KEY_MAX_RATE_PER_KM = "max_rate_per_km"
     private const val KEY_MIN_DELAY_MS = "min_delay_ms"
     private const val KEY_MAX_DELAY_MS = "max_delay_ms"
     private const val KEY_INDRIVER_ACCEPT_X = "indriver_accept_x"
@@ -145,18 +138,13 @@ object BotConfig {
     }
 
     fun saveSettings(context: Context, settings: BotSettings) {
-        val safeMinTrip = settings.minTripMeters.coerceAtLeast(1)
-        val safeMinRate = settings.minRatePerKm.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
-        val rawMaxRate = settings.maxRatePerKm.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
-        val safeMaxRate = if (rawMaxRate <= 0.0) 0.0 else rawMaxRate.coerceAtLeast(safeMinRate)
+        val safeRatePer1000m = settings.ratePer1000m.takeIf { it.isFinite() && it > 0.0 }
+            ?: OfferParser.DEFAULT_RATE_PER_1000M
         val safeMinDelay = settings.minDelayMs.coerceAtLeast(0L)
 
         val normalized = settings.copy(
             maxPickupMeters = settings.maxPickupMeters.coerceAtLeast(0),
-            minTripMeters = safeMinTrip,
-            maxTripMeters = settings.maxTripMeters.coerceAtLeast(safeMinTrip),
-            minRatePerKm = safeMinRate,
-            maxRatePerKm = safeMaxRate,
+            ratePer1000m = safeRatePer1000m,
             minDelayMs = safeMinDelay,
             maxDelayMs = settings.maxDelayMs.coerceAtLeast(safeMinDelay),
             inDriverAcceptX = settings.inDriverAcceptX.coerceAtLeast(0),
@@ -186,10 +174,7 @@ object BotConfig {
             .putBoolean(KEY_RATE_2200_V5_MIGRATED, true)
             .putString(KEY_ACTIVE_PROFILE, normalized.activeProfile.storageValue)
             .putInt(KEY_MAX_PICKUP_METERS, normalized.maxPickupMeters)
-            .putInt(KEY_MIN_TRIP_METERS, normalized.minTripMeters)
-            .putInt(KEY_MAX_TRIP_METERS, normalized.maxTripMeters)
-            .putFloat(KEY_MIN_RATE_PER_KM, normalized.minRatePerKm.toFloat())
-            .putFloat(KEY_MAX_RATE_PER_KM, normalized.maxRatePerKm.toFloat())
+            .putFloat(KEY_MIN_RATE_PER_KM, normalized.ratePer1000m.toFloat())
             .putLong(KEY_MIN_DELAY_MS, normalized.minDelayMs)
             .putLong(KEY_MAX_DELAY_MS, normalized.maxDelayMs)
             .putInt(KEY_INDRIVER_ACCEPT_X, normalized.inDriverAcceptX)
@@ -285,9 +270,9 @@ object BotConfig {
         }
 
         if (needV5 && sp.contains(KEY_MIN_RATE_PER_KM)) {
-            val oldRate = sp.getFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_BASE_RATE_PER_KM.toFloat())
+            val oldRate = sp.getFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_RATE_PER_1000M.toFloat())
             if (oldRate <= 2000f) {
-                editor.putFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_BASE_RATE_PER_KM.toFloat())
+                editor.putFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_RATE_PER_1000M.toFloat())
             }
         }
         editor.apply()
@@ -300,10 +285,9 @@ object BotConfig {
                 sp.getString(KEY_ACTIVE_PROFILE, defaults.activeProfile.storageValue)
             ),
             maxPickupMeters = sp.getInt(KEY_MAX_PICKUP_METERS, defaults.maxPickupMeters),
-            minTripMeters = sp.getInt(KEY_MIN_TRIP_METERS, defaults.minTripMeters),
-            maxTripMeters = sp.getInt(KEY_MAX_TRIP_METERS, defaults.maxTripMeters),
-            minRatePerKm = sp.getFloat(KEY_MIN_RATE_PER_KM, defaults.minRatePerKm.toFloat()).toDouble(),
-            maxRatePerKm = sp.getFloat(KEY_MAX_RATE_PER_KM, defaults.maxRatePerKm.toFloat()).toDouble(),
+            ratePer1000m = sp.getFloat(KEY_MIN_RATE_PER_KM, defaults.ratePer1000m.toFloat())
+                .toDouble()
+                .takeIf { it.isFinite() && it > 0.0 } ?: defaults.ratePer1000m,
             minDelayMs = sp.getLong(KEY_MIN_DELAY_MS, defaults.minDelayMs),
             maxDelayMs = sp.getLong(KEY_MAX_DELAY_MS, defaults.maxDelayMs),
             inDriverAcceptX = sp.getInt(KEY_INDRIVER_ACCEPT_X, defaults.inDriverAcceptX),

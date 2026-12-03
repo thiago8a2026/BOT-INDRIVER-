@@ -18,10 +18,7 @@
 
     <string name="section_params_title">Parámetros de Filtrado y Retraso</string>
     <string name="hint_max_pickup">Recogida máxima (metros)</string>
-    <string name="hint_min_trip">Trayecto mínimo (metros)</string>
-    <string name="hint_max_trip">Trayecto máximo (metros)</string>
-    <string name="hint_min_rate">Tarifa mínima por km ($)</string>
-    <string name="hint_max_rate">Tarifa máxima $/km (0 = sin tope)</string>
+    <string name="hint_rate_per_1000m">Valor por 1000 m / 1 km ($)</string>
     <string name="hint_min_delay">Retraso mínimo humano (ms)</string>
     <string name="hint_max_delay">Retraso máximo humano (ms)</string>
     <string name="hint_indriver_accept_x">Respaldo Aceptar X (px, 0=off)</string>

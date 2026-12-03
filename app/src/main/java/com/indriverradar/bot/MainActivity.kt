@@ -52,10 +52,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cardRapidFireParams: MaterialCardView
 
     private lateinit var etMaxPickupMeters: TextInputEditText
-    private lateinit var etMinTripMeters: TextInputEditText
-    private lateinit var etMaxTripMeters: TextInputEditText
-    private lateinit var etMinRatePerKm: TextInputEditText
-    private lateinit var etMaxRatePerKm: TextInputEditText
+    private lateinit var etRatePer1000m: TextInputEditText
     private lateinit var etMinDelayMs: TextInputEditText
     private lateinit var etMaxDelayMs: TextInputEditText
     private lateinit var etInDriverAcceptX: TextInputEditText
@@ -179,10 +176,7 @@ class MainActivity : AppCompatActivity() {
         cardRapidFireParams = findViewById(R.id.cardRapidFireParams)
 
         etMaxPickupMeters = findViewById(R.id.etMaxPickupMeters)
-        etMinTripMeters = findViewById(R.id.etMinTripMeters)
-        etMaxTripMeters = findViewById(R.id.etMaxTripMeters)
-        etMinRatePerKm = findViewById(R.id.etMinRatePerKm)
-        etMaxRatePerKm = findViewById(R.id.etMaxRatePerKm)
+        etRatePer1000m = findViewById(R.id.etRatePer1000m)
         etMinDelayMs = findViewById(R.id.etMinDelayMs)
         etMaxDelayMs = findViewById(R.id.etMaxDelayMs)
         etInDriverAcceptX = findViewById(R.id.etInDriverAcceptX)
@@ -228,10 +222,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadFieldsFromConfig(settings: BotSettings) {
         etMaxPickupMeters.setText(settings.maxPickupMeters.toString())
-        etMinTripMeters.setText(settings.minTripMeters.toString())
-        etMaxTripMeters.setText(settings.maxTripMeters.toString())
-        etMinRatePerKm.setText(formatRate(settings.minRatePerKm))
-        etMaxRatePerKm.setText(formatRate(settings.maxRatePerKm))
+        etRatePer1000m.setText(formatRate(settings.ratePer1000m))
         etMinDelayMs.setText(settings.minDelayMs.toString())
         etMaxDelayMs.setText(settings.maxDelayMs.toString())
         etInDriverAcceptX.setText(settings.inDriverAcceptX.toString())
@@ -482,11 +473,7 @@ class MainActivity : AppCompatActivity() {
 
         if (activeProfile == BotProfile.INDRIVER) {
             val maxPickup = etMaxPickupMeters.text?.toString()?.trim()?.toIntOrNull()
-            val minTrip = etMinTripMeters.text?.toString()?.trim()?.toIntOrNull()
-            val maxTrip = etMaxTripMeters.text?.toString()?.trim()?.toIntOrNull()
-            val minRate = etMinRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
-            val maxRate = etMaxRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.ifEmpty { "0" }
-                ?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+            val ratePer1000m = etRatePer1000m.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
             val minDelay = etMinDelayMs.text?.toString()?.trim()?.toLongOrNull()
             val maxDelay = etMaxDelayMs.text?.toString()?.trim()?.toLongOrNull()
             val acceptX = etInDriverAcceptX.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
@@ -495,30 +482,31 @@ class MainActivity : AppCompatActivity() {
             val counterMargin = etCounterOfferMarginPercent.text?.toString()?.trim()
                 ?.ifEmpty { BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT.toString() }?.toIntOrNull()
 
-            if (maxPickup == null || minTrip == null || maxTrip == null ||
-                minRate == null || minDelay == null || maxDelay == null ||
+            if (maxPickup == null || ratePer1000m == null ||
+                minDelay == null || maxDelay == null ||
                 acceptX == null || acceptY == null || counterMargin == null ||
-                !minRate.isFinite()
+                !ratePer1000m.isFinite()
             ) {
                 Toast.makeText(this, "Completa todos los campos de inDriver con números válidos.", Toast.LENGTH_SHORT).show()
                 return
             }
 
-            if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || minDelay < 0L ||
-                acceptX < 0 || acceptY < 0 || counterMargin !in 0..BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT
+            if (maxPickup < 0 || ratePer1000m <= 0.0 ||
+                minDelay < 0L || acceptX < 0 || acceptY < 0 ||
+                counterMargin !in 0..BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT
             ) {
                 Toast.makeText(
                     this,
-                    "Los parámetros deben ser válidos (trayecto mínimo > 0, margen contraoferta 0-${BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT}%).",
+                    "Recogida >= 0, valor por 1000 m > 0 y margen contraoferta 0-${BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT}%.",
                     Toast.LENGTH_LONG
                 ).show()
                 return
             }
 
-            if (minTrip > maxTrip || minDelay > maxDelay) {
+            if (minDelay > maxDelay) {
                 Toast.makeText(
                     this,
-                    "Los valores mínimos no pueden ser mayores que los máximos.",
+                    "El retraso mínimo no puede ser mayor que el máximo.",
                     Toast.LENGTH_LONG
                 ).show()
                 return
@@ -527,10 +515,7 @@ class MainActivity : AppCompatActivity() {
             val updated = current.copy(
                 activeProfile = BotProfile.INDRIVER,
                 maxPickupMeters = maxPickup,
-                minTripMeters = minTrip,
-                maxTripMeters = maxTrip,
-                minRatePerKm = minRate,
-                maxRatePerKm = maxRate,
+                ratePer1000m = ratePer1000m,
                 minDelayMs = minDelay,
                 maxDelayMs = maxDelay,
                 inDriverAcceptX = acceptX,

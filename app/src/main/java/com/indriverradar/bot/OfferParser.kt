@@ -1,12 +1,14 @@
 package com.indriverradar.bot
 
+import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * Oferta de viaje extraída desde una tarjeta o pantalla de oferta.
- * Todas las distancias se convierten a metros enteros para evitar errores decimales:
- * - metros_totales = pickupMeters + tripMeters
- * - valor_por_km = (fare / totalMeters) * 1000
+ * Todas las distancias se convierten a metros enteros:
+ * - totalMeters = pickupMeters + tripMeters
+ * - ratePerKm = (fare / totalMeters) * 1000
  */
 data class ParsedOffer(
     val pickupMeters: Int,
@@ -21,16 +23,16 @@ data class ParsedOffer(
 }
 
 /**
- * Acción recomendada tras evaluar una solicitud en metros.
+ * Decisión final tras evaluar una solicitud puramente en metros.
  */
-enum class OfferAction {
-    ACCEPT,
-    COUNTER_OFFER,
-    REJECT
+enum class OfferAction(val auditLabel: String) {
+    ACCEPT("ACCEPT"),
+    COUNTER_OFFER("COUNTER"),
+    REJECT("SKIP")
 }
 
 /**
- * Resultado de evaluar una oferta frente a los parámetros configurados en [BotSettings].
+ * Resultado de evaluar una oferta frente a [BotSettings.ratePer1000m] sobre distancia total en metros.
  */
 data class OfferEvaluation(
     val offer: ParsedOffer,
@@ -39,7 +41,10 @@ data class OfferEvaluation(
     val action: OfferAction = if (matches) OfferAction.ACCEPT else OfferAction.REJECT,
     val requiredFare: Double = 0.0,
     val counterOfferAmount: Int? = null,
-)
+) {
+    val decisionLabel: String
+        get() = action.auditLabel
+}
 
 /**
  * Representación ligera e independiente de Android de un nodo del árbol de accesibilidad
@@ -62,33 +67,32 @@ data class ScannedOfferCard(
 )
 
 /**
- * Analizador puro de textos extraídos del árbol AccessibilityNodeInfo.
- * Realiza toda la aritmética de distancia en metros enteros:
- * - Distancias en km se multiplican por 1000 -> metros.
- * - metros_totales = metros_recogida + metros_trayecto
- * - valor_por_km = (tarifa / metros_totales) * 1000
+ * Evaluador reconstruido de solicitudes de inDriver:
+ * 1. pickupMeters <= maxPickupMeters
+ * 2. totalMeters = pickupMeters + tripMeters
+ * 3. requiredFare = (totalMeters / 1000.0) * ratePer1000m (sin piso fijo ni tope máximo)
+ * 4. offer >= requiredFare -> ACCEPT; dentro del margen de contraoferta -> COUNTER (redondeado a 100); si no -> SKIP
  */
 object OfferParser {
 
-    const val DEFAULT_BASE_RATE_PER_KM = 2200.0
-    const val MIN_SERVICE_FARE = 8000.0
+    const val DEFAULT_RATE_PER_1000M = 2200.0
 
-    // Captura distancias con unidad m o km (ej. "450 m", "1.2 km", "1,2 km")
+    // Captura distancias con unidad m/metros o km/kms (ej. "450 m", "1.7 km", "10,2 km", "800mts")
     private val distanceRegex = Regex(
-        """(\d+(?:[.,]\d+)?)\s*(km|m)\b""",
+        """(\d+(?:[.,]\d+)?)\s*(kms?|mts?|metros?|meters?|m)\b""",
         RegexOption.IGNORE_CASE
     )
 
-    // Captura tarifas precedidas de símbolo/moneda o números enteros/decimales relevantes
+    // Captura tarifas precedidas de símbolo/moneda ($8.800, COP 26.180, etc.)
     private val currencyFareRegex = Regex(
         """(?:COP|USD|MXN|PEN|ARS|CLP|S/|\$|€)\s*([\d.,]+)""",
         RegexOption.IGNORE_CASE
     )
 
-    // Número suelto cuando no incluye prefijo de moneda (ej. "7500" o "7.500")
+    // Número suelto cuando no incluye prefijo de moneda (ej. "8800" o "26.180")
     private val plainNumberRegex = Regex("""^\s*([\d.,]+)\s*$""")
 
-    // Descarta horas ("14:35") o calificaciones ("4.9")
+    // Descarta horas ("14:35")
     private val timePattern = Regex("""\d{1,2}:\d{2}""")
 
     fun parseFromTexts(rawTexts: List<String>): ParsedOffer? {
@@ -101,20 +105,24 @@ object OfferParser {
             val text = raw.trim()
             if (text.isEmpty()) continue
 
-            // 1. Buscar todas las distancias presentes en el texto del nodo y convertir todo a metros
+            // 1. Extraer distancias y convertir todas a metros enteros
             val distMatches = distanceRegex.findAll(text).toList()
             if (distMatches.isNotEmpty()) {
                 for (match in distMatches) {
                     val value = parseLocalizedNumber(match.groupValues[1]) ?: continue
                     val unit = match.groupValues[2].lowercase()
-                    val meters = if (unit == "km") (value * 1000.0).roundToInt() else value.roundToInt()
+                    val meters = if (unit.startsWith("k")) {
+                        (value * 1000.0).roundToInt()
+                    } else {
+                        value.roundToInt()
+                    }
                     if (meters in 1..200_000) {
                         distancesMeters.add(meters)
                     }
                 }
             }
 
-            // 2. Buscar tarifa con prefijo de moneda ($7.500, COP 7.500, etc.)
+            // 2. Buscar tarifa con prefijo de moneda
             if (detectedFare == null) {
                 val currencyMatch = currencyFareRegex.find(text)
                 if (currencyMatch != null) {
@@ -126,7 +134,7 @@ object OfferParser {
             }
         }
 
-        // 3. Respaldo: si no hubo prefijo de moneda, buscar un número suelto (ej. "7500" o "7.500")
+        // 3. Respaldo: número suelto >= 100 cuando no incluye símbolo de moneda
         if (detectedFare == null) {
             for (raw in rawTexts) {
                 val text = raw.trim()
@@ -136,7 +144,6 @@ object OfferParser {
                 val plainMatch = plainNumberRegex.matchEntire(text)
                 if (plainMatch != null) {
                     val parsed = parseLocalizedNumber(plainMatch.groupValues[1])
-                    // Evitar confundir calificaciones (<= 5.0) cuando es número suelto sin símbolo
                     if (parsed != null && parsed >= 100.0) {
                         detectedFare = parsed
                         break
@@ -148,8 +155,8 @@ object OfferParser {
         val fare = detectedFare ?: return null
         if (distancesMeters.isEmpty()) return null
 
-        // Si hay 2+ distancias en la tarjeta: la primera es recogida y la segunda el trayecto.
-        // Si solo hay 1 distancia visible, recogida = 0 m y trayecto = distancia única.
+        // Primera distancia = recogida (pickup), segunda = trayecto (trip).
+        // Si solo hay 1 distancia visible: recogida = 0 m y trayecto = distancia única.
         val pickupMeters = if (distancesMeters.size >= 2) distancesMeters[0] else 0
         val tripMeters = if (distancesMeters.size >= 2) distancesMeters[1] else distancesMeters[0]
         if (tripMeters <= 0) return null
@@ -168,42 +175,40 @@ object OfferParser {
         )
     }
 
+    /**
+     * Evalúa una solicitud puramente por metros sin piso fijo de servicio ni tope máximo:
+     * requiredFare = (totalMeters / 1000.0) * ratePer1000m
+     */
     fun evaluate(offer: ParsedOffer, settings: BotSettings): OfferEvaluation {
         if (settings.maxPickupMeters < 0 ||
-            settings.minTripMeters <= 0 ||
-            settings.maxTripMeters < settings.minTripMeters ||
-            !settings.minRatePerKm.isFinite() ||
-            settings.minRatePerKm < 0.0
+            !settings.ratePer1000m.isFinite() ||
+            settings.ratePer1000m <= 0.0
         ) {
             return OfferEvaluation(
                 offer = offer,
                 matches = false,
-                reason = "Rangos de filtro inválidos"
+                reason = "Parámetros inválidos",
+                action = OfferAction.REJECT
             )
         }
+
         if (offer.pickupMeters > settings.maxPickupMeters) {
             return OfferEvaluation(
                 offer = offer,
                 matches = false,
-                reason = "Recogida ${offer.pickupMeters}m > máx ${settings.maxPickupMeters}m"
+                reason = "Recogida ${offer.pickupMeters}m > máx ${settings.maxPickupMeters}m",
+                action = OfferAction.REJECT
             )
         }
-        if (offer.tripMeters < settings.minTripMeters || offer.tripMeters > settings.maxTripMeters) {
-            return OfferEvaluation(
-                offer = offer,
-                matches = false,
-                reason = "Trayecto ${offer.tripMeters}m fuera de [${settings.minTripMeters}..${settings.maxTripMeters}]m"
-            )
-        }
-        val baseRatePerKm = if (settings.minRatePerKm > 0.0) settings.minRatePerKm else DEFAULT_BASE_RATE_PER_KM
-        val distanceAmount = (offer.totalMeters.toDouble() / 1000.0) * baseRatePerKm
-        val requiredFare = maxOf(MIN_SERVICE_FARE, distanceAmount)
+
+        val totalMeters = offer.pickupMeters + offer.tripMeters
+        val requiredFare = (totalMeters / 1000.0) * settings.ratePer1000m
 
         if (offer.fare >= requiredFare) {
             return OfferEvaluation(
                 offer = offer,
                 matches = true,
-                reason = "Válida • ${offer.pickupMeters}m+${offer.tripMeters}m=${offer.totalMeters}m, $${offer.fare.roundToInt()} >= $${requiredFare.roundToInt()}",
+                reason = "ACCEPT • ${offer.pickupMeters}m+${offer.tripMeters}m=${totalMeters}m, $${offer.fare.roundToInt()} >= $${requiredFare.roundToInt()}",
                 action = OfferAction.ACCEPT,
                 requiredFare = requiredFare,
                 counterOfferAmount = null
@@ -211,32 +216,25 @@ object OfferParser {
         }
 
         val marginPct = settings.counterOfferMaxMarginPercent.coerceIn(0, 95)
-        if (settings.counterOfferEnabled && marginPct > 0) {
-            val minCounterFloor = requiredFare * (1.0 - (marginPct / 100.0))
-            if (offer.fare >= minCounterFloor) {
+        if (settings.counterOfferEnabled && marginPct > 0 && requiredFare > 0.0) {
+            val maxDiffAllowed = (requiredFare * (marginPct / 100.0)) + 1e-6
+            if ((requiredFare - offer.fare) <= maxDiffAllowed) {
                 val targetCounter = roundUpToHundred(requiredFare)
                 return OfferEvaluation(
                     offer = offer,
                     matches = false,
-                    reason = "Contraoferta $$targetCounter (ofrecida $${offer.fare.roundToInt()} < mín $${requiredFare.roundToInt()})",
+                    reason = "COUNTER $$targetCounter (ofrecida $${offer.fare.roundToInt()} < req $${requiredFare.roundToInt()})",
                     action = OfferAction.COUNTER_OFFER,
                     requiredFare = requiredFare,
                     counterOfferAmount = targetCounter
                 )
             }
-            return OfferEvaluation(
-                offer = offer,
-                matches = false,
-                reason = "Muy baja $${offer.fare.roundToInt()} < piso contraoferta $${minCounterFloor.roundToInt()} (mín $${requiredFare.roundToInt()})",
-                action = OfferAction.REJECT,
-                requiredFare = requiredFare
-            )
         }
 
         return OfferEvaluation(
             offer = offer,
             matches = false,
-            reason = "Tarifa $${offer.fare.roundToInt()} < mín $${requiredFare.roundToInt()} (${offer.totalMeters}m)",
+            reason = "SKIP • $${offer.fare.roundToInt()} < req $${requiredFare.roundToInt()} (${totalMeters}m)",
             action = OfferAction.REJECT,
             requiredFare = requiredFare
         )
@@ -247,14 +245,13 @@ object OfferParser {
      */
     fun roundUpToHundred(value: Double): Int {
         if (!value.isFinite() || value <= 0.0) return 0
-        val safeValue = kotlin.math.max(0.0, value - 1e-6)
-        return (kotlin.math.ceil(safeValue / 100.0) * 100.0).toInt()
+        val safeValue = max(0.0, value - 1e-6)
+        return (ceil(safeValue / 100.0) * 100.0).toInt()
     }
 
     /**
-     * Escanea un árbol de nodos y extrae cada tarjeta individual visible en la sábana.
-     * Evita confundir contenedores padres (como RecyclerView) con una sola tarjeta combinada:
-     * si algún hijo ya produce tarjetas válidas, se devuelven exclusivamente las tarjetas hijas.
+     * Escanea el árbol de accesibilidad y preserva tarjetas completas aunque su subárbol
+     * tenga un contenedor interno con solo el trayecto y la tarifa.
      */
     fun extractCardsFromSnapshot(
         root: OfferNodeSnapshot,
@@ -264,19 +261,34 @@ object OfferParser {
         for (child in root.children) {
             childCards.addAll(extractCardsFromSnapshot(child, settings))
         }
-        if (childCards.isNotEmpty()) {
-            return childCards
-        }
 
         val subtreeTexts = mutableListOf<String>()
         collectSnapshotTexts(root, subtreeTexts)
-        val offer = parseFromTexts(subtreeTexts) ?: return emptyList()
+        val parentOffer = parseFromTexts(subtreeTexts)
+
+        if (childCards.size >= 2) {
+            return childCards
+        }
+
+        if (childCards.size == 1) {
+            val singleChild = childCards[0]
+            if (parentOffer != null &&
+                singleChild.offer.pickupMeters == 0 &&
+                parentOffer.pickupMeters > 0
+            ) {
+                val evaluation = evaluate(parentOffer, settings)
+                return listOf(ScannedOfferCard(nodeId = root.nodeId, offer = parentOffer, evaluation = evaluation))
+            }
+            return childCards
+        }
+
+        val offer = parentOffer ?: return emptyList()
         val evaluation = evaluate(offer, settings)
         return listOf(ScannedOfferCard(nodeId = root.nodeId, offer = offer, evaluation = evaluation))
     }
 
     /**
-     * Selecciona la mejor tarjeta visible que cumpla los filtros (mayor $/km).
+     * Selecciona la mejor tarjeta visible para aceptación directa (mayor $/km).
      */
     fun selectBestCard(cards: List<ScannedOfferCard>): ScannedOfferCard? {
         return cards.asSequence()
@@ -300,12 +312,6 @@ object OfferParser {
         }
     }
 
-    /**
-     * Convierte números con formato local:
-     * - "7.500" o "7,500" -> 7500.0 (separador de miles de 3 dígitos)
-     * - "1.2" o "1,2" -> 1.2 (decimal)
-     * - "12.500,75" o "12,500.75" -> 12500.75
-     */
     internal fun parseLocalizedNumber(rawNumber: String): Double? {
         val cleaned = rawNumber.trim().replace(" ", "")
         if (cleaned.isEmpty()) return null
@@ -318,16 +324,13 @@ object OfferParser {
                 val lastDot = cleaned.lastIndexOf('.')
                 val lastComma = cleaned.lastIndexOf(',')
                 if (lastComma > lastDot) {
-                    // Formato 12.500,50
                     cleaned.replace(".", "").replace(",", ".")
                 } else {
-                    // Formato 12,500.50
                     cleaned.replace(",", "")
                 }
             }
             hasDot -> {
                 val parts = cleaned.split('.')
-                // Si la última parte tiene exactamente 3 dígitos (ej. 7.500 o 1.200.000), es separador de miles
                 if (parts.size > 1 && parts.last().length == 3 && parts.drop(1).all { it.length == 3 }) {
                     cleaned.replace(".", "")
                 } else {
@@ -336,7 +339,6 @@ object OfferParser {
             }
             hasComma -> {
                 val parts = cleaned.split(',')
-                // "7,500" -> 7500, mientras "1,2" -> 1.2
                 if (parts.size > 1 && parts.last().length == 3 && parts.drop(1).all { it.length == 3 }) {
                     cleaned.replace(",", "")
                 } else {

@@ -46,6 +46,9 @@ class InDriverAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastScreenHash: Int = 0
 
+    @Volatile
+    private var lastAuditScreenHash: Int = 0
+
     // Estado de flujo en 2 pasos y bloqueo para modo inDriver
     @Volatile
     private var armedInDriverDetailUntilMs: Long = 0L
@@ -146,7 +149,8 @@ class InDriverAccessibilityService : AccessibilityService() {
             BotProfile.INDRIVER -> {
                 val type = event.eventType
                 if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-                    type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                    type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                    type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
                 ) {
                     handleInDriverEvent(event, settings)
                 }
@@ -157,10 +161,8 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     private fun handleInDriverEvent(event: AccessibilityEvent, settings: BotSettings) {
         if (settings.maxPickupMeters < 0 ||
-            settings.minTripMeters <= 0 ||
-            settings.maxTripMeters < settings.minTripMeters ||
-            !settings.minRatePerKm.isFinite() ||
-            settings.minRatePerKm < 0.0 ||
+            !settings.ratePer1000m.isFinite() ||
+            settings.ratePer1000m <= 0.0 ||
             settings.maxDelayMs < settings.minDelayMs
         ) {
             return
@@ -203,6 +205,21 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         val screenHash = allTexts.hashCode()
         val cards = OfferParser.extractCardsFromSnapshot(rootSnapshot, settings)
+        if (cards.isNotEmpty() && screenHash != lastAuditScreenHash) {
+            lastAuditScreenHash = screenHash
+            reportAsync {
+                for (card in cards) {
+                    val o = card.offer
+                    val e = card.evaluation
+                    Log.d(
+                        TAG,
+                        "Audit card=${card.nodeId} pickupMeters=${o.pickupMeters} tripMeters=${o.tripMeters} " +
+                            "totalMeters=${o.totalMeters} requiredFare=${e.requiredFare.roundToInt()} " +
+                            "offer=${o.fare.roundToInt()} action=${e.decisionLabel}"
+                    )
+                }
+            }
+        }
         val antiBounceMs = settings.minDelayMs.coerceIn(
             BotConfig.MIN_RAPID_COOLDOWN_MS,
             BotConfig.MAX_RAPID_COOLDOWN_MS
@@ -229,8 +246,10 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         if (isDetailCandidate) {
             val detailCard = cards.firstOrNull()
-            if (!isStep2Armed && detailCard != null && !detailCard.evaluation.matches) {
-                if (detailCard.evaluation.action == OfferAction.COUNTER_OFFER &&
+            if (detailCard != null && !detailCard.evaluation.matches) {
+                armedInDriverDetailUntilMs = 0L
+                if (!isStep2Armed &&
+                    detailCard.evaluation.action == OfferAction.COUNTER_OFFER &&
                     settings.counterOfferEnabled
                 ) {
                     val targetCounter = detailCard.evaluation.counterOfferAmount
@@ -253,7 +272,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                     reportAsync {
                         BotConfig.updateLastOfferSummary(
                             "Detalle descartado: ${detailCard.offer.pickupMeters}m+${detailCard.offer.tripMeters}m=${detailCard.offer.totalMeters}m • " +
-                                "$${detailCard.offer.fare.roundToInt()} ($${detailCard.offer.ratePerKm.roundToInt()}/km) -> ${detailCard.evaluation.reason}"
+                                "$${detailCard.offer.fare.roundToInt()} -> ${detailCard.evaluation.reason}"
                         )
                     }
                 }

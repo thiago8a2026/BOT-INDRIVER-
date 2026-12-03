@@ -1,29 +1,44 @@
 package com.indriverradar.bot
 
+import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Oferta de viaje extraída desde una tarjeta o pantalla de oferta.
- * Todas las distancias se convierten a metros enteros:
+ * Etapa 1: Oferta extraída y normalizada en metros y kilómetros.
  * - totalMeters = pickupMeters + tripMeters
- * - ratePerKm = (fare / totalMeters) * 1000
+ * - pickupKm = pickupMeters / 1000.0, tripKm = tripMeters / 1000.0, totalKm = totalMeters / 1000.0
+ * - ratePerKm = (fare / totalMeters) * 1000.0
  */
 data class ParsedOffer(
     val pickupMeters: Int,
     val tripMeters: Int,
-    val totalMeters: Int,
+    val totalMeters: Int = pickupMeters + tripMeters,
     val fare: Double,
     val ratePerKm: Double,
+    val pickupKm: Double = pickupMeters / 1000.0,
+    val tripKm: Double = tripMeters / 1000.0,
+    val totalKm: Double = totalMeters / 1000.0,
+    val hasIntermediateStop: Boolean = false,
 ) {
     /** Firma determinística para evitar repetir la misma tarjeta consecutiva. */
     val signature: String
-        get() = "${pickupMeters}_${tripMeters}_${fare.roundToInt()}"
+        get() = "${pickupMeters}_${tripMeters}_${fare.roundToInt()}_${if (hasIntermediateStop) 1 else 0}"
 }
 
 /**
- * Decisión final tras evaluar una solicitud puramente en metros.
+ * Etapa 3: Resultado de rentabilidad calculada por metros y kilómetros.
+ */
+data class ProfitabilityMetrics(
+    val totalMeters: Int,
+    val totalKm: Double,
+    val minRequired: Double,
+    val ratePerKm: Double,
+)
+
+/**
+ * Etapa 4: Decisión única de ejecución.
  */
 enum class OfferAction(val auditLabel: String) {
     ACCEPT("ACCEPT"),
@@ -32,7 +47,7 @@ enum class OfferAction(val auditLabel: String) {
 }
 
 /**
- * Resultado de evaluar una oferta frente a [BotSettings.ratePer1000m] sobre distancia total en metros.
+ * Resultado consolidado del pipeline de 4 etapas.
  */
 data class OfferEvaluation(
     val offer: ParsedOffer,
@@ -42,6 +57,9 @@ data class OfferEvaluation(
     val requiredFare: Double = 0.0,
     val counterOfferAmount: Int? = null,
 ) {
+    val minRequired: Double
+        get() = requiredFare
+
     val decisionLabel: String
         get() = action.auditLabel
 }
@@ -67,11 +85,11 @@ data class ScannedOfferCard(
 )
 
 /**
- * Evaluador reconstruido de solicitudes de inDriver:
- * 1. pickupMeters <= maxPickupMeters
- * 2. totalMeters = pickupMeters + tripMeters
- * 3. requiredFare = (totalMeters / 1000.0) * ratePer1000m (sin piso fijo ni tope máximo)
- * 4. offer >= requiredFare -> ACCEPT; dentro del margen de contraoferta -> COUNTER (redondeado a 100); si no -> SKIP
+ * Evaluador de solicitudes de inDriver en 4 etapas estrictas:
+ * 1. EXTRACCIÓN Y NORMALIZACIÓN (m/km a pickupMeters, tripMeters, pickupKm, tripKm, fare, hasIntermediateStop)
+ * 2. FILTROS INICIALES (pickupMeters <= maxPickupMeters y política de parada intermedia)
+ * 3. CÁLCULO DE RENTABILIDAD (totalMeters, totalKm, minRequired = max(serviceFloor, base * multiplier))
+ * 4. EJECUCIÓN ÚNICA (ACCEPT si offer >= minRequired, COUNTER con lápiz si entra en margen, si no SKIP)
  */
 object OfferParser {
 
@@ -95,7 +113,18 @@ object OfferParser {
     // Descarta horas ("14:35")
     private val timePattern = Regex("""\d{1,2}:\d{2}""")
 
-    fun parseFromTexts(rawTexts: List<String>): ParsedOffer? {
+    // Detecta paradas intermedias entre A y B sin falsos positivos en nombres de calles comunes
+    private val intermediateStopRegex = Regex(
+        """(?:^\s*(?:\+?\s*\d+\s*)?(?:paradas?|stops?|waypoints?)\b(?:\s*[:\-]|\s*$)|\b(?:parada\s+(?:intermedia|adicional|extra)|con\s+parada|incluye\s+(?:\d+\s+)?paradas?|\+\s*\d+\s*paradas?|\d+\s+paradas?|intermediate\s+stops?|extra\s+stops?|additional\s+stops?|with\s+stops?)\b)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun parseFromTexts(rawTexts: List<String>): ParsedOffer? = extractAndNormalize(rawTexts)
+
+    /**
+     * ETAPA 1: Extracción y normalización de distancias (m y km), tarifa y parada intermedia.
+     */
+    fun extractAndNormalize(rawTexts: List<String>): ParsedOffer? {
         if (rawTexts.isEmpty()) return null
 
         val distancesMeters = mutableListOf<Int>()
@@ -105,7 +134,6 @@ object OfferParser {
             val text = raw.trim()
             if (text.isEmpty()) continue
 
-            // 1. Extraer distancias y convertir todas a metros enteros
             val distMatches = distanceRegex.findAll(text).toList()
             if (distMatches.isNotEmpty()) {
                 for (match in distMatches) {
@@ -122,7 +150,6 @@ object OfferParser {
                 }
             }
 
-            // 2. Buscar tarifa con prefijo de moneda
             if (detectedFare == null) {
                 val currencyMatch = currencyFareRegex.find(text)
                 if (currencyMatch != null) {
@@ -134,7 +161,6 @@ object OfferParser {
             }
         }
 
-        // 3. Respaldo: número suelto >= 100 cuando no incluye símbolo de moneda
         if (detectedFare == null) {
             for (raw in rawTexts) {
                 val text = raw.trim()
@@ -164,7 +190,11 @@ object OfferParser {
         val totalMeters = pickupMeters + tripMeters
         if (totalMeters <= 0) return null
 
-        val ratePerKm = (fare / totalMeters.toDouble()) * 1000.0
+        val pickupKm = pickupMeters / 1000.0
+        val tripKm = tripMeters / 1000.0
+        val totalKm = totalMeters / 1000.0
+        val ratePerKm = (fare / totalKm)
+        val hasIntermediateStop = detectIntermediateStop(rawTexts)
 
         return ParsedOffer(
             pickupMeters = pickupMeters,
@@ -172,72 +202,176 @@ object OfferParser {
             totalMeters = totalMeters,
             fare = fare,
             ratePerKm = ratePerKm,
+            pickupKm = pickupKm,
+            tripKm = tripKm,
+            totalKm = totalKm,
+            hasIntermediateStop = hasIntermediateStop,
         )
     }
 
     /**
-     * Evalúa una solicitud puramente por metros sin piso fijo de servicio ni tope máximo:
-     * requiredFare = (totalMeters / 1000.0) * ratePer1000m
+     * Detecta si los textos visibles indican una parada intermedia entre A y B.
      */
-    fun evaluate(offer: ParsedOffer, settings: BotSettings): OfferEvaluation {
+    fun detectIntermediateStop(rawTexts: List<String>): Boolean {
+        return rawTexts.any { raw ->
+            val trimmed = raw.trim()
+            trimmed.isNotEmpty() && intermediateStopRegex.containsMatchIn(trimmed)
+        }
+    }
+
+    /**
+     * ETAPA 2: Filtros iniciales obligatorios antes de evaluar rentabilidad/decisión.
+     * Retorna el motivo de rechazo si debe omitirse (SKIP), o null si supera los filtros.
+     */
+    fun applyInitialFilters(offer: ParsedOffer, settings: BotSettings): String? {
         if (settings.maxPickupMeters < 0 ||
             !settings.ratePer1000m.isFinite() ||
-            settings.ratePer1000m <= 0.0
+            settings.ratePer1000m <= 0.0 ||
+            !offer.fare.isFinite() ||
+            offer.tripMeters <= 0
         ) {
-            return OfferEvaluation(
-                offer = offer,
-                matches = false,
-                reason = "Parámetros inválidos",
-                action = OfferAction.REJECT
-            )
+            return "Parámetros inválidos"
         }
 
         if (offer.pickupMeters > settings.maxPickupMeters) {
-            return OfferEvaluation(
-                offer = offer,
-                matches = false,
-                reason = "Recogida ${offer.pickupMeters}m > máx ${settings.maxPickupMeters}m",
-                action = OfferAction.REJECT
-            )
+            return "Recogida ${offer.pickupMeters}m > máx ${settings.maxPickupMeters}m"
         }
 
-        val totalMeters = offer.pickupMeters + offer.tripMeters
-        val requiredFare = (totalMeters / 1000.0) * settings.ratePer1000m
+        if (offer.hasIntermediateStop && settings.rejectIntermediateStops) {
+            return "Parada intermedia detectada (A→B)"
+        }
 
-        if (offer.fare >= requiredFare) {
+        return null
+    }
+
+    /**
+     * ETAPA 3: Cálculo de rentabilidad por metros/km (sin tope máximo, con piso opcional y multiplicador de parada).
+     */
+    fun calculateProfitability(offer: ParsedOffer, settings: BotSettings): ProfitabilityMetrics {
+        val totalMeters = offer.pickupMeters + offer.tripMeters
+        val totalKm = totalMeters / 1000.0
+        val baseRequired = totalKm * settings.ratePer1000m
+        val stopMultiplier = if (offer.hasIntermediateStop &&
+            !settings.rejectIntermediateStops &&
+            settings.intermediateStopMultiplier.isFinite() &&
+            settings.intermediateStopMultiplier > 1.0
+        ) {
+            settings.intermediateStopMultiplier
+        } else {
+            1.0
+        }
+        val adjustedRequired = baseRequired * stopMultiplier
+        val minRequired = if (settings.serviceFloorFare.isFinite() && settings.serviceFloorFare > 0.0) {
+            max(settings.serviceFloorFare, adjustedRequired)
+        } else {
+            adjustedRequired
+        }
+        val ratePerKm = if (totalKm > 0.0) offer.fare / totalKm else 0.0
+        return ProfitabilityMetrics(
+            totalMeters = totalMeters,
+            totalKm = totalKm,
+            minRequired = minRequired,
+            ratePerKm = ratePerKm,
+        )
+    }
+
+    /**
+     * ETAPA 4: Decisión única (ACCEPT, COUNTER_OFFER o SKIP).
+     */
+    fun decideAction(
+        offer: ParsedOffer,
+        profitability: ProfitabilityMetrics,
+        settings: BotSettings,
+    ): OfferEvaluation {
+        val minRequired = profitability.minRequired
+        val normalizedOffer = offer.copy(
+            totalMeters = profitability.totalMeters,
+            pickupKm = offer.pickupMeters / 1000.0,
+            tripKm = offer.tripMeters / 1000.0,
+            totalKm = profitability.totalKm,
+            ratePerKm = profitability.ratePerKm,
+        )
+
+        if (normalizedOffer.fare >= minRequired) {
             return OfferEvaluation(
-                offer = offer,
+                offer = normalizedOffer,
                 matches = true,
-                reason = "ACCEPT • ${offer.pickupMeters}m+${offer.tripMeters}m=${totalMeters}m, $${offer.fare.roundToInt()} >= $${requiredFare.roundToInt()}",
+                reason = "ACCEPT • ${profitability.totalMeters}m (${String.format(Locale.US, "%.1f", profitability.totalKm)}km), $${normalizedOffer.fare.roundToInt()} >= $${minRequired.roundToInt()}",
                 action = OfferAction.ACCEPT,
-                requiredFare = requiredFare,
+                requiredFare = minRequired,
                 counterOfferAmount = null
             )
         }
 
         val marginPct = settings.counterOfferMaxMarginPercent.coerceIn(0, 95)
-        if (settings.counterOfferEnabled && marginPct > 0 && requiredFare > 0.0) {
-            val maxDiffAllowed = (requiredFare * (marginPct / 100.0)) + 1e-6
-            if ((requiredFare - offer.fare) <= maxDiffAllowed) {
-                val targetCounter = roundUpToHundred(requiredFare)
+        if (settings.counterOfferEnabled && marginPct > 0 && minRequired > 0.0) {
+            val maxDiffAllowed = (minRequired * (marginPct / 100.0)) + 1e-6
+            if ((minRequired - normalizedOffer.fare) <= maxDiffAllowed) {
+                val targetCounter = roundUpToHundred(minRequired)
                 return OfferEvaluation(
-                    offer = offer,
+                    offer = normalizedOffer,
                     matches = false,
-                    reason = "COUNTER $$targetCounter (ofrecida $${offer.fare.roundToInt()} < req $${requiredFare.roundToInt()})",
+                    reason = "COUNTER $$targetCounter (ofrecida $${normalizedOffer.fare.roundToInt()} < min $${minRequired.roundToInt()})",
                     action = OfferAction.COUNTER_OFFER,
-                    requiredFare = requiredFare,
+                    requiredFare = minRequired,
                     counterOfferAmount = targetCounter
                 )
             }
         }
 
         return OfferEvaluation(
-            offer = offer,
+            offer = normalizedOffer,
             matches = false,
-            reason = "SKIP • $${offer.fare.roundToInt()} < req $${requiredFare.roundToInt()} (${totalMeters}m)",
+            reason = "SKIP • $${normalizedOffer.fare.roundToInt()} < min $${minRequired.roundToInt()} (${profitability.totalMeters}m)",
             action = OfferAction.REJECT,
-            requiredFare = requiredFare
+            requiredFare = minRequired,
+            counterOfferAmount = null
         )
+    }
+
+    /**
+     * Ejecuta en secuencia las Etapas 2 -> 3 -> 4 sobre una oferta ya normalizada (Etapa 1).
+     */
+    fun evaluate(offer: ParsedOffer, settings: BotSettings): OfferEvaluation {
+        val totalMeters = offer.pickupMeters + offer.tripMeters
+        val totalKm = totalMeters / 1000.0
+        val normalizedOffer = offer.copy(
+            totalMeters = totalMeters,
+            pickupKm = offer.pickupMeters / 1000.0,
+            tripKm = offer.tripMeters / 1000.0,
+            totalKm = totalKm,
+            ratePerKm = if (totalKm > 0.0) offer.fare / totalKm else 0.0,
+        )
+
+        val filterRejection = applyInitialFilters(normalizedOffer, settings)
+        val profitability = if (settings.ratePer1000m.isFinite() && settings.ratePer1000m > 0.0) {
+            calculateProfitability(normalizedOffer, settings)
+        } else {
+            ProfitabilityMetrics(totalMeters = totalMeters, totalKm = totalKm, minRequired = 0.0, ratePerKm = normalizedOffer.ratePerKm)
+        }
+
+        if (filterRejection != null) {
+            return OfferEvaluation(
+                offer = normalizedOffer,
+                matches = false,
+                reason = filterRejection,
+                action = OfferAction.REJECT,
+                requiredFare = profitability.minRequired,
+                counterOfferAmount = null
+            )
+        }
+
+        return decideAction(normalizedOffer, profitability, settings)
+    }
+
+    /**
+     * Formato de depuración en vivo:
+     * {totalMeters}m ({totalKm}km) | Min:{minRequired} | Of:{offer} | {action}
+     */
+    fun formatDebugSummary(offer: ParsedOffer, evaluation: OfferEvaluation): String {
+        val totalMeters = offer.pickupMeters + offer.tripMeters
+        val totalKmStr = String.format(Locale.US, "%.1f", totalMeters / 1000.0)
+        return "${totalMeters}m (${totalKmStr}km) | Min:${evaluation.requiredFare.roundToInt()} | Of:${offer.fare.roundToInt()} | ${evaluation.decisionLabel}"
     }
 
     /**
@@ -264,7 +398,7 @@ object OfferParser {
 
         val subtreeTexts = mutableListOf<String>()
         collectSnapshotTexts(root, subtreeTexts)
-        val parentOffer = parseFromTexts(subtreeTexts)
+        val parentOffer = extractAndNormalize(subtreeTexts)
 
         if (childCards.size >= 2) {
             val splitSingleCard = childCards.size == 2 &&
@@ -281,8 +415,8 @@ object OfferParser {
         if (childCards.size == 1) {
             val singleChild = childCards[0]
             if (parentOffer != null &&
-                singleChild.offer.pickupMeters == 0 &&
-                parentOffer.pickupMeters > 0
+                ((singleChild.offer.pickupMeters == 0 && parentOffer.pickupMeters > 0) ||
+                    (parentOffer.hasIntermediateStop && !singleChild.offer.hasIntermediateStop))
             ) {
                 val evaluation = evaluate(parentOffer, settings)
                 return listOf(ScannedOfferCard(nodeId = root.nodeId, offer = parentOffer, evaluation = evaluation))

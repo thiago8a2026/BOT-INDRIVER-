@@ -206,5 +206,69 @@ class OfferParserTest {
         assertEquals(OfferAction.REJECT, extracted[0].evaluation.action)
         assertEquals(null, OfferParser.selectBestCard(extracted))
         assertEquals(null, OfferParser.selectBestCounterOfferCard(extracted))
+        assertEquals(
+            "12700m (12.7km) | Min:27940 | Of:12200 | SKIP",
+            OfferParser.formatDebugSummary(extracted[0].offer, extracted[0].evaluation)
+        )
+    }
+
+    @Test
+    fun `stage1 to stage4 normalizes km and handles intermediate stops and optional service floor`() {
+        val stopOffer = OfferParser.extractAndNormalize(
+            listOf("500 m", "4,5 km", "1 parada intermedia", "COL$ 13.000")
+        )!!
+        assertEquals(500, stopOffer.pickupMeters)
+        assertEquals(4500, stopOffer.tripMeters)
+        assertEquals(5000, stopOffer.totalMeters)
+        assertEquals(0.5, stopOffer.pickupKm, 0.001)
+        assertEquals(4.5, stopOffer.tripKm, 0.001)
+        assertEquals(5.0, stopOffer.totalKm, 0.001)
+        assertTrue(stopOffer.hasIntermediateStop)
+
+        // Stage 2 strict stop rejection
+        val strictSettings = BotSettings(
+            maxPickupMeters = 1000,
+            ratePer1000m = 2200.0,
+            rejectIntermediateStops = true,
+            counterOfferEnabled = true,
+        )
+        val strictEval = OfferParser.evaluate(stopOffer, strictSettings)
+        assertEquals(OfferAction.REJECT, strictEval.action)
+        assertEquals("SKIP", strictEval.decisionLabel)
+        assertEquals(null, strictEval.counterOfferAmount)
+
+        // Stage 3 multiplier when intermediate stops are allowed (5000m * 2200 * 1.25 = 13750)
+        val multiplierSettings = BotSettings(
+            maxPickupMeters = 1000,
+            ratePer1000m = 2200.0,
+            rejectIntermediateStops = false,
+            intermediateStopMultiplier = 1.25,
+            counterOfferEnabled = true,
+            counterOfferMaxMarginPercent = 25,
+        )
+        val multEval = OfferParser.evaluate(stopOffer, multiplierSettings)
+        assertEquals(13750.0, multEval.requiredFare, 0.01)
+        assertEquals(OfferAction.COUNTER_OFFER, multEval.action)
+        assertEquals(13800, multEval.counterOfferAmount)
+        assertEquals(
+            "5000m (5.0km) | Min:13750 | Of:13000 | COUNTER",
+            OfferParser.formatDebugSummary(stopOffer, multEval)
+        )
+
+        // Stage 3 service floor: Math.max(serviceFloor, minRequired)
+        val floorSettings = BotSettings(
+            maxPickupMeters = 1000,
+            ratePer1000m = 2200.0,
+            serviceFloorFare = 8000.0,
+            counterOfferEnabled = false,
+        )
+        val shortOffer = OfferParser.extractAndNormalize(listOf("300 m", "1.7 km", "$7.500"))!!
+        val shortEval = OfferParser.evaluate(shortOffer, floorSettings)
+        assertEquals(8000.0, shortEval.requiredFare, 0.01)
+        assertEquals(OfferAction.REJECT, shortEval.action)
+        assertEquals(
+            "2000m (2.0km) | Min:8000 | Of:7500 | SKIP",
+            OfferParser.formatDebugSummary(shortOffer, shortEval)
+        )
     }
 }

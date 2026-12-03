@@ -28,6 +28,9 @@ data class BotSettings(
     val activeProfile: BotProfile = BotProfile.INDRIVER,
     val maxPickupMeters: Int = 500,
     val ratePer1000m: Double = OfferParser.DEFAULT_RATE_PER_1000M,
+    val serviceFloorFare: Double = 0.0,
+    val rejectIntermediateStops: Boolean = true,
+    val intermediateStopMultiplier: Double = BotConfig.DEFAULT_INTERMEDIATE_STOP_MULTIPLIER,
     val minDelayMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
     val maxDelayMs: Long = BotConfig.MAX_RAPID_COOLDOWN_MS,
     // Coordenada (X, Y) calibrada opcional como respaldo para el botón Aceptar en pantalla detalle inDriver
@@ -74,6 +77,9 @@ object BotConfig {
     const val INDRIVER_UNAVAILABLE_LOCKOUT_MS = 30_000L
     const val DEFAULT_COUNTER_OFFER_MARGIN_PERCENT = 25
     const val MAX_COUNTER_OFFER_MARGIN_PERCENT = 90
+    const val DEFAULT_INTERMEDIATE_STOP_MULTIPLIER = 1.25
+    const val MIN_INTERMEDIATE_STOP_MULTIPLIER = 1.0
+    const val MAX_INTERMEDIATE_STOP_MULTIPLIER = 3.0
 
     private const val PREFS_NAME = "indriver_radar_bot_prefs"
     private const val KEY_TIMINGS_V3_MIGRATED = "timings_v3_migrated"
@@ -82,6 +88,9 @@ object BotConfig {
     private const val KEY_ACTIVE_PROFILE = "active_profile"
     private const val KEY_MAX_PICKUP_METERS = "max_pickup_meters"
     private const val KEY_MIN_RATE_PER_KM = "min_rate_per_km"
+    private const val KEY_SERVICE_FLOOR_FARE = "service_floor_fare"
+    private const val KEY_REJECT_INTERMEDIATE_STOPS = "reject_intermediate_stops"
+    private const val KEY_INTERMEDIATE_STOP_MULTIPLIER = "intermediate_stop_multiplier"
     private const val KEY_MIN_DELAY_MS = "min_delay_ms"
     private const val KEY_MAX_DELAY_MS = "max_delay_ms"
     private const val KEY_INDRIVER_ACCEPT_X = "indriver_accept_x"
@@ -140,11 +149,18 @@ object BotConfig {
     fun saveSettings(context: Context, settings: BotSettings) {
         val safeRatePer1000m = settings.ratePer1000m.takeIf { it.isFinite() && it > 0.0 }
             ?: OfferParser.DEFAULT_RATE_PER_1000M
+        val safeServiceFloor = settings.serviceFloorFare.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val safeStopMultiplier = settings.intermediateStopMultiplier
+            .takeIf { it.isFinite() }
+            ?.coerceIn(MIN_INTERMEDIATE_STOP_MULTIPLIER, MAX_INTERMEDIATE_STOP_MULTIPLIER)
+            ?: DEFAULT_INTERMEDIATE_STOP_MULTIPLIER
         val safeMinDelay = settings.minDelayMs.coerceAtLeast(0L)
 
         val normalized = settings.copy(
             maxPickupMeters = settings.maxPickupMeters.coerceAtLeast(0),
             ratePer1000m = safeRatePer1000m,
+            serviceFloorFare = safeServiceFloor,
+            intermediateStopMultiplier = safeStopMultiplier,
             minDelayMs = safeMinDelay,
             maxDelayMs = settings.maxDelayMs.coerceAtLeast(safeMinDelay),
             inDriverAcceptX = settings.inDriverAcceptX.coerceAtLeast(0),
@@ -175,6 +191,9 @@ object BotConfig {
             .putString(KEY_ACTIVE_PROFILE, normalized.activeProfile.storageValue)
             .putInt(KEY_MAX_PICKUP_METERS, normalized.maxPickupMeters)
             .putFloat(KEY_MIN_RATE_PER_KM, normalized.ratePer1000m.toFloat())
+            .putFloat(KEY_SERVICE_FLOOR_FARE, normalized.serviceFloorFare.toFloat())
+            .putBoolean(KEY_REJECT_INTERMEDIATE_STOPS, normalized.rejectIntermediateStops)
+            .putFloat(KEY_INTERMEDIATE_STOP_MULTIPLIER, normalized.intermediateStopMultiplier.toFloat())
             .putLong(KEY_MIN_DELAY_MS, normalized.minDelayMs)
             .putLong(KEY_MAX_DELAY_MS, normalized.maxDelayMs)
             .putInt(KEY_INDRIVER_ACCEPT_X, normalized.inDriverAcceptX)
@@ -288,6 +307,20 @@ object BotConfig {
             ratePer1000m = sp.getFloat(KEY_MIN_RATE_PER_KM, defaults.ratePer1000m.toFloat())
                 .toDouble()
                 .takeIf { it.isFinite() && it > 0.0 } ?: defaults.ratePer1000m,
+            serviceFloorFare = sp.getFloat(KEY_SERVICE_FLOOR_FARE, defaults.serviceFloorFare.toFloat())
+                .toDouble()
+                .takeIf { it.isFinite() && it >= 0.0 } ?: defaults.serviceFloorFare,
+            rejectIntermediateStops = sp.getBoolean(
+                KEY_REJECT_INTERMEDIATE_STOPS,
+                defaults.rejectIntermediateStops
+            ),
+            intermediateStopMultiplier = sp.getFloat(
+                KEY_INTERMEDIATE_STOP_MULTIPLIER,
+                defaults.intermediateStopMultiplier.toFloat()
+            ).toDouble()
+                .takeIf { it.isFinite() }
+                ?.coerceIn(MIN_INTERMEDIATE_STOP_MULTIPLIER, MAX_INTERMEDIATE_STOP_MULTIPLIER)
+                ?: defaults.intermediateStopMultiplier,
             minDelayMs = sp.getLong(KEY_MIN_DELAY_MS, defaults.minDelayMs),
             maxDelayMs = sp.getLong(KEY_MAX_DELAY_MS, defaults.maxDelayMs),
             inDriverAcceptX = sp.getInt(KEY_INDRIVER_ACCEPT_X, defaults.inDriverAcceptX),

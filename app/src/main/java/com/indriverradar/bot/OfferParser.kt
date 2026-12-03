@@ -349,21 +349,17 @@ object OfferParser {
             )
         }
 
-        val marginPct = settings.counterOfferMaxMarginPercent.coerceIn(0, 95)
-        if (settings.counterOfferEnabled && marginPct > 0 && minRequired > 0.0 && normalizedOffer.fare < minRequired) {
-            val deficitPct = ((minRequired - normalizedOffer.fare) / minRequired) * 100.0
-            if (deficitPct <= marginPct + 1e-6) {
-                val targetCounter = roundUpToHundred(minRequired)
-                return OfferEvaluation(
-                    offer = normalizedOffer,
-                    matches = false,
-                    reason = "COUNTER $$targetCounter (deficit ${String.format(Locale.US, "%.1f", deficitPct)}% <= $marginPct%)",
-                    action = OfferAction.COUNTER_OFFER,
-                    requiredFare = minRequired,
-                    counterOfferAmount = targetCounter,
-                    auditCode = "COUNTER"
-                )
-            }
+        if (settings.counterOfferEnabled && minRequired > 0.0 && normalizedOffer.fare < minRequired) {
+            val targetCounter = roundUpToHundred(minRequired)
+            return OfferEvaluation(
+                offer = normalizedOffer,
+                matches = false,
+                reason = "COUNTER $$targetCounter (ofrecida $${normalizedOffer.fare.roundToInt()} < min $${minRequired.roundToInt()})",
+                action = OfferAction.COUNTER_OFFER,
+                requiredFare = minRequired,
+                counterOfferAmount = targetCounter,
+                auditCode = "COUNTER"
+            )
         }
 
         return OfferEvaluation(

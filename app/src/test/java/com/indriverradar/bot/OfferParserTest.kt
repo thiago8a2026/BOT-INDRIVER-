@@ -98,7 +98,7 @@ class OfferParserTest {
     }
 
     @Test
-    fun `triggers counteroffer rounded up to 100 from tripKm minRequired when within margin`() {
+    fun `triggers counteroffer rounded up to 100 even when more than 25 percent below minRequired`() {
         val settings = BotSettings(
             maxPickupKm = 2.0,
             ratePer1Km = 2200.0,
@@ -118,11 +118,23 @@ class OfferParserTest {
             OfferParser.formatDebugSummary(counterCandidate, counterEval)
         )
 
-        val tooLow = OfferParser.parseFromTexts(listOf("1.7 km", "11.2 km", "$17.000"))!!
-        val lowEval = OfferParser.evaluate(tooLow, settings)
-        assertEquals(OfferAction.REJECT, lowEval.action)
-        assertEquals("SKIP_PRICE", lowEval.decisionLabel)
-        assertEquals(null, lowEval.counterOfferAmount)
+        // Incluso más de 25% por debajo de 24640 (ej. $15.000) debe intentar contraoferta por $24.700
+        val deepBelow = OfferParser.parseFromTexts(listOf("1.7 km", "11.2 km", "$15.000"))!!
+        val deepEval = OfferParser.evaluate(deepBelow, settings)
+        assertEquals(OfferAction.COUNTER_OFFER, deepEval.action)
+        assertEquals("COUNTER", deepEval.decisionLabel)
+        assertEquals(24700, deepEval.counterOfferAmount)
+        assertEquals(
+            "A->B:11.2km | Min:24640 | Of:15000 | Cnt:24700 | COUNTER",
+            OfferParser.formatDebugSummary(deepBelow, deepEval)
+        )
+
+        // Solo cuando la contraoferta está desactivada devuelve SKIP_PRICE
+        val disabledCounterSettings = settings.copy(counterOfferEnabled = false)
+        val disabledEval = OfferParser.evaluate(deepBelow, disabledCounterSettings)
+        assertEquals(OfferAction.REJECT, disabledEval.action)
+        assertEquals("SKIP_PRICE", disabledEval.decisionLabel)
+        assertEquals(null, disabledEval.counterOfferAmount)
 
         assertEquals(8800, OfferParser.roundUpToHundred(8800.0))
         assertEquals(24700, OfferParser.roundUpToHundred(24640.0))
@@ -207,10 +219,13 @@ class OfferParserTest {
     }
 
     @Test
-    fun `rejects 1_7 km plus 11_0 km for COL 12200 and merges split card children`() {
-        val settings = BotSettings(
+    fun `never accepts 1_7 km plus 11_0 km for COL 12200 and merges split card children`() {
+        val noCounterSettings = BotSettings(
             maxPickupKm = 2.0,
             ratePer1Km = 2200.0,
+            counterOfferEnabled = false,
+        )
+        val counterSettings = noCounterSettings.copy(
             counterOfferEnabled = true,
             counterOfferMaxMarginPercent = 25,
         )
@@ -220,11 +235,18 @@ class OfferParserTest {
         assertEquals(11.0, offer.tripKm, 0.001)
         assertEquals(12200.0, offer.fare, 0.01)
 
-        val eval = OfferParser.evaluate(offer, settings)
-        assertEquals(24200.0, eval.requiredFare, 0.01)
-        assertFalse(eval.matches)
-        assertEquals(OfferAction.REJECT, eval.action)
-        assertEquals("SKIP_PRICE", eval.decisionLabel)
+        val rejectedEval = OfferParser.evaluate(offer, noCounterSettings)
+        assertEquals(24200.0, rejectedEval.requiredFare, 0.01)
+        assertFalse(rejectedEval.matches)
+        assertEquals(OfferAction.REJECT, rejectedEval.action)
+        assertEquals("SKIP_PRICE", rejectedEval.decisionLabel)
+
+        val counterEval = OfferParser.evaluate(offer, counterSettings)
+        assertEquals(24200.0, counterEval.requiredFare, 0.01)
+        assertFalse(counterEval.matches)
+        assertEquals(OfferAction.COUNTER_OFFER, counterEval.action)
+        assertEquals(24200, counterEval.counterOfferAmount)
+        assertEquals("COUNTER", counterEval.decisionLabel)
 
         val splitCardRoot = OfferNodeSnapshot(
             nodeId = 1,
@@ -235,15 +257,16 @@ class OfferParserTest {
                 OfferNodeSnapshot(nodeId = 3, texts = listOf("11.0 km", "Aceptar por COL$ 12.200")),
             )
         )
-        val extracted = OfferParser.extractCardsFromSnapshot(splitCardRoot, settings)
+        val extracted = OfferParser.extractCardsFromSnapshot(splitCardRoot, counterSettings)
         assertEquals(1, extracted.size)
         assertEquals(11.0, extracted[0].offer.tripKm, 0.001)
         assertEquals(24200.0, extracted[0].evaluation.requiredFare, 0.01)
-        assertEquals(OfferAction.REJECT, extracted[0].evaluation.action)
+        assertEquals(OfferAction.COUNTER_OFFER, extracted[0].evaluation.action)
+        assertEquals(24200, extracted[0].evaluation.counterOfferAmount)
         assertEquals(null, OfferParser.selectBestCard(extracted))
-        assertEquals(null, OfferParser.selectBestCounterOfferCard(extracted))
+        assertNotNull(OfferParser.selectBestCounterOfferCard(extracted))
         assertEquals(
-            "A->B:11.0km | Min:24200 | Of:12200 | Cnt:0 | SKIP_PRICE",
+            "A->B:11.0km | Min:24200 | Of:12200 | Cnt:24200 | COUNTER",
             OfferParser.formatDebugSummary(extracted[0].offer, extracted[0].evaluation)
         )
     }

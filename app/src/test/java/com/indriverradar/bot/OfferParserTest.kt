@@ -23,7 +23,7 @@ class OfferParserTest {
         assertEquals(3.5, low3_5km.tripKm, 0.001)
         assertEquals(7700.0, OfferParser.evaluate(low3_5km, settings).requiredFare, 0.01)
         assertEquals(OfferAction.REJECT, OfferParser.evaluate(low3_5km, settings).action)
-        assertEquals("SKIP", OfferParser.evaluate(low3_5km, settings).decisionLabel)
+        assertEquals("SKIP_PRICE", OfferParser.evaluate(low3_5km, settings).decisionLabel)
         assertTrue(OfferParser.evaluate(exact3_5km, settings).matches)
         assertEquals("ACCEPT", OfferParser.evaluate(exact3_5km, settings).decisionLabel)
 
@@ -36,13 +36,13 @@ class OfferParserTest {
         assertEquals(OfferAction.REJECT, OfferParser.evaluate(low11_2km, settings).action)
         assertEquals(OfferAction.ACCEPT, OfferParser.evaluate(valid11_2km, settings).action)
         assertEquals(
-            "A->B:11.2km | Min:24640 | Of:24640 | ACCEPT",
+            "Rec:1.7km | A->B:11.2km | Min:24640 | Of:24640 | ACCEPT",
             OfferParser.formatDebugSummary(valid11_2km, OfferParser.evaluate(valid11_2km, settings))
         )
     }
 
     @Test
-    fun `rejects offer exceeding maxPickupKm without counteroffer`() {
+    fun `rejects offer exceeding maxPickupKm with SKIP_PICKUP without counteroffer`() {
         val settings = BotSettings(
             maxPickupKm = 0.5,
             ratePer1Km = 2200.0,
@@ -55,12 +55,12 @@ class OfferParserTest {
         val farEval = OfferParser.evaluate(farPickup, settings)
         assertFalse(farEval.matches)
         assertEquals(OfferAction.REJECT, farEval.action)
-        assertEquals("SKIP", farEval.decisionLabel)
+        assertEquals("SKIP_PICKUP", farEval.decisionLabel)
         assertEquals(null, farEval.counterOfferAmount)
     }
 
     @Test
-    fun `general list rule filters pickup-only cards by maxPickupKm and returns OPEN_PREVIEW without direct accept`() {
+    fun `general list rule filters pickup-only cards by maxPickupKm and preserves fingerprint`() {
         val settings = BotSettings(
             maxPickupKm = 1.5,
             ratePer1Km = 2200.0,
@@ -72,22 +72,33 @@ class OfferParserTest {
         assertEquals(3.6, farPreview.pickupKm, 0.001)
         val farEval = OfferParser.evaluate(farPreview, settings)
         assertEquals(OfferAction.REJECT, farEval.action)
+        assertEquals("SKIP_PICKUP", farEval.decisionLabel)
         assertFalse(farEval.matches)
+        assertEquals(
+            "Rec:3.6km | A->B:0.0km | Min:0 | Of:14000 | SKIP_PICKUP",
+            OfferParser.formatDebugSummary(farPreview, farEval)
+        )
 
-        val nearPreview = OfferParser.parseFromTexts(listOf("~1,2 km", "COL$ 14.000"))!!
+        val nearTexts = listOf("~1,2 km", "Calle 45 #12-30", "Juan", "COL$ 14.000")
+        val nearPreview = OfferParser.parseFromTexts(nearTexts)!!
         assertTrue(nearPreview.isPickupOnlyPreview)
         assertEquals(1.2, nearPreview.pickupKm, 0.001)
         val nearEval = OfferParser.evaluate(nearPreview, settings)
         assertEquals(OfferAction.OPEN_PREVIEW, nearEval.action)
         assertEquals("OPEN", nearEval.decisionLabel)
         assertFalse(nearEval.matches)
-        assertEquals("Rec:1.2km | Of:14000 | OPEN", OfferParser.formatDebugSummary(nearPreview, nearEval))
+        assertEquals(
+            "Rec:1.2km | A->B:0.0km | Min:0 | Of:14000 | OPEN",
+            OfferParser.formatDebugSummary(nearPreview, nearEval)
+        )
+        assertEquals(
+            "1200_14000_calle 45 #12-30|juan",
+            OfferParser.buildCardFingerprint(nearPreview, nearTexts)
+        )
     }
 
     @Test
     fun `triggers counteroffer rounded up to 100 from tripKm minRequired when within margin`() {
-        // Trayecto A->B = 11.2 km -> minRequired = 11.2 * 2200 = 24640 -> ceil(24640/100)*100 = 24700
-        // Margen 25%: 24640 * 0.75 = 18480
         val settings = BotSettings(
             maxPickupKm = 2.0,
             ratePer1Km = 2200.0,
@@ -103,14 +114,14 @@ class OfferParserTest {
         assertEquals("COUNTER", counterEval.decisionLabel)
         assertEquals(24700, counterEval.counterOfferAmount)
         assertEquals(
-            "A->B:11.2km | Min:24640 | Of:20000 | COUNTER",
+            "Rec:1.7km | A->B:11.2km | Min:24640 | Of:20000 | COUNTER",
             OfferParser.formatDebugSummary(counterCandidate, counterEval)
         )
 
         val tooLow = OfferParser.parseFromTexts(listOf("1.7 km", "11.2 km", "$17.000"))!!
         val lowEval = OfferParser.evaluate(tooLow, settings)
         assertEquals(OfferAction.REJECT, lowEval.action)
-        assertEquals("SKIP", lowEval.decisionLabel)
+        assertEquals("SKIP_PRICE", lowEval.decisionLabel)
         assertEquals(null, lowEval.counterOfferAmount)
 
         assertEquals(8800, OfferParser.roundUpToHundred(8800.0))
@@ -185,6 +196,7 @@ class OfferParserTest {
         val cards = OfferParser.extractCardsFromSnapshot(recyclerRoot, settings)
         assertEquals(3, cards.size)
         assertEquals(OfferAction.REJECT, cards[0].evaluation.action)
+        assertEquals("SKIP_PICKUP", cards[0].evaluation.decisionLabel)
         assertEquals(OfferAction.ACCEPT, cards[1].evaluation.action)
         assertEquals(OfferAction.ACCEPT, cards[2].evaluation.action)
 
@@ -203,7 +215,6 @@ class OfferParserTest {
             counterOfferMaxMarginPercent = 25,
         )
 
-        // 11.0 km trayecto * 2200 = 24200 -> COL$ 12.200 debe rechazarse (SKIP)
         val offer = OfferParser.parseFromTexts(listOf("1.7 km", "11.0 km", "COL$ 12.200"))!!
         assertEquals(1.7, offer.pickupKm, 0.001)
         assertEquals(11.0, offer.tripKm, 0.001)
@@ -213,7 +224,7 @@ class OfferParserTest {
         assertEquals(24200.0, eval.requiredFare, 0.01)
         assertFalse(eval.matches)
         assertEquals(OfferAction.REJECT, eval.action)
-        assertEquals("SKIP", eval.decisionLabel)
+        assertEquals("SKIP_PRICE", eval.decisionLabel)
 
         val splitCardRoot = OfferNodeSnapshot(
             nodeId = 1,
@@ -232,13 +243,13 @@ class OfferParserTest {
         assertEquals(null, OfferParser.selectBestCard(extracted))
         assertEquals(null, OfferParser.selectBestCounterOfferCard(extracted))
         assertEquals(
-            "A->B:11.0km | Min:24200 | Of:12200 | SKIP",
+            "Rec:1.7km | A->B:11.0km | Min:24200 | Of:12200 | SKIP_PRICE",
             OfferParser.formatDebugSummary(extracted[0].offer, extracted[0].evaluation)
         )
     }
 
     @Test
-    fun `handles intermediate stops and optional service floor based on tripKm`() {
+    fun `handles intermediate stops as SKIP_STOP and optional service floor based on tripKm`() {
         val stopOffer = OfferParser.extractAndNormalize(
             listOf("500 m", "4,5 km", "1 parada intermedia", "COL$ 11.500")
         )!!
@@ -254,10 +265,9 @@ class OfferParserTest {
         )
         val strictEval = OfferParser.evaluate(stopOffer, strictSettings)
         assertEquals(OfferAction.REJECT, strictEval.action)
-        assertEquals("SKIP", strictEval.decisionLabel)
+        assertEquals("SKIP_STOP", strictEval.decisionLabel)
         assertEquals(null, strictEval.counterOfferAmount)
 
-        // 4.5 km * 2200 * 1.25 = 12375 -> counter 12400
         val multiplierSettings = BotSettings(
             maxPickupKm = 1.0,
             ratePer1Km = 2200.0,
@@ -271,7 +281,7 @@ class OfferParserTest {
         assertEquals(OfferAction.COUNTER_OFFER, multEval.action)
         assertEquals(12400, multEval.counterOfferAmount)
         assertEquals(
-            "A->B:4.5km | Min:12375 | Of:11500 | COUNTER",
+            "Rec:0.5km | A->B:4.5km | Min:12375 | Of:11500 | COUNTER",
             OfferParser.formatDebugSummary(stopOffer, multEval)
         )
 
@@ -285,9 +295,11 @@ class OfferParserTest {
         val shortEval = OfferParser.evaluate(shortOffer, floorSettings)
         assertEquals(8000.0, shortEval.requiredFare, 0.01)
         assertEquals(OfferAction.REJECT, shortEval.action)
+        assertEquals("SKIP_PRICE", shortEval.decisionLabel)
         assertEquals(
-            "A->B:1.7km | Min:8000 | Of:7500 | SKIP",
+            "Rec:0.3km | A->B:1.7km | Min:8000 | Of:7500 | SKIP_PRICE",
             OfferParser.formatDebugSummary(shortOffer, shortEval)
         )
     }
 }
+

@@ -59,12 +59,13 @@ data class OfferEvaluation(
     val action: OfferAction = if (matches) OfferAction.ACCEPT else OfferAction.REJECT,
     val requiredFare: Double = 0.0,
     val counterOfferAmount: Int? = null,
+    val auditCode: String = action.auditLabel,
 ) {
     val minRequired: Double
         get() = requiredFare
 
     val decisionLabel: String
-        get() = action.auditLabel
+        get() = auditCode
 }
 
 /**
@@ -79,12 +80,13 @@ data class OfferNodeSnapshot(
 )
 
 /**
- * Tarjeta válida detectada en la sábana junto con su evaluación.
+ * Tarjeta válida detectada en la sábana junto con su evaluación y huella temporal.
  */
 data class ScannedOfferCard(
     val nodeId: Int,
     val offer: ParsedOffer,
     val evaluation: OfferEvaluation,
+    val cardKey: String = "",
 )
 
 /**
@@ -232,22 +234,29 @@ object OfferParser {
      * ETAPA 2: Filtros iniciales en kilómetros antes de abrir tarjeta o evaluar rentabilidad.
      */
     fun applyInitialFilters(offer: ParsedOffer, settings: BotSettings): String? {
+        return evaluateInitialRejection(offer, settings)?.second
+    }
+
+    private fun evaluateInitialRejection(offer: ParsedOffer, settings: BotSettings): Pair<String, String>? {
         if (!settings.maxPickupKm.isFinite() ||
             settings.maxPickupKm < 0.0 ||
             !settings.ratePer1Km.isFinite() ||
             settings.ratePer1Km <= 0.0 ||
-            !offer.fare.isFinite() ||
-            (!offer.isPickupOnlyPreview && offer.tripKm <= 0.0)
+            !offer.fare.isFinite()
         ) {
-            return "Parámetros inválidos"
+            return "SKIP" to "Parámetros inválidos"
+        }
+
+        if (!offer.isPickupOnlyPreview && offer.tripKm <= 0.0) {
+            return "SIN_AB" to "Sin distancia A->B"
         }
 
         if (offer.pickupKm > settings.maxPickupKm + 1e-6) {
-            return "Recogida ${formatKm(offer.pickupKm)}km > máx ${formatKm(settings.maxPickupKm)}km"
+            return "SKIP_PICKUP" to "Recogida ${formatKm(offer.pickupKm)}km > máx ${formatKm(settings.maxPickupKm)}km"
         }
 
         if (offer.hasIntermediateStop && settings.rejectIntermediateStops) {
-            return "Parada intermedia detectada (A→B)"
+            return "SKIP_STOP" to "Parada intermedia detectada (A→B)"
         }
 
         return null
@@ -311,7 +320,8 @@ object OfferParser {
                 reason = "OPEN • Recogida ${formatKm(offer.pickupKm)}km <= ${formatKm(settings.maxPickupKm)}km (abrir para leer trayecto)",
                 action = OfferAction.OPEN_PREVIEW,
                 requiredFare = 0.0,
-                counterOfferAmount = null
+                counterOfferAmount = null,
+                auditCode = "OPEN"
             )
         }
 
@@ -334,7 +344,8 @@ object OfferParser {
                 reason = "ACCEPT • A->B ${formatKm(normalizedOffer.tripKm)}km, $${normalizedOffer.fare.roundToInt()} >= $${minRequired.roundToInt()}",
                 action = OfferAction.ACCEPT,
                 requiredFare = minRequired,
-                counterOfferAmount = null
+                counterOfferAmount = null,
+                auditCode = "ACCEPT"
             )
         }
 
@@ -349,7 +360,8 @@ object OfferParser {
                     reason = "COUNTER $$targetCounter (ofrecida $${normalizedOffer.fare.roundToInt()} < min $${minRequired.roundToInt()})",
                     action = OfferAction.COUNTER_OFFER,
                     requiredFare = minRequired,
-                    counterOfferAmount = targetCounter
+                    counterOfferAmount = targetCounter,
+                    auditCode = "COUNTER"
                 )
             }
         }
@@ -357,10 +369,11 @@ object OfferParser {
         return OfferEvaluation(
             offer = normalizedOffer,
             matches = false,
-            reason = "SKIP • $${normalizedOffer.fare.roundToInt()} < min $${minRequired.roundToInt()} (A->B ${formatKm(normalizedOffer.tripKm)}km)",
+            reason = "SKIP_PRICE • $${normalizedOffer.fare.roundToInt()} < min $${minRequired.roundToInt()} (A->B ${formatKm(normalizedOffer.tripKm)}km)",
             action = OfferAction.REJECT,
             requiredFare = minRequired,
-            counterOfferAmount = null
+            counterOfferAmount = null,
+            auditCode = "SKIP_PRICE"
         )
     }
 
@@ -385,7 +398,7 @@ object OfferParser {
             },
         )
 
-        val filterRejection = applyInitialFilters(normalizedOffer, settings)
+        val rejection = evaluateInitialRejection(normalizedOffer, settings)
         val profitability = if (settings.ratePer1Km.isFinite() && settings.ratePer1Km > 0.0) {
             calculateProfitability(normalizedOffer, settings)
         } else {
@@ -397,14 +410,15 @@ object OfferParser {
             )
         }
 
-        if (filterRejection != null) {
+        if (rejection != null) {
             return OfferEvaluation(
                 offer = normalizedOffer,
                 matches = false,
-                reason = filterRejection,
+                reason = rejection.second,
                 action = OfferAction.REJECT,
-                requiredFare = profitability.minRequired,
-                counterOfferAmount = null
+                requiredFare = if (rejection.first == "SKIP_PICKUP" || rejection.first == "SIN_AB") 0.0 else profitability.minRequired,
+                counterOfferAmount = null,
+                auditCode = rejection.first
             )
         }
 
@@ -412,15 +426,12 @@ object OfferParser {
     }
 
     /**
-     * Formato de depuración en vivo:
-     * - Lista (solo recogida): `Rec:0.8km | Of:12200 | OPEN`
-     * - Completa / Abierta: `A->B:{tripKm}km | Min:{Math.round(minRequired)} | Of:{offer} | {action}`
+     * Formato de diagnóstico unificado en vivo:
+     * `Rec:{pickupKm}km | A->B:{tripKm}km | Min:{Math.round(minRequired)} | Of:{offer} | {action}`
      */
     fun formatDebugSummary(offer: ParsedOffer, evaluation: OfferEvaluation): String {
-        if (evaluation.action == OfferAction.OPEN_PREVIEW) {
-            return "Rec:${formatKm(offer.pickupKm)}km | Of:${offer.fare.roundToInt()} | ${evaluation.decisionLabel}"
-        }
-        return "A->B:${formatKm(offer.tripKm)}km | Min:${evaluation.requiredFare.roundToInt()} | Of:${offer.fare.roundToInt()} | ${evaluation.decisionLabel}"
+        val tripDisplay = if (offer.isPickupOnlyPreview) 0.0 else offer.tripKm
+        return "Rec:${formatKm(offer.pickupKm)}km | A->B:${formatKm(tripDisplay)}km | Min:${evaluation.requiredFare.roundToInt()} | Of:${offer.fare.roundToInt()} | ${evaluation.decisionLabel}"
     }
 
     /**
@@ -456,7 +467,14 @@ object OfferParser {
                 !parentOffer.isPickupOnlyPreview
             if (splitSingleCard) {
                 val evaluation = evaluate(parentOffer!!, settings)
-                return listOf(ScannedOfferCard(nodeId = root.nodeId, offer = parentOffer, evaluation = evaluation))
+                return listOf(
+                    ScannedOfferCard(
+                        nodeId = root.nodeId,
+                        offer = parentOffer,
+                        evaluation = evaluation,
+                        cardKey = buildCardFingerprint(parentOffer, subtreeTexts)
+                    )
+                )
             }
             return childCards
         }
@@ -468,15 +486,56 @@ object OfferParser {
                     (parentOffer.hasIntermediateStop && !singleChild.offer.hasIntermediateStop))
             ) {
                 val evaluation = evaluate(parentOffer, settings)
-                return listOf(ScannedOfferCard(nodeId = root.nodeId, offer = parentOffer, evaluation = evaluation))
+                return listOf(
+                    ScannedOfferCard(
+                        nodeId = root.nodeId,
+                        offer = parentOffer,
+                        evaluation = evaluation,
+                        cardKey = buildCardFingerprint(parentOffer, subtreeTexts)
+                    )
+                )
             }
             return childCards
         }
 
         val offer = parentOffer ?: return emptyList()
         val evaluation = evaluate(offer, settings)
-        return listOf(ScannedOfferCard(nodeId = root.nodeId, offer = offer, evaluation = evaluation))
+        return listOf(
+            ScannedOfferCard(
+                nodeId = root.nodeId,
+                offer = offer,
+                evaluation = evaluation,
+                cardKey = buildCardFingerprint(offer, subtreeTexts)
+            )
+        )
     }
+
+    /**
+     * Genera un identificador temporal estable de la tarjeta (recogida + oferta + texto descriptivo)
+     * para evitar reabrir de inmediato solicitudes recién descartadas.
+     */
+    fun buildCardFingerprint(offer: ParsedOffer, rawTexts: List<String>): String {
+        val descriptors = rawTexts.asSequence()
+            .map { it.trim() }
+            .filter { text ->
+                text.isNotEmpty() &&
+                    !distanceRegex.containsMatchIn(text) &&
+                    !currencyFareRegex.containsMatchIn(text) &&
+                    !plainNumberRegex.matches(text) &&
+                    !timePattern.containsMatchIn(text) &&
+                    !text.equals("aceptar", ignoreCase = true) &&
+                    !text.equals("cerrar", ignoreCase = true) &&
+                    !text.contains("ofrece tu tarifa", ignoreCase = true)
+            }
+            .map { it.lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ") }
+            .distinct()
+            .take(3)
+            .joinToString("|")
+            .take(80)
+        return "${offer.pickupMeters}_${offer.fare.roundToInt()}_$descriptors"
+    }
+
+    fun formatKmPublic(km: Double): String = formatKm(km)
 
     /**
      * Extrae únicamente la tarifa visible en una lista de textos (para validación cruzada en detalle).

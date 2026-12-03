@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -80,6 +81,20 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var inDriverUnavailableLockUntilMs: Long = 0L
+
+    // Pausa de estabilización (~350 ms) y memoria temporal de tarjetas descartadas
+    @Volatile
+    private var inDriverStabilizeUntilMs: Long = 0L
+
+    private var inDriverStabilizeJob: Job? = null
+
+    @Volatile
+    private var openedCardKey: String? = null
+
+    @Volatile
+    private var openedCardAtMs: Long = 0L
+
+    private val discardedInDriverCards = ConcurrentHashMap<String, Long>()
 
     // Estado de contraoferta automática (ícono lápiz -> Ofrece tu tarifa)
     @Volatile
@@ -181,6 +196,20 @@ class InDriverAccessibilityService : AccessibilityService() {
     }
 
     private fun handleInDriverEvent(event: AccessibilityEvent, settings: BotSettings) {
+        val isWindowStateChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val eventPackage = event.packageName?.toString()
+        processCurrentInDriverWindow(
+            settings = settings,
+            isWindowStateChange = isWindowStateChange,
+            eventPackage = eventPackage
+        )
+    }
+
+    private fun processCurrentInDriverWindow(
+        settings: BotSettings,
+        isWindowStateChange: Boolean,
+        eventPackage: String? = null,
+    ) {
         if (!settings.maxPickupKm.isFinite() ||
             settings.maxPickupKm < 0.0 ||
             !settings.ratePer1Km.isFinite() ||
@@ -192,15 +221,15 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
         if (now < inDriverUnavailableLockUntilMs) return
+        if (now < inDriverStabilizeUntilMs) return
 
-        val isWindowStateChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         val isStep2Armed = now < armedInDriverDetailUntilMs
         if (!isWindowStateChange && !isStep2Armed && (now - lastReadTimestampMs) < READ_COOLDOWN_MS) {
             return
         }
 
         val root = rootInActiveWindow ?: return
-        val activePackage = (event.packageName ?: root.packageName)?.toString() ?: return
+        val activePackage = (eventPackage ?: root.packageName?.toString()) ?: return
         if (activePackage !in TARGET_PACKAGES) return
 
         lastReadTimestampMs = now
@@ -272,9 +301,10 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
         }
 
-        // PANTALLA DETALLE (Paso 2): siempre pasa por ejecución única verificada
+        // FILTRO 2 — TARJETA ABIERTA (solo trayecto A -> B)
         val isDetailCandidate = cards.size <= 1 && (
             scanMeta.acceptButtonNode != null ||
+                scanMeta.closeButtonNode != null ||
                 scanMeta.pencilButtonNode != null ||
                 scanMeta.closeButtonBounds != null ||
                 scanMeta.quickOfferChips.isNotEmpty() ||
@@ -285,9 +315,38 @@ class InDriverAccessibilityService : AccessibilityService() {
         if (isDetailCandidate) {
             val detailOffer = cards.firstOrNull()?.offer ?: OfferParser.extractAndNormalize(allTexts)
             val candidateOffer = detailOffer ?: if (isStep2Armed) armedInDriverOffer else null
-            if (candidateOffer == null) {
-                armedInDriverDetailUntilMs = 0L
-                armedInDriverOffer = null
+
+            // Si no cargó tripKm (A->B <= 0 o solo 1 distancia visible), marca SIN_AB, pulsa "Cerrar" y espera ~350 ms
+            if (candidateOffer == null || candidateOffer.isPickupOnlyPreview || candidateOffer.tripKm <= 0.0) {
+                val hasDetailControls = scanMeta.acceptButtonNode != null ||
+                    scanMeta.closeButtonNode != null ||
+                    scanMeta.quickOfferChips.isNotEmpty() ||
+                    scanMeta.pencilButtonNode != null
+                if (!hasDetailControls && isStep2Armed && openedCardAtMs > 0L &&
+                    (now - openedCardAtMs) < (CARD_STABILIZE_DELAY_MS + SIN_AB_LOAD_GRACE_MS)
+                ) {
+                    scheduleStabilizedRescan(SIN_AB_LOAD_GRACE_MS)
+                    return
+                }
+                if (hasDetailControls && openedCardAtMs > 0L &&
+                    (now - openedCardAtMs) < (CARD_STABILIZE_DELAY_MS + SIN_AB_LOAD_GRACE_MS) &&
+                    candidateOffer != null && candidateOffer.isPickupOnlyPreview
+                ) {
+                    scheduleStabilizedRescan(SIN_AB_LOAD_GRACE_MS)
+                    return
+                }
+                val pickupStr = candidateOffer?.pickupKm?.let { OfferParser.formatKmPublic(it) } ?: "0.0"
+                val fareInt = candidateOffer?.fare?.roundToInt()
+                    ?: (OfferParser.extractFareFromTexts(allTexts)?.roundToInt() ?: 0)
+                val sinAbLine = "Rec:${pickupStr}km | A->B:0.0km | Min:0 | Of:$fareInt | SIN_AB"
+                closeDetailCardAndStabilize(
+                    now = now,
+                    reasonLine = sinAbLine,
+                    scanMeta = scanMeta,
+                    detailOffer = candidateOffer,
+                    liveTexts = allTexts,
+                    tapDurationMs = tapDurationMs
+                )
                 return
             }
 
@@ -311,7 +370,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        // SÁBANA (Paso 1): selecciona la mejor tarjeta por $/km y la envía al ejecutor único
+        // FILTRO 1 — EN LA SÁBANA ("Solicitudes de viaje", sin abrir tarjeta si recogida supera recogidaMaximaKm o ya fue descartada)
         if (cards.isEmpty()) return
 
         if (screenHash == lastScreenHash &&
@@ -321,18 +380,22 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
         lastScreenHash = screenHash
 
-        val bestCard = OfferParser.selectBestCard(cards)
+        val discardedKeys = pruneAndGetActiveDiscardedKeys(now)
+        val eligibleCards = cards.filterNot { it.cardKey.isNotEmpty() && it.cardKey in discardedKeys }
+        if (eligibleCards.isEmpty()) return
+
+        val bestCard = OfferParser.selectBestCard(eligibleCards)
         val bestCounterCard = if (bestCard == null && settings.counterOfferEnabled) {
-            OfferParser.selectBestCounterOfferCard(cards)
+            OfferParser.selectBestCounterOfferCard(eligibleCards)
         } else {
             null
         }
         val bestPreviewCard = if (bestCard == null && bestCounterCard == null) {
-            OfferParser.selectBestPreviewCard(cards)
+            OfferParser.selectBestPreviewCard(eligibleCards)
         } else {
             null
         }
-        val selectedCard = bestCard ?: bestCounterCard ?: bestPreviewCard ?: cards.maxByOrNull { it.offer.ratePerKm } ?: return
+        val selectedCard = bestCard ?: bestCounterCard ?: bestPreviewCard ?: eligibleCards.maxByOrNull { it.offer.ratePerKm } ?: return
         val cardNode = nodeMap[selectedCard.nodeId]
 
         if (selectedCard.evaluation.action == OfferAction.REJECT) {
@@ -362,6 +425,8 @@ class InDriverAccessibilityService : AccessibilityService() {
             ) {
                 return
             }
+            openedCardKey = selectedCard.cardKey
+            openedCardAtMs = now
             executeInDriverDecision(
                 offer = selectedCard.offer,
                 settings = settings,
@@ -390,6 +455,10 @@ class InDriverAccessibilityService : AccessibilityService() {
                 (now - lastProcessedTimestampMs) < DUPLICATE_COOLDOWN_MS
             ) {
                 return
+            }
+            if (!useInlineCounter) {
+                openedCardKey = selectedCard.cardKey
+                openedCardAtMs = now
             }
             executeInDriverDecision(
                 offer = selectedCard.offer,
@@ -441,6 +510,8 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
+        openedCardKey = selectedCard.cardKey
+        openedCardAtMs = now
         executeInDriverDecision(
             offer = selectedCard.offer,
             settings = settings,
@@ -461,6 +532,10 @@ class InDriverAccessibilityService : AccessibilityService() {
         inDriverUnavailableLockUntilMs = now + BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS
         armedInDriverDetailUntilMs = 0L
         armedInDriverOffer = null
+        inDriverStabilizeUntilMs = 0L
+        inDriverStabilizeJob?.cancel()
+        openedCardKey = null
+        openedCardAtMs = 0L
         clearPendingCounterOffer()
         pendingClickJob?.cancel()
         reportAsync {
@@ -469,6 +544,88 @@ class InDriverAccessibilityService : AccessibilityService() {
             )
             Log.w(TAG, "Estado NO DISPONIBLE en inDriver. Bloqueo ${BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS}ms")
         }
+    }
+
+    private fun pruneAndGetActiveDiscardedKeys(now: Long): Set<String> {
+        val active = HashSet<String>()
+        val it = discardedInDriverCards.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            if (entry.value <= now) {
+                it.remove()
+            } else {
+                active.add(entry.key)
+            }
+        }
+        return active
+    }
+
+    private fun markCurrentOpenedCardDiscarded(
+        now: Long,
+        detailOffer: ParsedOffer?,
+        liveTexts: List<String>,
+    ) {
+        val expiry = now + DISCARDED_CARD_TTL_MS
+        openedCardKey?.takeIf { it.isNotEmpty() }?.let { key ->
+            discardedInDriverCards[key] = expiry
+        }
+        if (detailOffer != null) {
+            val detailKey = OfferParser.buildCardFingerprint(detailOffer, liveTexts)
+            if (detailKey.isNotEmpty()) {
+                discardedInDriverCards[detailKey] = expiry
+            }
+        }
+    }
+
+    private fun scheduleStabilizedRescan(delayMs: Long) {
+        inDriverStabilizeJob?.cancel()
+        inDriverStabilizeJob = serviceScope.launch {
+            delay(delayMs)
+            if (!serviceActive || !LicenseSessionGuard.isOperationAuthorized()) return@launch
+            val settings = BotConfig.getSettings(this@InDriverAccessibilityService)
+            if (!settings.botEnabled || settings.activeProfile != BotProfile.INDRIVER) return@launch
+            processCurrentInDriverWindow(settings = settings, isWindowStateChange = false)
+        }
+    }
+
+    private fun closeDetailCardAndStabilize(
+        now: Long,
+        reasonLine: String,
+        scanMeta: InDriverTreeScanMeta,
+        detailOffer: ParsedOffer?,
+        liveTexts: List<String>,
+        tapDurationMs: Long,
+    ) {
+        markCurrentOpenedCardDiscarded(now, detailOffer, liveTexts)
+        armedInDriverDetailUntilMs = 0L
+        armedInDriverOffer = null
+        openedCardKey = null
+        openedCardAtMs = 0L
+        clearPendingCounterOffer()
+
+        Log.i(TAG, reasonLine)
+        showLiveEvalToastIfDue(
+            now = now,
+            screenHash = liveTexts.hashCode(),
+            debugLine = reasonLine,
+            force = true
+        )
+        reportAsync {
+            BotConfig.updateLastOfferSummary(reasonLine)
+        }
+
+        val closeNode = scanMeta.closeButtonNode
+        val closed = if (closeNode != null) {
+            clickNodeOrBounds(closeNode, tapDurationMs)
+        } else {
+            false
+        }
+        if (!closed) {
+            runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+        }
+
+        inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_STABILIZE_DELAY_MS
+        scheduleStabilizedRescan(CARD_STABILIZE_DELAY_MS)
     }
 
     /**
@@ -532,6 +689,19 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         when (evaluation.action) {
             OfferAction.REJECT -> {
+                if (step1CardNode == null &&
+                    (scanMeta.closeButtonNode != null || scanMeta.acceptButtonNode != null || scanMeta.quickOfferChips.isNotEmpty())
+                ) {
+                    closeDetailCardAndStabilize(
+                        now = now,
+                        reasonLine = debugLine,
+                        scanMeta = scanMeta,
+                        detailOffer = verifiedOffer,
+                        liveTexts = liveScreenTexts,
+                        tapDurationMs = tapDurationMs
+                    )
+                    return false
+                }
                 armedInDriverDetailUntilMs = 0L
                 armedInDriverOffer = null
                 showLiveEvalToastIfDue(
@@ -567,8 +737,12 @@ class InDriverAccessibilityService : AccessibilityService() {
                 }
                 if (!clickNodeOrBounds(step1CardNode, tapDurationMs)) {
                     armedInDriverDetailUntilMs = 0L
+                    openedCardKey = null
+                    openedCardAtMs = 0L
                     return false
                 }
+                inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_STABILIZE_DELAY_MS
+                scheduleStabilizedRescan(CARD_STABILIZE_DELAY_MS)
                 return true
             }
 
@@ -615,6 +789,8 @@ class InDriverAccessibilityService : AccessibilityService() {
 
                 if (tapCardInstead) {
                     clickNodeOrBounds(step1CardNode!!, tapDurationMs)
+                    inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_STABILIZE_DELAY_MS
+                    scheduleStabilizedRescan(CARD_STABILIZE_DELAY_MS)
                     reportAsync {
                         BotConfig.updateLastOfferSummary("COUNTER $$counterAmount (abriendo tarjeta) • $debugLine")
                     }
@@ -1037,6 +1213,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                     )
                     if (isClose && meta.closeButtonBounds == null) {
                         meta.closeButtonBounds = rect
+                        meta.closeButtonNode = node
                     }
                     if (isArrow && meta.quickOfferArrowNode == null) {
                         meta.quickOfferArrowNode = item
@@ -1731,6 +1908,7 @@ class InDriverAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         serviceActive = false
         activeInstance = null
+        inDriverStabilizeJob?.cancel()
         pendingClickJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -1748,6 +1926,7 @@ class InDriverAccessibilityService : AccessibilityService() {
     private class InDriverTreeScanMeta(
         var acceptButtonNode: AccessibilityNodeInfo? = null,
         var pencilButtonNode: AccessibilityNodeInfo? = null,
+        var closeButtonNode: AccessibilityNodeInfo? = null,
         var counterInputNode: AccessibilityNodeInfo? = null,
         var counterSubmitNode: AccessibilityNodeInfo? = null,
         var closeButtonBounds: Rect? = null,
@@ -1765,6 +1944,9 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val EVAL_TOAST_COOLDOWN_MS = 2500L
         private const val INDRIVER_CARD_TAP_COOLDOWN_MS = 250L
         private const val INDRIVER_STEP2_WINDOW_MS = 3500L
+        private const val CARD_STABILIZE_DELAY_MS = 350L
+        private const val SIN_AB_LOAD_GRACE_MS = 300L
+        private const val DISCARDED_CARD_TTL_MS = 15_000L
         private const val COUNTER_OFFER_WINDOW_MS = 6000L
         private const val COUNTER_DUPLICATE_COOLDOWN_MS = 5000L
         private const val MAX_PENCIL_REVEAL_SWIPES = 3

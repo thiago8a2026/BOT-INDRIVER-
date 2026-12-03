@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -23,8 +24,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -35,11 +40,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.util.EnumMap
 import kotlin.math.abs
 
 /**
  * Servicio en primer plano que dibuja la burbuja flotante (Overlay) movible
- * para activar/desactivar rápidamente el bot y consultar los viajes aceptados.
+ * con barra de perfiles/apps (inDriver, Móvil, Taxsur, Sivo, Pemil),
+ * 3 punteros independientes por perfil (Horizontal, Vertical, Tap Rápido) y bloqueo de posición.
  */
 class FloatingBubbleService : Service() {
 
@@ -55,13 +62,41 @@ class FloatingBubbleService : Service() {
     private var tvTitle: TextView? = null
     private var tvCounter: TextView? = null
 
+    // Barra superior de perfiles y controles de punteros
+    private var containerProfileTabs: LinearLayout? = null
+    private var btnProfileAdd: TextView? = null
+    private var btnProfileEdit: TextView? = null
+    private var layoutProfileEditor: LinearLayout? = null
+    private var etProfileName: EditText? = null
+    private var btnProfileEditorSave: TextView? = null
+    private var btnProfileEditorCancel: TextView? = null
+    private var editorIsAddMode: Boolean = false
+
+    private var layoutPointerControls: LinearLayout? = null
+    private var btnPtrHorizToggle: TextView? = null
+    private var btnPtrHorizDir: TextView? = null
+    private var btnPtrVertToggle: TextView? = null
+    private var btnPtrVertDir: TextView? = null
+    private var btnPtrTapToggle: TextView? = null
+    private var btnPtrLockToggle: TextView? = null
+
     private var pickerView: View? = null
     private var pickerParams: WindowManager.LayoutParams? = null
 
-    private var swipePointerView: View? = null
-    private var swipePointerParams: WindowManager.LayoutParams? = null
+    private data class PointerWindowHolder(
+        val kind: OverlayPointerKind,
+        val view: View,
+        val params: WindowManager.LayoutParams,
+        val iconView: ImageView,
+        val badgeView: TextView,
+    )
+
+    private val activePointers = EnumMap<OverlayPointerKind, PointerWindowHolder>(OverlayPointerKind::class.java)
+    private var renderedPointerProfileId: String? = null
+
     @Volatile
-    private var manualSwipeInFlight: Boolean = false
+    private var manualGestureInFlight: Boolean = false
+    private var activeToast: Toast? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -70,6 +105,7 @@ class FloatingBubbleService : Service() {
     override fun onCreate() {
         super.onCreate()
         BotConfig.init(this)
+        OverlayPointerConfig.init(this)
         LicenseSessionGuard.ensureStarted(this)
         createNotificationChannel()
         val initialSettings = BotConfig.getSettings(this)
@@ -118,15 +154,16 @@ class FloatingBubbleService : Service() {
             }
         }
 
-        // Mantiene sincronizados ambos controles de la burbuja y la notificación con BotConfig
+        // Mantiene sincronizados burbuja, punteros por perfil y notificación
         serviceScope.launch {
             combine(
                 BotConfig.settingsFlow,
-                BotConfig.acceptedCountFlow
-            ) { settings, acceptedCount ->
-                settings to acceptedCount
-            }.collect { (settings, count) ->
-                updateBubbleUi(settings, count)
+                BotConfig.acceptedCountFlow,
+                OverlayPointerConfig.bundleFlow
+            ) { settings, acceptedCount, pointerBundle ->
+                Triple(settings, acceptedCount, pointerBundle)
+            }.collect { (settings, count, pointerBundle) ->
+                updateBubbleUi(settings, count, pointerBundle)
                 updateNotification(settings.activeProfile, settings.botEnabled, count)
             }
         }
@@ -179,6 +216,22 @@ class FloatingBubbleService : Service() {
         val btnPickPoint = view.findViewById<ImageButton>(R.id.btnBubblePickPoint)
         val btnClose = view.findViewById<ImageButton>(R.id.btnBubbleClose)
 
+        containerProfileTabs = view.findViewById(R.id.containerProfileTabs)
+        btnProfileAdd = view.findViewById(R.id.btnProfileAdd)
+        btnProfileEdit = view.findViewById(R.id.btnProfileEdit)
+        layoutProfileEditor = view.findViewById(R.id.layoutProfileEditor)
+        etProfileName = view.findViewById(R.id.etProfileName)
+        btnProfileEditorSave = view.findViewById(R.id.btnProfileEditorSave)
+        btnProfileEditorCancel = view.findViewById(R.id.btnProfileEditorCancel)
+
+        layoutPointerControls = view.findViewById(R.id.layoutPointerControls)
+        btnPtrHorizToggle = view.findViewById(R.id.btnPtrHorizToggle)
+        btnPtrHorizDir = view.findViewById(R.id.btnPtrHorizDir)
+        btnPtrVertToggle = view.findViewById(R.id.btnPtrVertToggle)
+        btnPtrVertDir = view.findViewById(R.id.btnPtrVertDir)
+        btnPtrTapToggle = view.findViewById(R.id.btnPtrTapToggle)
+        btnPtrLockToggle = view.findViewById(R.id.btnPtrLockToggle)
+
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -194,8 +247,8 @@ class FloatingBubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 220
+            x = 28
+            y = 180
         }
         layoutParams = params
 
@@ -264,14 +317,8 @@ class FloatingBubbleService : Service() {
         }
 
         btnSwipePointer?.setOnClickListener {
-            val current = BotConfig.getSettings(this)
-            val nextEnabled = !current.swipePointerEnabled
-            BotConfig.setSwipePointerEnabled(this, nextEnabled)
-            Toast.makeText(
-                this,
-                if (nextEnabled) "Puntero manual activado" else "Puntero manual oculto",
-                Toast.LENGTH_SHORT
-            ).show()
+            val expanded = OverlayPointerConfig.togglePanelExpanded(this)
+            showShortToast(if (expanded) "Panel punteros visible" else "Panel punteros minimizado")
         }
 
         btnPickPoint.setOnClickListener {
@@ -282,8 +329,36 @@ class FloatingBubbleService : Service() {
             stopSelf()
         }
 
+        btnProfileAdd?.setOnClickListener { openProfileEditor(addMode = true) }
+        btnProfileEdit?.setOnClickListener { openProfileEditor(addMode = false) }
+        btnProfileEditorCancel?.setOnClickListener { closeProfileEditor() }
+        btnProfileEditorSave?.setOnClickListener { saveProfileEditor() }
+
+        btnPtrHorizToggle?.setOnClickListener {
+            OverlayPointerConfig.togglePointerEnabled(this, OverlayPointerKind.HORIZONTAL)
+        }
+        btnPtrHorizDir?.setOnClickListener {
+            val nextDir = OverlayPointerConfig.toggleHorizontalDir(this)
+            showShortToast("Horizontal: ${if (nextDir == HorizontalSwipeDir.RIGHT_TO_LEFT) "Der → Izq" else "Izq → Der"}")
+        }
+        btnPtrVertToggle?.setOnClickListener {
+            OverlayPointerConfig.togglePointerEnabled(this, OverlayPointerKind.VERTICAL)
+        }
+        btnPtrVertDir?.setOnClickListener {
+            val nextDir = OverlayPointerConfig.toggleVerticalDir(this)
+            showShortToast("Vertical: ${if (nextDir == VerticalSwipeDir.BOTTOM_TO_TOP) "Abajo → Arriba" else "Arriba → Abajo"}")
+        }
+        btnPtrTapToggle?.setOnClickListener {
+            OverlayPointerConfig.togglePointerEnabled(this, OverlayPointerKind.TAP)
+        }
+        btnPtrLockToggle?.setOnClickListener {
+            val locked = OverlayPointerConfig.toggleLocked(this)
+            showShortToast(if (locked) "Punteros BLOQUEADOS para operar" else "Modo MOVER: arrastra los punteros")
+        }
+
         val currentSettings = BotConfig.getSettings(this)
-        updateBubbleUi(currentSettings, BotConfig.acceptedCountFlow.value)
+        val pointerBundle = OverlayPointerConfig.getBundle(this)
+        updateBubbleUi(currentSettings, BotConfig.acceptedCountFlow.value, pointerBundle)
 
         try {
             windowManager?.addView(view, params)
@@ -299,6 +374,434 @@ class FloatingBubbleService : Service() {
             ).show()
             stopSelf()
         }
+    }
+
+    private fun openProfileEditor(addMode: Boolean) {
+        val view = bubbleView ?: return
+        val params = layoutParams ?: return
+        val editorLayout = layoutProfileEditor ?: return
+        val input = etProfileName ?: return
+
+        editorIsAddMode = addMode
+        val activeName = OverlayPointerConfig.getBundle(this).activeProfile.name
+        input.setText(if (addMode) "" else activeName)
+        input.setSelection(input.text?.length ?: 0)
+        editorLayout.visibility = View.VISIBLE
+
+        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        runCatching { windowManager?.updateViewLayout(view, params) }
+
+        input.post {
+            input.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun saveProfileEditor() {
+        val raw = etProfileName?.text?.toString().orEmpty()
+        val result = if (editorIsAddMode) {
+            OverlayPointerConfig.addCustomProfile(this, raw)
+        } else {
+            OverlayPointerConfig.renameActiveProfile(this, raw)
+        }
+        if (result == null) {
+            showShortToast("Ingresa un nombre válido")
+            return
+        }
+        closeProfileEditor()
+        showShortToast(if (editorIsAddMode) "Perfil creado: ${result.name}" else "Perfil: ${result.name}")
+    }
+
+    private fun closeProfileEditor() {
+        val view = bubbleView ?: return
+        val params = layoutParams ?: return
+        val editorLayout = layoutProfileEditor ?: return
+        val input = etProfileName
+
+        if (input != null) {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(input.windowToken, 0)
+        }
+        editorLayout.visibility = View.GONE
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        runCatching { windowManager?.updateViewLayout(view, params) }
+    }
+
+    private fun renderProfileTabs(bundle: OverlayPointerBundle) {
+        val container = containerProfileTabs ?: return
+        container.removeAllViews()
+        val density = resources.displayMetrics.density
+        val padH = (8f * density).toInt()
+        val padV = (4f * density).toInt()
+        val marginEnd = (4f * density).toInt()
+
+        for (profile in bundle.profiles) {
+            val isSelected = profile.id == bundle.activeProfileId
+            val tab = TextView(this).apply {
+                text = profile.name
+                textSize = 10f
+                setPadding(padH, padV, padH, padV)
+                setSingleLine(true)
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@FloatingBubbleService,
+                        if (isSelected) R.color.radar_bg else R.color.text_secondary
+                    )
+                )
+                setTypeface(typeface, if (isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                background = GradientDrawable().apply {
+                    cornerRadius = 10f * density
+                    setColor(
+                        ContextCompat.getColor(
+                            this@FloatingBubbleService,
+                            if (isSelected) R.color.radar_cyan else R.color.radar_surface_elevated
+                        )
+                    )
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(0, 0, marginEnd, 0)
+                }
+                setOnClickListener {
+                    OverlayPointerConfig.selectProfile(this@FloatingBubbleService, profile.id)
+                    showShortToast("Perfil: ${profile.name}")
+                }
+            }
+            container.addView(tab)
+        }
+    }
+
+    private fun renderPointerControls(bundle: OverlayPointerBundle) {
+        layoutPointerControls?.visibility = if (bundle.panelExpanded) View.VISIBLE else View.GONE
+        val active = bundle.activeProfile
+
+        styleChipToggle(btnPtrHorizToggle, active.horizontal.enabled, R.color.radar_cyan)
+        btnPtrHorizDir?.text = active.horizontalDir.badge
+
+        styleChipToggle(btnPtrVertToggle, active.vertical.enabled, R.color.status_warn_amber)
+        btnPtrVertDir?.text = active.verticalDir.badge
+
+        styleChipToggle(btnPtrTapToggle, active.tap.enabled, R.color.radar_lime)
+
+        btnPtrLockToggle?.let { lockBtn ->
+            val density = resources.displayMetrics.density
+            if (bundle.locked) {
+                lockBtn.text = getString(R.string.pointer_mode_locked)
+                lockBtn.setTextColor(ContextCompat.getColor(this, android.R.color.white))
+                lockBtn.background = GradientDrawable().apply {
+                    cornerRadius = 8f * density
+                    setColor(ContextCompat.getColor(this@FloatingBubbleService, R.color.status_on_green))
+                }
+            } else {
+                lockBtn.text = getString(R.string.pointer_mode_move)
+                lockBtn.setTextColor(ContextCompat.getColor(this, R.color.radar_bg))
+                lockBtn.background = GradientDrawable().apply {
+                    cornerRadius = 8f * density
+                    setColor(ContextCompat.getColor(this@FloatingBubbleService, R.color.radar_cyan))
+                }
+            }
+        }
+    }
+
+    private fun styleChipToggle(chip: TextView?, active: Boolean, activeColorRes: Int) {
+        if (chip == null) return
+        val density = resources.displayMetrics.density
+        chip.background = GradientDrawable().apply {
+            cornerRadius = 8f * density
+            setColor(
+                ContextCompat.getColor(
+                    this@FloatingBubbleService,
+                    if (active) activeColorRes else R.color.radar_surface_elevated
+                )
+            )
+        }
+        chip.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (active) R.color.radar_bg else R.color.text_secondary
+            )
+        )
+    }
+
+    private fun syncOverlayPointers(bundle: OverlayPointerBundle) {
+        if (!Settings.canDrawOverlays(this)) {
+            removeAllOverlayPointers()
+            return
+        }
+        val active = bundle.activeProfile
+        val profileChanged = renderedPointerProfileId != active.id
+        renderedPointerProfileId = active.id
+
+        for (kind in OverlayPointerKind.entries) {
+            val state = active.pointerFor(kind)
+            if (state.enabled) {
+                ensureOrUpdatePointerWindow(
+                    kind = kind,
+                    state = state,
+                    profile = active,
+                    locked = bundle.locked,
+                    forceMoveToSaved = profileChanged
+                )
+            } else {
+                removeOverlayPointer(kind)
+            }
+        }
+    }
+
+    private fun defaultPointerCenter(kind: OverlayPointerKind, screenWidth: Int, screenHeight: Int): Pair<Int, Int> {
+        return when (kind) {
+            OverlayPointerKind.HORIZONTAL -> (screenWidth * 0.86f).toInt() to (screenHeight * 0.84f).toInt()
+            OverlayPointerKind.VERTICAL -> (screenWidth * 0.78f).toInt() to (screenHeight * 0.54f).toInt()
+            OverlayPointerKind.TAP -> (screenWidth * 0.50f).toInt() to (screenHeight * 0.77f).toInt()
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility", "InflateParams")
+    private fun ensureOrUpdatePointerWindow(
+        kind: OverlayPointerKind,
+        state: OverlayPointerState,
+        profile: OverlayProfilePointers,
+        locked: Boolean,
+        forceMoveToSaved: Boolean,
+    ) {
+        val wm = windowManager ?: (getSystemService(Context.WINDOW_SERVICE) as WindowManager).also {
+            windowManager = it
+        }
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+        val density = dm.density
+        val pointerSizePx = (50f * density).toInt().coerceAtLeast(48)
+        val halfPointerPx = pointerSizePx / 2
+
+        val (defX, defY) = defaultPointerCenter(kind, screenWidth, screenHeight)
+        val centerX = (if (state.x > 0) state.x else defX).coerceIn(halfPointerPx, (screenWidth - halfPointerPx).coerceAtLeast(halfPointerPx))
+        val centerY = (if (state.y > 0) state.y else defY).coerceIn(halfPointerPx, (screenHeight - halfPointerPx).coerceAtLeast(halfPointerPx))
+
+        val existing = activePointers[kind]
+        if (existing != null) {
+            updatePointerVisuals(existing, profile, locked)
+            if (forceMoveToSaved) {
+                existing.params.x = (centerX - halfPointerPx).coerceAtLeast(0)
+                existing.params.y = (centerY - halfPointerPx).coerceAtLeast(0)
+                runCatching { wm.updateViewLayout(existing.view, existing.params) }
+            }
+            return
+        }
+
+        val themedContext = ContextThemeWrapper(this, R.style.Theme_InDriverRadarBot)
+        val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_overlay_pointer, null)
+        val iconView = view.findViewById<ImageView>(R.id.ivOverlayPointerIcon)
+        val badgeView = view.findViewById<TextView>(R.id.tvOverlayPointerBadge)
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (centerX - halfPointerPx).coerceAtLeast(0)
+            y = (centerY - halfPointerPx).coerceAtLeast(0)
+        }
+
+        val holder = PointerWindowHolder(kind, view, params, iconView, badgeView)
+        updatePointerVisuals(holder, profile, locked)
+
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        view.setOnTouchListener(object : View.OnTouchListener {
+            private var initialX = 0
+            private var initialY = 0
+            private var initialTouchX = 0f
+            private var initialTouchY = 0f
+            private var isDragging = false
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                val bundle = OverlayPointerConfig.getBundle(this@FloatingBubbleService)
+                val isLockedNow = bundle.locked
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        isDragging = false
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (isLockedNow) return true
+                        val dx = (event.rawX - initialTouchX).toInt()
+                        val dy = (event.rawY - initialTouchY).toInt()
+                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                            isDragging = true
+                        }
+                        if (isDragging) {
+                            val w = if (view.width > 0) view.width else pointerSizePx
+                            val h = if (view.height > 0) view.height else pointerSizePx
+                            params.x = (initialX + dx).coerceIn(0, (screenWidth - w).coerceAtLeast(0))
+                            params.y = (initialY + dy).coerceIn(0, (screenHeight - h).coerceAtLeast(0))
+                            runCatching { wm.updateViewLayout(view, params) }
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val loc = IntArray(2)
+                        view.getLocationOnScreen(loc)
+                        val w = if (view.width > 0) view.width else pointerSizePx
+                        val h = if (view.height > 0) view.height else pointerSizePx
+                        val cx = (loc[0] + w / 2).coerceAtLeast(1)
+                        val cy = (loc[1] + h / 2).coerceAtLeast(1)
+
+                        if (isDragging && !isLockedNow) {
+                            OverlayPointerConfig.savePointerCoords(this@FloatingBubbleService, kind, cx, cy)
+                            showShortToast("${bundle.activeProfile.name} ${kindBadgeTitle(kind)} (${cx}, ${cy})")
+                        } else {
+                            if (!isLockedNow) {
+                                OverlayPointerConfig.savePointerCoords(this@FloatingBubbleService, kind, cx, cy)
+                            }
+                            executePointerGesture(kind, cx, cy, bundle.activeProfile)
+                        }
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+
+        try {
+            wm.addView(view, params)
+            activePointers[kind] = holder
+        } catch (e: Exception) {
+            showShortToast("Error puntero ${kind.name}: ${e.localizedMessage ?: "permiso"}")
+        }
+    }
+
+    private fun updatePointerVisuals(
+        holder: PointerWindowHolder,
+        profile: OverlayProfilePointers,
+        locked: Boolean,
+    ) {
+        val density = resources.displayMetrics.density
+        val strokeColorRes = when (holder.kind) {
+            OverlayPointerKind.HORIZONTAL -> R.color.radar_cyan
+            OverlayPointerKind.VERTICAL -> R.color.status_warn_amber
+            OverlayPointerKind.TAP -> R.color.radar_lime
+        }
+        val iconRes = when (holder.kind) {
+            OverlayPointerKind.HORIZONTAL -> R.drawable.ic_swipe_horizontal
+            OverlayPointerKind.VERTICAL -> R.drawable.ic_swipe_vertical
+            OverlayPointerKind.TAP -> R.drawable.ic_pointer_tap
+        }
+        val badgeText = when (holder.kind) {
+            OverlayPointerKind.HORIZONTAL -> "X${profile.horizontalDir.badge}"
+            OverlayPointerKind.VERTICAL -> "Y${profile.verticalDir.badge}"
+            OverlayPointerKind.TAP -> "TAP"
+        }
+        holder.iconView.setImageResource(iconRes)
+        holder.iconView.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(this, strokeColorRes))
+        holder.badgeView.text = if (locked) "$badgeText•" else badgeText
+        holder.badgeView.setTextColor(ContextCompat.getColor(this, strokeColorRes))
+        holder.view.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (locked) 0xEB0A0E14.toInt() else 0xCC121821.toInt())
+            setStroke(((if (locked) 2.5f else 1.8f) * density).toInt(), ContextCompat.getColor(this@FloatingBubbleService, strokeColorRes))
+        }
+    }
+
+    private fun kindBadgeTitle(kind: OverlayPointerKind): String = when (kind) {
+        OverlayPointerKind.HORIZONTAL -> "X↔"
+        OverlayPointerKind.VERTICAL -> "Y↕"
+        OverlayPointerKind.TAP -> "TAP"
+    }
+
+    private fun executePointerGesture(
+        kind: OverlayPointerKind,
+        centerX: Int,
+        centerY: Int,
+        profile: OverlayProfilePointers,
+    ) {
+        if (manualGestureInFlight) return
+        val wm = windowManager ?: return
+
+        manualGestureInFlight = true
+        for (holder in activePointers.values) {
+            holder.params.flags = holder.params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            holder.view.alpha = 0.42f
+            runCatching { wm.updateViewLayout(holder.view, holder.params) }
+        }
+
+        val failsafeDelayMs = if (kind == OverlayPointerKind.TAP) 240L else 450L
+        mainHandler.postDelayed({
+            val dispatched = when (kind) {
+                OverlayPointerKind.HORIZONTAL -> {
+                    InDriverAccessibilityService.triggerManualHorizontalSwipe(
+                        yPx = centerY.toFloat(),
+                        leftToRight = (profile.horizontalDir == HorizontalSwipeDir.LEFT_TO_RIGHT)
+                    ) { restoreAllPointersTouchability() }
+                }
+                OverlayPointerKind.VERTICAL -> {
+                    InDriverAccessibilityService.triggerManualVerticalSwipe(
+                        xPx = centerX.toFloat(),
+                        yPx = centerY.toFloat(),
+                        topToBottom = (profile.verticalDir == VerticalSwipeDir.TOP_TO_BOTTOM)
+                    ) { restoreAllPointersTouchability() }
+                }
+                OverlayPointerKind.TAP -> {
+                    InDriverAccessibilityService.triggerManualTap(
+                        xPx = centerX.toFloat(),
+                        yPx = centerY.toFloat(),
+                        profileLabel = profile.name
+                    ) { restoreAllPointersTouchability() }
+                }
+            }
+
+            if (!dispatched) {
+                restoreAllPointersTouchability()
+                showShortToast("Activa Accesibilidad de ANTHI para operar los punteros.")
+            } else {
+                mainHandler.postDelayed({ restoreAllPointersTouchability() }, failsafeDelayMs)
+            }
+        }, 30L)
+    }
+
+    private fun restoreAllPointersTouchability() {
+        manualGestureInFlight = false
+        val wm = windowManager ?: return
+        for (holder in activePointers.values) {
+            holder.params.flags = holder.params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            holder.view.alpha = 1.0f
+            runCatching { wm.updateViewLayout(holder.view, holder.params) }
+        }
+    }
+
+    private fun removeOverlayPointer(kind: OverlayPointerKind) {
+        val holder = activePointers.remove(kind) ?: return
+        runCatching { windowManager?.removeView(holder.view) }
+    }
+
+    private fun removeAllOverlayPointers() {
+        manualGestureInFlight = false
+        val wm = windowManager
+        for (holder in activePointers.values) {
+            runCatching { wm?.removeView(holder.view) }
+        }
+        activePointers.clear()
+    }
+
+    private fun showShortToast(msg: String) {
+        activeToast?.cancel()
+        activeToast = Toast.makeText(this, msg, Toast.LENGTH_SHORT).also { it.show() }
     }
 
     private fun ensureTargetPickerOnMainThread() {
@@ -435,11 +938,7 @@ class FloatingBubbleService : Service() {
                         inDriverAcceptY = cy
                     )
                 )
-                Toast.makeText(
-                    this,
-                    "Respaldo Aceptar inDriver fijado: ($cx, $cy).",
-                    Toast.LENGTH_SHORT
-                ).show()
+                showShortToast("Respaldo Aceptar inDriver fijado: ($cx, $cy).")
             } else {
                 BotConfig.saveSettings(
                     this,
@@ -449,11 +948,7 @@ class FloatingBubbleService : Service() {
                         rapidDirectCoordinateMode = true
                     )
                 )
-                Toast.makeText(
-                    this,
-                    "Punto capturado: ($cx, $cy). Modo coordenada activado.",
-                    Toast.LENGTH_SHORT
-                ).show()
+                showShortToast("Punto capturado: ($cx, $cy). Modo coordenada activado.")
             }
             removeTargetPicker()
         }
@@ -468,11 +963,7 @@ class FloatingBubbleService : Service() {
             view.post { refreshCoordsReadout() }
         } catch (e: Exception) {
             pickerView = null
-            Toast.makeText(
-                this,
-                "No se pudo abrir la mira en pantalla: ${e.localizedMessage ?: "permiso requerido"}",
-                Toast.LENGTH_SHORT
-            ).show()
+            showShortToast("No se pudo abrir la mira en pantalla: ${e.localizedMessage ?: "permiso"}")
         }
     }
 
@@ -484,193 +975,6 @@ class FloatingBubbleService : Service() {
         pickerParams = null
     }
 
-    private fun ensureSwipePointerOnMainThread() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            if (swipePointerView == null && Settings.canDrawOverlays(this)) {
-                setupSwipePointer()
-            }
-        } else {
-            mainHandler.post {
-                if (swipePointerView == null && Settings.canDrawOverlays(this)) {
-                    setupSwipePointer()
-                }
-            }
-        }
-    }
-
-    @SuppressLint("ClickableViewAccessibility", "InflateParams")
-    private fun setupSwipePointer() {
-        if (swipePointerView != null) return
-
-        val wm = windowManager ?: (getSystemService(Context.WINDOW_SERVICE) as WindowManager).also {
-            windowManager = it
-        }
-        val themedContext = ContextThemeWrapper(this, R.style.Theme_InDriverRadarBot)
-        val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_swipe_pointer, null)
-
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
-        val dm = resources.displayMetrics
-        val screenWidth = dm.widthPixels.coerceAtLeast(720)
-        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
-        val density = dm.density
-        val pointerSizePx = (48f * density).toInt().coerceAtLeast(48)
-        val halfPointerPx = pointerSizePx / 2
-
-        val currentSettings = BotConfig.getSettings(this)
-        val targetCenterX = if (currentSettings.swipePointerX > 0) {
-            currentSettings.swipePointerX
-        } else {
-            (screenWidth * 0.86f).toInt()
-        }.coerceIn(halfPointerPx, (screenWidth - halfPointerPx).coerceAtLeast(halfPointerPx))
-        val targetCenterY = if (currentSettings.swipePointerY > 0) {
-            currentSettings.swipePointerY
-        } else {
-            (screenHeight * 0.84f).toInt()
-        }.coerceIn(halfPointerPx, (screenHeight - halfPointerPx).coerceAtLeast(halfPointerPx))
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = (targetCenterX - halfPointerPx).coerceAtLeast(0)
-            y = (targetCenterY - halfPointerPx).coerceAtLeast(0)
-        }
-        swipePointerParams = params
-
-        fun readPointerCenter(): Pair<Int, Int> {
-            val loc = IntArray(2)
-            view.getLocationOnScreen(loc)
-            val w = if (view.width > 0) view.width else pointerSizePx
-            val h = if (view.height > 0) view.height else pointerSizePx
-            val cx = (loc[0] + w / 2).coerceAtLeast(1)
-            val cy = (loc[1] + h / 2).coerceAtLeast(1)
-            return cx to cy
-        }
-
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
-        view.setOnTouchListener(object : View.OnTouchListener {
-            private var initialX = 0
-            private var initialY = 0
-            private var initialTouchX = 0f
-            private var initialTouchY = 0f
-            private var isDragging = false
-
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = params.x
-                        initialY = params.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        isDragging = false
-                        return true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - initialTouchX).toInt()
-                        val dy = (event.rawY - initialTouchY).toInt()
-                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
-                            isDragging = true
-                        }
-                        if (isDragging) {
-                            val w = if (view.width > 0) view.width else pointerSizePx
-                            val h = if (view.height > 0) view.height else pointerSizePx
-                            params.x = (initialX + dx).coerceIn(0, (screenWidth - w).coerceAtLeast(0))
-                            params.y = (initialY + dy).coerceIn(0, (screenHeight - h).coerceAtLeast(0))
-                            runCatching { wm.updateViewLayout(view, params) }
-                        }
-                        return true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        val (cx, cy) = readPointerCenter()
-                        if (isDragging) {
-                            BotConfig.saveSwipePointerCoords(this@FloatingBubbleService, cx, cy)
-                            Toast.makeText(
-                                this@FloatingBubbleService,
-                                "Puntero swipe fijado (Y: $cy)",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            BotConfig.saveSwipePointerCoords(this@FloatingBubbleService, cx, cy)
-                            triggerManualSwipeFromPointer(cy)
-                        }
-                        return true
-                    }
-                }
-                return false
-            }
-        })
-
-        try {
-            wm.addView(view, params)
-            swipePointerView = view
-        } catch (e: Exception) {
-            swipePointerView = null
-            swipePointerParams = null
-            Toast.makeText(
-                this,
-                "No se pudo mostrar el puntero de deslizamiento: ${e.localizedMessage ?: "error"}",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
-    private fun triggerManualSwipeFromPointer(centerY: Int) {
-        if (manualSwipeInFlight) return
-        val view = swipePointerView ?: return
-        val params = swipePointerParams ?: return
-        val wm = windowManager ?: return
-
-        manualSwipeInFlight = true
-        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        view.alpha = 0.45f
-        runCatching { wm.updateViewLayout(view, params) }
-
-        mainHandler.postDelayed({
-            val dispatched = InDriverAccessibilityService.triggerManualQuickOfferSwipe(centerY.toFloat()) {
-                restorePointerTouchability()
-            }
-            if (!dispatched) {
-                restorePointerTouchability()
-                Toast.makeText(
-                    this@FloatingBubbleService,
-                    "Activa Accesibilidad de ANTHI para deslizar con el puntero.",
-                    Toast.LENGTH_SHORT
-                ).show()
-            } else {
-                mainHandler.postDelayed({ restorePointerTouchability() }, 450L)
-            }
-        }, 35L)
-    }
-
-    private fun restorePointerTouchability() {
-        manualSwipeInFlight = false
-        val view = swipePointerView ?: return
-        val params = swipePointerParams ?: return
-        val wm = windowManager ?: return
-        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        view.alpha = 1.0f
-        runCatching { wm.updateViewLayout(view, params) }
-    }
-
-    private fun removeSwipePointer() {
-        manualSwipeInFlight = false
-        swipePointerView?.let { view ->
-            runCatching { windowManager?.removeView(view) }
-        }
-        swipePointerView = null
-        swipePointerParams = null
-    }
-
     private fun openMainApp() {
         runCatching {
             val intent = Intent(this, MainActivity::class.java).apply {
@@ -680,7 +984,11 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun updateBubbleUi(settings: BotSettings, acceptedCount: Int) {
+    private fun updateBubbleUi(
+        settings: BotSettings,
+        acceptedCount: Int,
+        pointerBundle: OverlayPointerBundle,
+    ) {
         val button = btnToggle ?: return
         val secondary = btnSecondary
         val title = tvTitle
@@ -740,23 +1048,16 @@ class FloatingBubbleService : Service() {
         )
 
         btnSwipePointer?.let { pointerBtn ->
-            if (!isRapid) {
-                pointerBtn.visibility = View.VISIBLE
-                val tintColor = ContextCompat.getColor(
-                    this,
-                    if (settings.swipePointerEnabled) R.color.radar_lime else R.color.text_secondary
-                )
-                pointerBtn.imageTintList = ColorStateList.valueOf(tintColor)
-            } else {
-                pointerBtn.visibility = View.GONE
-            }
+            val tintColor = ContextCompat.getColor(
+                this,
+                if (pointerBundle.panelExpanded) R.color.radar_lime else R.color.text_secondary
+            )
+            pointerBtn.imageTintList = ColorStateList.valueOf(tintColor)
         }
 
-        if (!isRapid && settings.swipePointerEnabled) {
-            ensureSwipePointerOnMainThread()
-        } else {
-            removeSwipePointer()
-        }
+        renderProfileTabs(pointerBundle)
+        renderPointerControls(pointerBundle)
+        syncOverlayPointers(pointerBundle)
     }
 
     private fun startForegroundWithType(profile: BotProfile, botEnabled: Boolean, acceptedCount: Int) {
@@ -832,7 +1133,7 @@ class FloatingBubbleService : Service() {
         serviceScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         removeTargetPicker()
-        removeSwipePointer()
+        removeAllOverlayPointers()
         bubbleView?.let { view ->
             runCatching { windowManager?.removeView(view) }
         }

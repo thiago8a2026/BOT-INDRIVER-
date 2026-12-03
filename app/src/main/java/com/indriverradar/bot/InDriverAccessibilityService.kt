@@ -63,6 +63,8 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
+    private var activeManualToast: Toast? = null
+
     // Estado de flujo en 2 pasos y bloqueo para modo inDriver
     @Volatile
     private var armedInDriverDetailUntilMs: Long = 0L
@@ -2336,8 +2338,18 @@ class InDriverAccessibilityService : AccessibilityService() {
         serviceScope.launch { block() }
     }
 
-    private fun dispatchManualQuickOfferSwipe(
+    private fun showQuickManualToast(text: String) {
+        mainHandler.post {
+            activeManualToast?.cancel()
+            activeManualToast = Toast.makeText(applicationContext, text, Toast.LENGTH_SHORT).also {
+                it.show()
+            }
+        }
+    }
+
+    private fun dispatchManualHorizontalSwipe(
         yPx: Float,
+        leftToRight: Boolean,
         onResult: (Boolean) -> Unit,
     ): Boolean {
         val dm = resources.displayMetrics
@@ -2349,10 +2361,13 @@ class InDriverAccessibilityService : AccessibilityService() {
             yPx.isFinite() && yPx > 0f -> yPx
             settings.swipePointerY > 0 -> settings.swipePointerY.toFloat()
             else -> screenHeight * DEFAULT_MANUAL_SWIPE_Y_RATIO
-        }.coerceIn(screenHeight * 0.15f, screenHeight * 0.96f)
+        }.coerceIn(screenHeight * 0.12f, screenHeight * 0.96f)
 
-        val startX = (screenWidth * 0.88f).coerceAtLeast(120f)
-        val endX = (screenWidth * 0.12f).coerceAtLeast(24f)
+        val rightX = (screenWidth * 0.88f).coerceAtLeast(120f)
+        val leftX = (screenWidth * 0.12f).coerceAtLeast(24f)
+        val startX = if (leftToRight) leftX else rightX
+        val endX = if (leftToRight) rightX else leftX
+        val dirBadge = if (leftToRight) "→" else "←"
 
         inDriverStabilizeUntilMs = maxOf(
             inDriverStabilizeUntilMs,
@@ -2368,19 +2383,98 @@ class InDriverAccessibilityService : AccessibilityService() {
             durationMs = MANUAL_SWIPE_DURATION_MS
         ) { ok ->
             if (ok) {
-                val msg = "SWIPE_PUNTERO_OK • Y=${resolvedY.roundToInt()}"
+                val msg = "SWIPE_PUNTERO_OK ($dirBadge Y=${resolvedY.roundToInt()})"
                 Log.i(TAG, "$msg (${startX.roundToInt()} -> ${endX.roundToInt()})")
-                mainHandler.post {
-                    Toast.makeText(applicationContext, "SWIPE_PUNTERO_OK", Toast.LENGTH_SHORT).show()
-                }
-                reportAsync {
-                    BotConfig.updateLastOfferSummary(msg)
-                }
+                showQuickManualToast("SWIPE_PUNTERO_OK $dirBadge")
+                reportAsync { BotConfig.updateLastOfferSummary(msg) }
             } else {
                 Log.w(TAG, "SWIPE_PUNTERO_FAIL | Y=${resolvedY.roundToInt()}")
-                mainHandler.post {
-                    Toast.makeText(applicationContext, "SWIPE_PUNTERO_FAIL", Toast.LENGTH_SHORT).show()
-                }
+                showQuickManualToast("SWIPE_PUNTERO_FAIL")
+            }
+            mainHandler.post { onResult(ok) }
+        }
+    }
+
+    private fun dispatchManualVerticalSwipe(
+        xPx: Float,
+        yPx: Float,
+        topToBottom: Boolean,
+        onResult: (Boolean) -> Unit,
+    ): Boolean {
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+
+        val resolvedX = (if (xPx.isFinite() && xPx > 0f) xPx else screenWidth * 0.50f)
+            .coerceIn(screenWidth * 0.08f, screenWidth * 0.92f)
+        val minY = screenHeight * 0.16f
+        val maxY = screenHeight * 0.88f
+        val halfSpan = screenHeight * 0.22f
+        val centerY = (if (yPx.isFinite() && yPx > 0f) yPx else screenHeight * 0.54f)
+            .coerceIn(minY + halfSpan * 0.65f, maxY - halfSpan * 0.65f)
+        val upperY = (centerY - halfSpan).coerceAtLeast(minY)
+        val lowerY = (centerY + halfSpan).coerceAtMost(maxY)
+
+        val startY = if (topToBottom) upperY else lowerY
+        val endY = if (topToBottom) lowerY else upperY
+        val dirBadge = if (topToBottom) "↓" else "↑"
+
+        inDriverStabilizeUntilMs = maxOf(
+            inDriverStabilizeUntilMs,
+            System.currentTimeMillis() + MANUAL_SWIPE_DURATION_MS + 120L
+        )
+
+        return RapidFireEngine.dispatchSwipeGesture(
+            service = this,
+            startX = resolvedX,
+            startY = startY,
+            endX = resolvedX,
+            endY = endY,
+            durationMs = MANUAL_SWIPE_DURATION_MS
+        ) { ok ->
+            if (ok) {
+                val msg = "SWIPE_VERTICAL_OK ($dirBadge X=${resolvedX.roundToInt()})"
+                Log.i(TAG, "$msg (${startY.roundToInt()} -> ${endY.roundToInt()})")
+                showQuickManualToast("SWIPE_Y_OK $dirBadge")
+                reportAsync { BotConfig.updateLastOfferSummary(msg) }
+            } else {
+                Log.w(TAG, "SWIPE_VERTICAL_FAIL | X=${resolvedX.roundToInt()}")
+                showQuickManualToast("SWIPE_Y_FAIL")
+            }
+            mainHandler.post { onResult(ok) }
+        }
+    }
+
+    private fun dispatchManualTap(
+        xPx: Float,
+        yPx: Float,
+        profileLabel: String,
+        onResult: (Boolean) -> Unit,
+    ): Boolean {
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+        val safeX = xPx.coerceIn(1f, screenWidth.toFloat() - 1f)
+        val safeY = yPx.coerceIn(1f, screenHeight.toFloat() - 1f)
+        val durationMs = BotConfig.getSettings(this).rapidGestureDurationMs.coerceIn(
+            BotConfig.MIN_RAPID_GESTURE_DURATION_MS,
+            BotConfig.MAX_RAPID_GESTURE_DURATION_MS
+        )
+
+        return RapidFireEngine.dispatchUltraFastTap(
+            service = this,
+            x = safeX,
+            y = safeY,
+            durationMs = durationMs
+        ) { ok ->
+            if (ok) {
+                val msg = "TAP_PUNTERO_OK ($profileLabel • ${safeX.roundToInt()},${safeY.roundToInt()})"
+                Log.i(TAG, msg)
+                showQuickManualToast("TAP_OK ($profileLabel)")
+                reportAsync { BotConfig.updateLastOfferSummary(msg) }
+            } else {
+                Log.w(TAG, "TAP_PUNTERO_FAIL ($profileLabel)")
+                showQuickManualToast("TAP_FAIL")
             }
             mainHandler.post { onResult(ok) }
         }
@@ -2482,11 +2576,41 @@ class InDriverAccessibilityService : AccessibilityService() {
         fun triggerManualQuickOfferSwipe(
             yPx: Float = 0f,
             onResult: (Boolean) -> Unit = {},
+        ): Boolean = triggerManualHorizontalSwipe(yPx = yPx, leftToRight = false, onResult = onResult)
+
+        fun triggerManualHorizontalSwipe(
+            yPx: Float = 0f,
+            leftToRight: Boolean = false,
+            onResult: (Boolean) -> Unit = {},
         ): Boolean {
             val service = activeInstance?.get() ?: return false
             if (!service.serviceActive) return false
             if (!LicenseSessionGuard.isOperationAuthorized()) return false
-            return service.dispatchManualQuickOfferSwipe(yPx, onResult)
+            return service.dispatchManualHorizontalSwipe(yPx, leftToRight, onResult)
+        }
+
+        fun triggerManualVerticalSwipe(
+            xPx: Float = 0f,
+            yPx: Float = 0f,
+            topToBottom: Boolean = false,
+            onResult: (Boolean) -> Unit = {},
+        ): Boolean {
+            val service = activeInstance?.get() ?: return false
+            if (!service.serviceActive) return false
+            if (!LicenseSessionGuard.isOperationAuthorized()) return false
+            return service.dispatchManualVerticalSwipe(xPx, yPx, topToBottom, onResult)
+        }
+
+        fun triggerManualTap(
+            xPx: Float,
+            yPx: Float,
+            profileLabel: String,
+            onResult: (Boolean) -> Unit = {},
+        ): Boolean {
+            val service = activeInstance?.get() ?: return false
+            if (!service.serviceActive) return false
+            if (!LicenseSessionGuard.isOperationAuthorized()) return false
+            return service.dispatchManualTap(xPx, yPx, profileLabel, onResult)
         }
 
         val TARGET_PACKAGES = setOf(

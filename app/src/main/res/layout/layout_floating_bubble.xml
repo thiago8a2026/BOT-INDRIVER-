@@ -6,90 +6,285 @@
     android:layout_height="wrap_content"
     android:background="@drawable/bg_bubble_pill"
     android:elevation="8dp"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="10dp"
-    android:paddingTop="8dp"
+    android:orientation="vertical"
+    android:paddingStart="8dp"
+    android:paddingTop="6dp"
     android:paddingEnd="8dp"
-    android:paddingBottom="8dp">
+    android:paddingBottom="6dp">
 
-    <Button
-        android:id="@+id/btnBubbleToggle"
-        android:layout_width="wrap_content"
-        android:layout_height="40dp"
-        android:backgroundTint="@color/status_off_red"
-        android:minWidth="82dp"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:text="@string/bubble_paused"
-        android:textColor="@android:color/white"
-        android:textSize="11sp"
-        android:textStyle="bold" />
-
-    <Button
-        android:id="@+id/btnBubbleSecondary"
-        android:layout_width="wrap_content"
-        android:layout_height="40dp"
-        android:layout_marginStart="6dp"
-        android:backgroundTint="@color/radar_surface_elevated"
-        android:minWidth="0dp"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:text="@string/bubble_coord_off"
-        android:textColor="@color/text_primary"
-        android:textSize="10sp"
-        android:textStyle="bold" />
-
+    <!-- 1. Barra superior de perfiles / aplicaciones -->
     <LinearLayout
+        android:id="@+id/layoutProfileBar"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_marginEnd="4dp"
-        android:orientation="vertical">
+        android:layout_marginBottom="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <HorizontalScrollView
+            android:layout_width="230dp"
+            android:layout_height="wrap_content"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/containerProfileTabs"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
         <TextView
-            android:id="@+id/tvBubbleTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/bubble_title_rapid"
-            android:textColor="@color/text_primary"
-            android:textSize="11sp"
+            android:id="@+id/btnProfileEdit"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
+            android:background="@color/radar_surface_elevated"
+            android:gravity="center"
+            android:text="✎"
+            android:textColor="@color/radar_cyan"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/tvBubbleCounter"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Disparos: 0"
-            android:textColor="@color/radar_cyan"
-            android:textSize="11sp" />
+            android:id="@+id/btnProfileAdd"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="3dp"
+            android:background="@color/radar_surface_elevated"
+            android:gravity="center"
+            android:text="+"
+            android:textColor="@color/radar_lime"
+            android:textSize="15sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-    <ImageButton
-        android:id="@+id/btnBubbleSwipePointer"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="@string/cd_swipe_pointer"
-        android:src="@drawable/ic_swipe_left"
-        app:tint="@color/radar_lime" />
+    <!-- Editor inline para añadir o renombrar perfil -->
+    <LinearLayout
+        android:id="@+id/layoutProfileEditor"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
 
-    <ImageButton
-        android:id="@+id/btnBubblePickPoint"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="@string/cd_target_crosshair"
-        android:src="@android:drawable/ic_menu_mylocation"
-        app:tint="@color/radar_cyan" />
+        <EditText
+            android:id="@+id/etProfileName"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:background="@color/radar_surface_elevated"
+            android:hint="@string/hint_overlay_profile_name"
+            android:imeOptions="actionDone"
+            android:inputType="textCapWords"
+            android:maxLength="16"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:singleLine="true"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_secondary"
+            android:textSize="11sp" />
 
-    <ImageButton
-        android:id="@+id/btnBubbleClose"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="@string/bubble_close_cd"
-        android:src="@android:drawable/ic_menu_close_clear_cancel"
-        app:tint="@color/text_secondary" />
+        <TextView
+            android:id="@+id/btnProfileEditorSave"
+            android:layout_width="36dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:background="@color/radar_lime"
+            android:gravity="center"
+            android:text="OK"
+            android:textColor="@color/radar_bg"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnProfileEditorCancel"
+            android:layout_width="30dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:background="@color/radar_surface_elevated"
+            android:gravity="center"
+            android:text="✕"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 2. Fila principal del bot -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnBubbleToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:backgroundTint="@color/status_off_red"
+            android:minWidth="74dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="@string/bubble_paused"
+            android:textColor="@android:color/white"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnBubbleSecondary"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginStart="4dp"
+            android:backgroundTint="@color/radar_surface_elevated"
+            android:minWidth="0dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="@string/bubble_coord_off"
+            android:textColor="@color/text_primary"
+            android:textSize="9sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="4dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvBubbleTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/bubble_title_rapid"
+                android:textColor="@color/text_primary"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvBubbleCounter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Disparos: 0"
+                android:textColor="@color/radar_cyan"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnBubbleSwipePointer"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_swipe_pointer"
+            android:src="@drawable/ic_swipe_left"
+            app:tint="@color/radar_lime" />
+
+        <ImageButton
+            android:id="@+id/btnBubblePickPoint"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_target_crosshair"
+            android:src="@android:drawable/ic_menu_mylocation"
+            app:tint="@color/radar_cyan" />
+
+        <ImageButton
+            android:id="@+id/btnBubbleClose"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/bubble_close_cd"
+            android:src="@android:drawable/ic_menu_close_clear_cancel"
+            app:tint="@color/text_secondary" />
+    </LinearLayout>
+
+    <!-- 3. Fila de controles de los 3 punteros (Horizontal, Vertical, Tap) + Mover / Bloquear -->
+    <LinearLayout
+        android:id="@+id/layoutPointerControls"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnPtrHorizToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:background="@color/radar_surface_elevated"
+            android:gravity="center"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:text="X↔"
+            android:textColor="@color/text_primary"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnPtrHorizDir"
+            android:layout_width="26dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="2dp"
+            android:background="@color/radar_surface_elevated"
+            android:gravity="center"
+            android:text="←"
+            android:textColor="@color/radar_cyan"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnPtrVertToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="5dp"
+            android:background="@color/radar_surface_elevated"
+            android:gravity="center"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:text="Y↕"
+            android:textColor="@color/text_primary"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnPtrVertDir"
+            android:layout_width="26dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="2dp"
+            android:background="@color/radar_surface_elevated"
+            android:gravity="center"
+            android:text="↑"
+            android:textColor="@color/radar_cyan"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnPtrTapToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="5dp"
+            android:background="@color/radar_surface_elevated"
+            android:gravity="center"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:text="TAP"
+            android:textColor="@color/text_primary"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnPtrLockToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="6dp"
+            android:background="@color/radar_cyan"
+            android:gravity="center"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="@string/pointer_mode_move"
+            android:textColor="@color/radar_bg"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
 </LinearLayout>

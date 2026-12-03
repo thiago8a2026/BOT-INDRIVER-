@@ -73,8 +73,8 @@ class RapidFireEngineTest {
 
         val defaults = BotSettings()
         assertEquals(BotProfile.INDRIVER, defaults.activeProfile)
-        assertEquals(500, defaults.maxPickupMeters)
-        assertEquals(2200.0, defaults.ratePer1000m, 0.01)
+        assertEquals(1.5, defaults.maxPickupKm, 0.001)
+        assertEquals(2200.0, defaults.ratePer1Km, 0.01)
         assertEquals(100L, defaults.minDelayMs)
         assertEquals(120L, defaults.maxDelayMs)
         assertEquals(100L, defaults.rapidCooldownMs)
@@ -130,7 +130,7 @@ class RapidFireEngineTest {
         val fastDefaults = BotSettings(
             activeProfile = BotProfile.RAPID_FIRE,
             rapidEnableOptionalFilters = false,
-            maxPickupMeters = 500
+            maxPickupKm = 0.5
         )
         assertTrue(RapidFireEngine.passesOptionalFilters(farOfferTexts, fastDefaults))
 

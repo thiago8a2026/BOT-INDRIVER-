@@ -9,16 +9,19 @@ import org.junit.Test
 class OfferParserTest {
 
     @Test
-    fun `calculates requiredFare purely from totalMeters and ratePer1000m without fixed floor`() {
+    fun `calculates requiredFare purely from totalKm and ratePer1Km normalizing m and comma km`() {
         val settings = BotSettings(
-            maxPickupMeters = 2000,
-            ratePer1000m = 2200.0,
+            maxPickupKm = 2.0,
+            ratePer1Km = 2200.0,
             counterOfferEnabled = false,
         )
 
-        // 4000 m -> requiredFare = (4000 / 1000.0) * 2200 = 8800
+        // 500 m (0.5 km) + 3.5 km = 4.0 km -> requiredFare = 4.0 * 2200 = 8800
         val low4km = OfferParser.parseFromTexts(listOf("500 m", "3.5 km", "$8.700"))!!
         val exact4km = OfferParser.parseFromTexts(listOf("500 m", "3.5 km", "$8.800"))!!
+        assertEquals(0.5, low4km.pickupKm, 0.001)
+        assertEquals(3.5, low4km.tripKm, 0.001)
+        assertEquals(4.0, low4km.totalKm, 0.001)
         assertEquals(4000, low4km.totalMeters)
         assertEquals(8800.0, OfferParser.evaluate(low4km, settings).requiredFare, 0.01)
         assertEquals(OfferAction.REJECT, OfferParser.evaluate(low4km, settings).action)
@@ -26,33 +29,35 @@ class OfferParserTest {
         assertTrue(OfferParser.evaluate(exact4km, settings).matches)
         assertEquals("ACCEPT", OfferParser.evaluate(exact4km, settings).decisionLabel)
 
-        // 1700 m + 10200 m = 11900 m -> requiredFare = 26180
-        val low11_9km = OfferParser.parseFromTexts(listOf("1.7 km", "10.2 km", "$26.000"))!!
-        val valid11_9km = OfferParser.parseFromTexts(listOf("1.7 km", "10.2 km", "$26.200"))!!
-        assertEquals(1700, low11_9km.pickupMeters)
-        assertEquals(10200, low11_9km.tripMeters)
-        assertEquals(11900, low11_9km.totalMeters)
+        // 1,7 km + 10,2 km = 11.9 km -> requiredFare = 26180
+        val low11_9km = OfferParser.parseFromTexts(listOf("1,7 km", "10,2 km", "$26.000"))!!
+        val valid11_9km = OfferParser.parseFromTexts(listOf("1,7 km", "10,2 km", "$26.200"))!!
+        assertEquals(1.7, low11_9km.pickupKm, 0.001)
+        assertEquals(10.2, low11_9km.tripKm, 0.001)
+        assertEquals(11.9, low11_9km.totalKm, 0.001)
         assertEquals(26180.0, OfferParser.evaluate(low11_9km, settings).requiredFare, 0.01)
         assertEquals(OfferAction.REJECT, OfferParser.evaluate(low11_9km, settings).action)
         assertEquals(OfferAction.ACCEPT, OfferParser.evaluate(valid11_9km, settings).action)
 
-        // Carrera corta sin piso fijo: 2000 m -> requiredFare = 4400
-        val short2km = OfferParser.parseFromTexts(listOf("400 m", "1.6 km", "$4.500"))!!
+        // 850 m -> 0.85 km, 1.15 km -> 2.0 km -> requiredFare = 4400
+        val short2km = OfferParser.parseFromTexts(listOf("850 m", "1.15 km", "$4.500"))!!
+        assertEquals(0.85, short2km.pickupKm, 0.001)
         val shortEval = OfferParser.evaluate(short2km, settings)
         assertEquals(4400.0, shortEval.requiredFare, 0.01)
         assertEquals(OfferAction.ACCEPT, shortEval.action)
     }
 
     @Test
-    fun `rejects offer exceeding maxPickupMeters without counteroffer`() {
+    fun `rejects offer exceeding maxPickupKm without counteroffer`() {
         val settings = BotSettings(
-            maxPickupMeters = 500,
-            ratePer1000m = 2200.0,
+            maxPickupKm = 0.5,
+            ratePer1Km = 2200.0,
             counterOfferEnabled = true,
             counterOfferMaxMarginPercent = 25,
         )
 
         val farPickup = OfferParser.parseFromTexts(listOf("850 m", "4 km", "$20.000"))!!
+        assertEquals(0.85, farPickup.pickupKm, 0.001)
         val farEval = OfferParser.evaluate(farPickup, settings)
         assertFalse(farEval.matches)
         assertEquals(OfferAction.REJECT, farEval.action)
@@ -61,12 +66,39 @@ class OfferParserTest {
     }
 
     @Test
+    fun `general list rule filters pickup-only cards by maxPickupKm and returns OPEN_PREVIEW without direct accept`() {
+        val settings = BotSettings(
+            maxPickupKm = 1.5,
+            ratePer1Km = 2200.0,
+            counterOfferEnabled = true,
+        )
+
+        // Sábana con solo recogida ~3,6 km (> 1.5 km): debe omitirse (SKIP) sin abrir
+        val farPreview = OfferParser.parseFromTexts(listOf("~3,6 km", "COL$ 14.000"))!!
+        assertTrue(farPreview.isPickupOnlyPreview)
+        assertEquals(3.6, farPreview.pickupKm, 0.001)
+        val farEval = OfferParser.evaluate(farPreview, settings)
+        assertEquals(OfferAction.REJECT, farEval.action)
+        assertFalse(farEval.matches)
+
+        // Sábana con recogida ~1,2 km (<= 1.5 km): debe devolver OPEN_PREVIEW ("OPEN") para abrir tarjeta, nunca ACCEPT directo
+        val nearPreview = OfferParser.parseFromTexts(listOf("~1,2 km", "COL$ 14.000"))!!
+        assertTrue(nearPreview.isPickupOnlyPreview)
+        assertEquals(1.2, nearPreview.pickupKm, 0.001)
+        val nearEval = OfferParser.evaluate(nearPreview, settings)
+        assertEquals(OfferAction.OPEN_PREVIEW, nearEval.action)
+        assertEquals("OPEN", nearEval.decisionLabel)
+        assertFalse(nearEval.matches)
+        assertEquals("Rec:1.2km | Of:14000 | OPEN", OfferParser.formatDebugSummary(nearPreview, nearEval))
+    }
+
+    @Test
     fun `triggers counteroffer rounded up to 100 when within margin and skips when below margin`() {
-        // 1700 m + 10200 m = 11900 m -> requiredFare = 26180 -> ceil(26180/100)*100 = 26200
+        // 1.7 km + 10.2 km = 11.9 km -> requiredFare = 26180 -> ceil(26180/100)*100 = 26200
         // Margen 25%: 26180 * 0.75 = 19635
         val settings = BotSettings(
-            maxPickupMeters = 2000,
-            ratePer1000m = 2200.0,
+            maxPickupKm = 2.0,
+            ratePer1Km = 2200.0,
             counterOfferEnabled = true,
             counterOfferMaxMarginPercent = 25,
         )
@@ -84,7 +116,6 @@ class OfferParserTest {
         assertEquals("SKIP", lowEval.decisionLabel)
         assertEquals(null, lowEval.counterOfferAmount)
 
-        // Exact multiples of 100 should remain exact
         assertEquals(8800, OfferParser.roundUpToHundred(8800.0))
         assertEquals(26200, OfferParser.roundUpToHundred(26180.0))
     }
@@ -108,18 +139,17 @@ class OfferParserTest {
             children = listOf(nestedCard)
         )
         val settings = BotSettings(
-            maxPickupMeters = 500,
-            ratePer1000m = 2200.0,
+            maxPickupKm = 0.5,
+            ratePer1Km = 2200.0,
             counterOfferEnabled = true,
             counterOfferMaxMarginPercent = 25,
         )
 
         val cards = OfferParser.extractCardsFromSnapshot(root, settings)
         assertEquals(1, cards.size)
-        assertEquals(450, cards[0].offer.pickupMeters)
-        assertEquals(3500, cards[0].offer.tripMeters)
-        assertEquals(3950, cards[0].offer.totalMeters)
-        // 3950 m -> requiredFare = 8690; offer 8700 >= 8690 -> ACCEPT
+        assertEquals(0.45, cards[0].offer.pickupKm, 0.001)
+        assertEquals(3.5, cards[0].offer.tripKm, 0.001)
+        assertEquals(3.95, cards[0].offer.totalKm, 0.001)
         assertEquals(OfferAction.ACCEPT, cards[0].evaluation.action)
     }
 
@@ -151,8 +181,8 @@ class OfferParserTest {
         )
 
         val settings = BotSettings(
-            maxPickupMeters = 500,
-            ratePer1000m = 2200.0,
+            maxPickupKm = 0.5,
+            ratePer1Km = 2200.0,
         )
 
         val cards = OfferParser.extractCardsFromSnapshot(recyclerRoot, settings)
@@ -164,23 +194,22 @@ class OfferParserTest {
         val best = OfferParser.selectBestCard(cards)
         assertNotNull(best)
         assertEquals(30, best!!.nodeId)
-        assertEquals(3000, best.offer.totalMeters)
+        assertEquals(3.0, best.offer.totalKm, 0.001)
     }
 
     @Test
     fun `rejects 1_7 km plus 11_0 km for COL 12200 and merges split card children`() {
         val settings = BotSettings(
-            maxPickupMeters = 2000,
-            ratePer1000m = 2200.0,
+            maxPickupKm = 2.0,
+            ratePer1Km = 2200.0,
             counterOfferEnabled = true,
             counterOfferMaxMarginPercent = 25,
         )
 
-        // Direct text list: 1.7 km + 11.0 km = 12700 m -> requiredFare = 27940 -> 12200 must REJECT (SKIP)
         val offer = OfferParser.parseFromTexts(listOf("1.7 km", "11.0 km", "COL$ 12.200"))!!
-        assertEquals(1700, offer.pickupMeters)
-        assertEquals(11000, offer.tripMeters)
-        assertEquals(12700, offer.totalMeters)
+        assertEquals(1.7, offer.pickupKm, 0.001)
+        assertEquals(11.0, offer.tripKm, 0.001)
+        assertEquals(12.7, offer.totalKm, 0.001)
         assertEquals(12200.0, offer.fare, 0.01)
 
         val eval = OfferParser.evaluate(offer, settings)
@@ -189,7 +218,6 @@ class OfferParserTest {
         assertEquals(OfferAction.REJECT, eval.action)
         assertEquals("SKIP", eval.decisionLabel)
 
-        // Split card snapshot where both halves show the same COL$ 12.200 fare
         val splitCardRoot = OfferNodeSnapshot(
             nodeId = 1,
             texts = emptyList(),
@@ -201,7 +229,7 @@ class OfferParserTest {
         )
         val extracted = OfferParser.extractCardsFromSnapshot(splitCardRoot, settings)
         assertEquals(1, extracted.size)
-        assertEquals(12700, extracted[0].offer.totalMeters)
+        assertEquals(12.7, extracted[0].offer.totalKm, 0.001)
         assertEquals(27940.0, extracted[0].evaluation.requiredFare, 0.01)
         assertEquals(OfferAction.REJECT, extracted[0].evaluation.action)
         assertEquals(null, OfferParser.selectBestCard(extracted))
@@ -217,18 +245,14 @@ class OfferParserTest {
         val stopOffer = OfferParser.extractAndNormalize(
             listOf("500 m", "4,5 km", "1 parada intermedia", "COL$ 13.000")
         )!!
-        assertEquals(500, stopOffer.pickupMeters)
-        assertEquals(4500, stopOffer.tripMeters)
-        assertEquals(5000, stopOffer.totalMeters)
         assertEquals(0.5, stopOffer.pickupKm, 0.001)
         assertEquals(4.5, stopOffer.tripKm, 0.001)
         assertEquals(5.0, stopOffer.totalKm, 0.001)
         assertTrue(stopOffer.hasIntermediateStop)
 
-        // Stage 2 strict stop rejection
         val strictSettings = BotSettings(
-            maxPickupMeters = 1000,
-            ratePer1000m = 2200.0,
+            maxPickupKm = 1.0,
+            ratePer1Km = 2200.0,
             rejectIntermediateStops = true,
             counterOfferEnabled = true,
         )
@@ -237,10 +261,9 @@ class OfferParserTest {
         assertEquals("SKIP", strictEval.decisionLabel)
         assertEquals(null, strictEval.counterOfferAmount)
 
-        // Stage 3 multiplier when intermediate stops are allowed (5000m * 2200 * 1.25 = 13750)
         val multiplierSettings = BotSettings(
-            maxPickupMeters = 1000,
-            ratePer1000m = 2200.0,
+            maxPickupKm = 1.0,
+            ratePer1Km = 2200.0,
             rejectIntermediateStops = false,
             intermediateStopMultiplier = 1.25,
             counterOfferEnabled = true,
@@ -255,10 +278,9 @@ class OfferParserTest {
             OfferParser.formatDebugSummary(stopOffer, multEval)
         )
 
-        // Stage 3 service floor: Math.max(serviceFloor, minRequired)
         val floorSettings = BotSettings(
-            maxPickupMeters = 1000,
-            ratePer1000m = 2200.0,
+            maxPickupKm = 1.0,
+            ratePer1Km = 2200.0,
             serviceFloorFare = 8000.0,
             counterOfferEnabled = false,
         )
@@ -272,3 +294,4 @@ class OfferParserTest {
         )
     }
 }
+

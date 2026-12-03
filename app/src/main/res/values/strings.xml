@@ -17,8 +17,8 @@
     <string name="switch_bot_enabled">Activar Bot automático (ON / OFF)</string>
 
     <string name="section_params_title">Parámetros de Filtrado y Retraso</string>
-    <string name="hint_max_pickup">Recogida máxima (metros)</string>
-    <string name="hint_rate_per_1000m">Valor por 1000 m / 1 km ($)</string>
+    <string name="hint_max_pickup">Recogida máxima (km)</string>
+    <string name="hint_rate_per_1000m">Valor por 1 km ($)</string>
     <string name="hint_service_floor_fare">Piso mínimo servicio ($, 0=off)</string>
     <string name="switch_reject_intermediate_stops">Rechazar paradas intermedias (A→B)</string>
     <string name="hint_intermediate_stop_multiplier">Multiplicador parada (si se permiten, ej. 1.25)</string>

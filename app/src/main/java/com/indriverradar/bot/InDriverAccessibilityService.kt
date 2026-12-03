@@ -181,9 +181,10 @@ class InDriverAccessibilityService : AccessibilityService() {
     }
 
     private fun handleInDriverEvent(event: AccessibilityEvent, settings: BotSettings) {
-        if (settings.maxPickupMeters < 0 ||
-            !settings.ratePer1000m.isFinite() ||
-            settings.ratePer1000m <= 0.0 ||
+        if (!settings.maxPickupKm.isFinite() ||
+            settings.maxPickupKm < 0.0 ||
+            !settings.ratePer1Km.isFinite() ||
+            settings.ratePer1Km <= 0.0 ||
             settings.maxDelayMs < settings.minDelayMs
         ) {
             return
@@ -253,7 +254,10 @@ class InDriverAccessibilityService : AccessibilityService() {
         val cards = OfferParser.extractCardsFromSnapshot(rootSnapshot, settings)
         if (cards.isNotEmpty() && screenHash != lastAuditScreenHash) {
             lastAuditScreenHash = screenHash
-            val preview = cards.maxByOrNull { it.offer.ratePerKm }
+            val preview = OfferParser.selectBestCard(cards)
+                ?: OfferParser.selectBestCounterOfferCard(cards)
+                ?: OfferParser.selectBestPreviewCard(cards)
+                ?: cards.maxByOrNull { it.offer.ratePerKm }
             if (preview != null) {
                 showLiveEvalToastIfDue(
                     now = now,
@@ -323,7 +327,12 @@ class InDriverAccessibilityService : AccessibilityService() {
         } else {
             null
         }
-        val selectedCard = bestCard ?: bestCounterCard ?: cards.maxByOrNull { it.offer.ratePerKm } ?: return
+        val bestPreviewCard = if (bestCard == null && bestCounterCard == null) {
+            OfferParser.selectBestPreviewCard(cards)
+        } else {
+            null
+        }
+        val selectedCard = bestCard ?: bestCounterCard ?: bestPreviewCard ?: cards.maxByOrNull { it.offer.ratePerKm } ?: return
         val cardNode = nodeMap[selectedCard.nodeId]
 
         if (selectedCard.evaluation.action == OfferAction.REJECT) {
@@ -345,6 +354,30 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
 
         if (cardNode == null) return
+
+        if (selectedCard.evaluation.action == OfferAction.OPEN_PREVIEW) {
+            if ((now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return
+            if (selectedCard.offer.signature == lastOfferSignature &&
+                (now - lastProcessedTimestampMs) < DUPLICATE_COOLDOWN_MS
+            ) {
+                return
+            }
+            executeInDriverDecision(
+                offer = selectedCard.offer,
+                settings = settings,
+                now = now,
+                screenHash = screenHash,
+                antiBounceMs = antiBounceMs,
+                tapDurationMs = tapDurationMs,
+                liveScreenTexts = allTexts,
+                acceptNode = null,
+                pencilOrCardNode = null,
+                step1CardNode = cardNode,
+                allowFallbackCoords = false,
+                scanMeta = scanMeta
+            )
+            return
+        }
 
         if (selectedCard.evaluation.action == OfferAction.COUNTER_OFFER) {
             val inlinePencil = findRelativePencilNode(cardNode, scanMeta)
@@ -446,21 +479,21 @@ class InDriverAccessibilityService : AccessibilityService() {
         settings: BotSettings,
         liveScreenTexts: List<String>,
     ): OfferEvaluation {
-        val pickupMeters = offer.pickupMeters
-        val tripMeters = offer.tripMeters
-        val totalMeters = pickupMeters + tripMeters
         val liveFare = OfferParser.extractFareFromTexts(liveScreenTexts)
         val effectiveFare = if (liveFare != null && liveFare < offer.fare) liveFare else offer.fare
         val hasStop = offer.hasIntermediateStop || OfferParser.detectIntermediateStop(liveScreenTexts)
+        val totalKm = offer.pickupKm + offer.tripKm
+        val pickupMeters = (offer.pickupKm * 1000.0).roundToInt()
+        val tripMeters = (offer.tripKm * 1000.0).roundToInt()
         val normalized = offer.copy(
+            pickupKm = offer.pickupKm,
+            tripKm = offer.tripKm,
+            totalKm = totalKm,
             pickupMeters = pickupMeters,
             tripMeters = tripMeters,
-            totalMeters = totalMeters,
+            totalMeters = pickupMeters + tripMeters,
             fare = effectiveFare,
-            pickupKm = pickupMeters / 1000.0,
-            tripKm = tripMeters / 1000.0,
-            totalKm = totalMeters / 1000.0,
-            ratePerKm = if (totalMeters > 0) (effectiveFare / totalMeters.toDouble()) * 1000.0 else 0.0,
+            ratePerKm = if (totalKm > 0.0) effectiveFare / totalKm else 0.0,
             hasIntermediateStop = hasStop
         )
         return OfferParser.evaluate(normalized, settings)
@@ -507,6 +540,32 @@ class InDriverAccessibilityService : AccessibilityService() {
                 return false
             }
 
+            OfferAction.OPEN_PREVIEW -> {
+                if (step1CardNode == null) {
+                    return false
+                }
+                showLiveEvalToastIfDue(
+                    now = now,
+                    screenHash = screenHash,
+                    debugLine = debugLine,
+                    force = false
+                )
+                lastInDriverCardTapMs = now
+                lastOfferSignature = verifiedOffer.signature
+                lastProcessedTimestampMs = now
+                lastStep1ScreenHash = screenHash
+                armedInDriverDetailUntilMs = now + INDRIVER_STEP2_WINDOW_MS
+                armedInDriverOffer = null
+                reportAsync {
+                    BotConfig.updateLastOfferSummary("Abriendo vista previa • $debugLine")
+                }
+                if (!clickNodeOrBounds(step1CardNode, tapDurationMs)) {
+                    armedInDriverDetailUntilMs = 0L
+                    return false
+                }
+                return true
+            }
+
             OfferAction.COUNTER_OFFER -> {
                 armedInDriverDetailUntilMs = 0L
                 armedInDriverOffer = null
@@ -518,6 +577,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                     force = true
                 )
                 if (!settings.counterOfferEnabled ||
+                    verifiedOffer.isPickupOnlyPreview ||
                     verifiedOffer.fare >= minRequired ||
                     counterAmount == null
                 ) {
@@ -567,8 +627,10 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
 
             OfferAction.ACCEPT -> {
-                // Guardia física estricta: jamás aceptar por debajo de minRequired ni con parada rechazada
-                if (verifiedOffer.pickupMeters > settings.maxPickupMeters ||
+                // Guardia física estricta: jamás aceptar sin trayecto, fuera de recogida máxima en km, por debajo de minRequired ni con parada rechazada
+                if (verifiedOffer.isPickupOnlyPreview ||
+                    verifiedOffer.tripKm <= 0.0 ||
+                    verifiedOffer.pickupKm > settings.maxPickupKm + 1e-6 ||
                     (verifiedOffer.hasIntermediateStop && settings.rejectIntermediateStops) ||
                     verifiedOffer.fare < minRequired
                 ) {
@@ -701,35 +763,35 @@ class InDriverAccessibilityService : AccessibilityService() {
     ) {
         counterSequenceJob?.cancel()
         counterSequenceJob = serviceScope.launch {
-            var pencilNode = initialPencilNode ?: findRelativePencilNode(null, initialMeta)
+            var currentMeta = initialMeta
+            var pencilNode = initialPencilNode ?: findRelativePencilNode(null, currentMeta)
 
-            // Si el lápiz no aparece visible en pantalla, desliza horizontalmente de derecha a izquierda la fila rápida
-            if (pencilNode == null) {
-                val swipeCoords = computeQuickOfferSwipeCoords(initialMeta)
-                if (swipeCoords != null) {
-                    Log.i(
-                        TAG,
-                        "Deslizando fila rápida (${swipeCoords.first.first.toInt()},${swipeCoords.first.second.toInt()} -> ${swipeCoords.second.first.toInt()},${swipeCoords.second.second.toInt()}) para mostrar lápiz"
-                    )
-                    RapidFireEngine.dispatchSwipeGesture(
-                        service = this@InDriverAccessibilityService,
-                        startX = swipeCoords.first.first,
-                        startY = swipeCoords.first.second,
-                        endX = swipeCoords.second.first,
-                        endY = swipeCoords.second.second,
-                        durationMs = QUICK_ROW_SWIPE_DURATION_MS
-                    )
-                    delay(SWIPE_REVEAL_DELAY_MS)
-                    val afterSwipeMeta = rescanWindowMeta()
-                    if (afterSwipeMeta != null) {
-                        if (afterSwipeMeta.counterInputNode != null) {
-                            Log.i(TAG, "PENCIL_TAP_OK | Campo de monto abierto tras deslizar")
-                            handlePendingCounterOfferStep(System.currentTimeMillis(), afterSwipeMeta, tapDurationMs)
-                            return@launch
-                        }
-                        pencilNode = findRelativePencilNode(null, afterSwipeMeta)
-                    }
+            // Si el lápiz está oculto, ejecuta hasta MAX_PENCIL_REVEAL_SWIPES arrastres largos de derecha a izquierda sobre los subvalores
+            var swipeAttempt = 1
+            while (pencilNode == null && swipeAttempt <= MAX_PENCIL_REVEAL_SWIPES) {
+                val swipeCoords = computeQuickOfferSwipeCoords(currentMeta) ?: break
+                Log.i(
+                    TAG,
+                    "Deslizando fila rápida intento $swipeAttempt/$MAX_PENCIL_REVEAL_SWIPES (${swipeCoords.first.first.toInt()},${swipeCoords.first.second.toInt()} -> ${swipeCoords.second.first.toInt()},${swipeCoords.second.second.toInt()}) para mostrar lápiz"
+                )
+                RapidFireEngine.dispatchSwipeGesture(
+                    service = this@InDriverAccessibilityService,
+                    startX = swipeCoords.first.first,
+                    startY = swipeCoords.first.second,
+                    endX = swipeCoords.second.first,
+                    endY = swipeCoords.second.second,
+                    durationMs = QUICK_ROW_SWIPE_DURATION_MS
+                )
+                delay(SWIPE_REVEAL_DELAY_MS)
+                val afterSwipeMeta = rescanWindowMeta() ?: break
+                currentMeta = afterSwipeMeta
+                if (afterSwipeMeta.counterInputNode != null) {
+                    Log.i(TAG, "PENCIL_TAP_OK | Campo de monto abierto tras deslizar (intento $swipeAttempt)")
+                    handlePendingCounterOfferStep(System.currentTimeMillis(), afterSwipeMeta, tapDurationMs)
+                    return@launch
                 }
+                pencilNode = findRelativePencilNode(null, afterSwipeMeta)
+                swipeAttempt++
             }
 
             var tapDispatched = false
@@ -738,6 +800,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                 tapDispatched = clickNodeOrBounds(pencilNode, tapDurationMs)
             } else if (settings.inDriverPencilX > 0 && settings.inDriverPencilY > 0) {
                 tapSource = "fallback(${settings.inDriverPencilX},${settings.inDriverPencilY})"
+                Log.w(TAG, "Lápiz no visible tras $MAX_PENCIL_REVEAL_SWIPES deslizamientos; usando respaldo $tapSource")
                 tapDispatched = RapidFireEngine.dispatchUltraFastTap(
                     service = this@InDriverAccessibilityService,
                     x = settings.inDriverPencilX.toFloat(),
@@ -747,7 +810,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
 
             if (!tapDispatched) {
-                Log.w(TAG, "PENCIL_TAP_FAIL | Lápiz no encontrado (ni tras deslizar ni respaldo configurado)")
+                Log.w(TAG, "PENCIL_TAP_FAIL | Lápiz no encontrado tras $MAX_PENCIL_REVEAL_SWIPES deslizamientos ni respaldo configurado")
                 BotConfig.updateLastOfferSummary("PENCIL_TAP_FAIL • $debugLine")
                 clearPendingCounterOffer()
                 return@launch
@@ -1136,31 +1199,34 @@ class InDriverAccessibilityService : AccessibilityService() {
         val arrow = meta.quickOfferArrowNode?.takeIf { it.bounds.bottom <= maxBottom }
 
         val screenWidth = resources.displayMetrics.widthPixels.coerceAtLeast(720)
+        val longStartX = screenWidth * 0.90f
+        val longEndX = screenWidth * 0.10f
+
         if (row.isNotEmpty()) {
             val y = row.map { it.bounds.centerY() }.average().toFloat()
-            val rowRight = maxOf(row.maxOf { it.bounds.right }, arrow?.bounds?.right ?: 0)
-            val rowLeft = row.minOf { it.bounds.left }
-            val startX = rowRight.coerceAtLeast((screenWidth * 0.80f).toInt()).toFloat()
-            val endX = rowLeft.coerceAtMost((screenWidth * 0.18f).toInt()).toFloat()
-            if (startX > endX + 120f) {
+            val rowRight = maxOf(row.maxOf { it.bounds.right }, arrow?.bounds?.right ?: 0).toFloat()
+            val rowLeft = row.minOf { it.bounds.left }.toFloat()
+            val startX = maxOf(rowRight, longStartX).coerceAtMost(screenWidth * 0.95f)
+            val endX = minOf(rowLeft, longEndX).coerceAtLeast(screenWidth * 0.06f)
+            if (startX > endX + 180f) {
                 return (startX to y) to (endX to y)
             }
         }
 
         if (arrow != null) {
             val y = arrow.bounds.centerY().toFloat()
-            val startX = (arrow.bounds.left - 12).coerceAtLeast((screenWidth * 0.72f).toInt()).toFloat()
-            val endX = (screenWidth * 0.18f)
-            if (startX > endX + 120f) {
+            val startX = maxOf((arrow.bounds.left - 8).toFloat(), longStartX).coerceAtMost(screenWidth * 0.95f)
+            val endX = longEndX
+            if (startX > endX + 180f) {
                 return (startX to y) to (endX to y)
             }
         }
 
         if (closeBounds != null) {
             val y = (closeBounds.top - 110).coerceAtLeast(120).toFloat()
-            val startX = (closeBounds.left + closeBounds.width() * 0.86f)
-            val endX = (closeBounds.left + closeBounds.width() * 0.16f)
-            if (startX > endX + 120f) {
+            val startX = maxOf(closeBounds.left + closeBounds.width() * 0.90f, longStartX).coerceAtMost(screenWidth * 0.95f)
+            val endX = minOf(closeBounds.left + closeBounds.width() * 0.10f, longEndX).coerceAtLeast(screenWidth * 0.06f)
+            if (startX > endX + 180f) {
                 return (startX to y) to (endX to y)
             }
         }
@@ -1695,7 +1761,8 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val INDRIVER_STEP2_WINDOW_MS = 3500L
         private const val COUNTER_OFFER_WINDOW_MS = 6000L
         private const val COUNTER_DUPLICATE_COOLDOWN_MS = 5000L
-        private const val QUICK_ROW_SWIPE_DURATION_MS = 160L
+        private const val MAX_PENCIL_REVEAL_SWIPES = 3
+        private const val QUICK_ROW_SWIPE_DURATION_MS = 220L
         private const val SWIPE_REVEAL_DELAY_MS = 220L
         private const val INPUT_OPEN_WAIT_MS = 200L
         private const val INPUT_OPEN_RETRY_WAIT_MS = 250L

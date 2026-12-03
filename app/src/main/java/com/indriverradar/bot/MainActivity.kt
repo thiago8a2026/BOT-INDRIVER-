@@ -51,8 +51,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cardInDriverParams: MaterialCardView
     private lateinit var cardRapidFireParams: MaterialCardView
 
-    private lateinit var etMaxPickupMeters: TextInputEditText
-    private lateinit var etRatePer1000m: TextInputEditText
+    private lateinit var etMaxPickupKm: TextInputEditText
+    private lateinit var etRatePer1Km: TextInputEditText
     private lateinit var etServiceFloorFare: TextInputEditText
     private lateinit var etIntermediateStopMultiplier: TextInputEditText
     private lateinit var switchRejectIntermediateStops: MaterialSwitch
@@ -180,8 +180,8 @@ class MainActivity : AppCompatActivity() {
         cardInDriverParams = findViewById(R.id.cardInDriverParams)
         cardRapidFireParams = findViewById(R.id.cardRapidFireParams)
 
-        etMaxPickupMeters = findViewById(R.id.etMaxPickupMeters)
-        etRatePer1000m = findViewById(R.id.etRatePer1000m)
+        etMaxPickupKm = findViewById(R.id.etMaxPickupKm)
+        etRatePer1Km = findViewById(R.id.etRatePer1Km)
         etServiceFloorFare = findViewById(R.id.etServiceFloorFare)
         etIntermediateStopMultiplier = findViewById(R.id.etIntermediateStopMultiplier)
         switchRejectIntermediateStops = findViewById(R.id.switchRejectIntermediateStops)
@@ -231,8 +231,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadFieldsFromConfig(settings: BotSettings) {
-        etMaxPickupMeters.setText(settings.maxPickupMeters.toString())
-        etRatePer1000m.setText(formatRate(settings.ratePer1000m))
+        etMaxPickupKm.setText(formatRate(settings.maxPickupKm))
+        etRatePer1Km.setText(formatRate(settings.ratePer1Km))
         etServiceFloorFare.setText(formatRate(settings.serviceFloorFare))
         etIntermediateStopMultiplier.setText(formatRate(settings.intermediateStopMultiplier))
         switchRejectIntermediateStops.isChecked = settings.rejectIntermediateStops
@@ -487,8 +487,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (activeProfile == BotProfile.INDRIVER) {
-            val maxPickup = etMaxPickupMeters.text?.toString()?.trim()?.toIntOrNull()
-            val ratePer1000m = etRatePer1000m.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+            val maxPickupKm = etMaxPickupKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+            val ratePer1Km = etRatePer1Km.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
             val serviceFloorFare = etServiceFloorFare.text?.toString()?.trim()
                 ?.ifEmpty { "0" }?.replace(',', '.')?.toDoubleOrNull()
             val rejectStops = switchRejectIntermediateStops.isChecked
@@ -505,25 +505,26 @@ class MainActivity : AppCompatActivity() {
             val counterMargin = etCounterOfferMarginPercent.text?.toString()?.trim()
                 ?.ifEmpty { BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT.toString() }?.toIntOrNull()
 
-            if (maxPickup == null || ratePer1000m == null ||
+            if (maxPickupKm == null || ratePer1Km == null ||
                 serviceFloorFare == null || stopMultiplier == null ||
                 minDelay == null || maxDelay == null ||
                 acceptX == null || acceptY == null ||
                 pencilX == null || pencilY == null || counterMargin == null ||
-                !ratePer1000m.isFinite() || !serviceFloorFare.isFinite() || !stopMultiplier.isFinite()
+                !maxPickupKm.isFinite() || !ratePer1Km.isFinite() ||
+                !serviceFloorFare.isFinite() || !stopMultiplier.isFinite()
             ) {
                 Toast.makeText(this, "Completa todos los campos de inDriver con números válidos.", Toast.LENGTH_SHORT).show()
                 return
             }
 
-            if (maxPickup < 0 || ratePer1000m <= 0.0 || serviceFloorFare < 0.0 ||
+            if (maxPickupKm < 0.0 || ratePer1Km <= 0.0 || serviceFloorFare < 0.0 ||
                 stopMultiplier !in BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER..BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER ||
                 minDelay < 0L || acceptX < 0 || acceptY < 0 || pencilX < 0 || pencilY < 0 ||
                 counterMargin !in 0..BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT
             ) {
                 Toast.makeText(
                     this,
-                    "Recogida >= 0, valor por 1000 m > 0, piso >= 0, multiplicador ${BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER}-${BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER} y margen 0-${BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT}%.",
+                    "Recogida (km) >= 0, valor por 1 km > 0, piso >= 0, multiplicador ${BotConfig.MIN_INTERMEDIATE_STOP_MULTIPLIER}-${BotConfig.MAX_INTERMEDIATE_STOP_MULTIPLIER} y margen 0-${BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT}%.",
                     Toast.LENGTH_LONG
                 ).show()
                 return
@@ -540,8 +541,8 @@ class MainActivity : AppCompatActivity() {
 
             val updated = current.copy(
                 activeProfile = BotProfile.INDRIVER,
-                maxPickupMeters = maxPickup,
-                ratePer1000m = ratePer1000m,
+                maxPickupKm = maxPickupKm,
+                ratePer1Km = ratePer1Km,
                 serviceFloorFare = serviceFloorFare,
                 rejectIntermediateStops = rejectStops,
                 intermediateStopMultiplier = stopMultiplier,

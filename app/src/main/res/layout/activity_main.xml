@@ -381,10 +381,11 @@
                         android:hint="@string/hint_max_pickup">
 
                         <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etMaxPickupMeters"
+                            android:id="@+id/etMaxPickupKm"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:inputType="number" />
+                            android:digits="0123456789.,"
+                            android:inputType="numberDecimal" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
@@ -396,9 +397,10 @@
                         android:hint="@string/hint_rate_per_1000m">
 
                         <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etRatePer1000m"
+                            android:id="@+id/etRatePer1Km"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:digits="0123456789.,"
                             android:inputType="numberDecimal" />
                     </com.google.android.material.textfield.TextInputLayout>
                 </LinearLayout>

@@ -26,8 +26,8 @@ enum class BotProfile(val storageValue: String) {
  */
 data class BotSettings(
     val activeProfile: BotProfile = BotProfile.INDRIVER,
-    val maxPickupMeters: Int = 500,
-    val ratePer1000m: Double = OfferParser.DEFAULT_RATE_PER_1000M,
+    val maxPickupKm: Double = BotConfig.DEFAULT_MAX_PICKUP_KM,
+    val ratePer1Km: Double = OfferParser.DEFAULT_RATE_PER_1KM,
     val serviceFloorFare: Double = 0.0,
     val rejectIntermediateStops: Boolean = true,
     val intermediateStopMultiplier: Double = BotConfig.DEFAULT_INTERMEDIATE_STOP_MULTIPLIER,
@@ -78,6 +78,7 @@ object BotConfig {
     const val MIN_RAPID_LOCKOUT_MS = 1000L
     const val DEFAULT_RAPID_LOCKOUT_MS = 30_000L
     const val INDRIVER_UNAVAILABLE_LOCKOUT_MS = 30_000L
+    const val DEFAULT_MAX_PICKUP_KM = 1.5
     const val DEFAULT_COUNTER_OFFER_MARGIN_PERCENT = 25
     const val MAX_COUNTER_OFFER_MARGIN_PERCENT = 90
     const val DEFAULT_INTERMEDIATE_STOP_MULTIPLIER = 1.25
@@ -90,6 +91,7 @@ object BotConfig {
     private const val KEY_RATE_2200_V5_MIGRATED = "rate_2200_v5_migrated"
     private const val KEY_ACTIVE_PROFILE = "active_profile"
     private const val KEY_MAX_PICKUP_METERS = "max_pickup_meters"
+    private const val KEY_MAX_PICKUP_KM = "max_pickup_km"
     private const val KEY_MIN_RATE_PER_KM = "min_rate_per_km"
     private const val KEY_SERVICE_FLOOR_FARE = "service_floor_fare"
     private const val KEY_REJECT_INTERMEDIATE_STOPS = "reject_intermediate_stops"
@@ -152,8 +154,10 @@ object BotConfig {
     }
 
     fun saveSettings(context: Context, settings: BotSettings) {
-        val safeRatePer1000m = settings.ratePer1000m.takeIf { it.isFinite() && it > 0.0 }
-            ?: OfferParser.DEFAULT_RATE_PER_1000M
+        val safeMaxPickupKm = settings.maxPickupKm.takeIf { it.isFinite() && it >= 0.0 }
+            ?: DEFAULT_MAX_PICKUP_KM
+        val safeRatePer1Km = settings.ratePer1Km.takeIf { it.isFinite() && it > 0.0 }
+            ?: OfferParser.DEFAULT_RATE_PER_1KM
         val safeServiceFloor = settings.serviceFloorFare.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
         val safeStopMultiplier = settings.intermediateStopMultiplier
             .takeIf { it.isFinite() }
@@ -162,8 +166,8 @@ object BotConfig {
         val safeMinDelay = settings.minDelayMs.coerceAtLeast(0L)
 
         val normalized = settings.copy(
-            maxPickupMeters = settings.maxPickupMeters.coerceAtLeast(0),
-            ratePer1000m = safeRatePer1000m,
+            maxPickupKm = safeMaxPickupKm,
+            ratePer1Km = safeRatePer1Km,
             serviceFloorFare = safeServiceFloor,
             intermediateStopMultiplier = safeStopMultiplier,
             minDelayMs = safeMinDelay,
@@ -196,8 +200,8 @@ object BotConfig {
             .putBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, true)
             .putBoolean(KEY_RATE_2200_V5_MIGRATED, true)
             .putString(KEY_ACTIVE_PROFILE, normalized.activeProfile.storageValue)
-            .putInt(KEY_MAX_PICKUP_METERS, normalized.maxPickupMeters)
-            .putFloat(KEY_MIN_RATE_PER_KM, normalized.ratePer1000m.toFloat())
+            .putFloat(KEY_MAX_PICKUP_KM, normalized.maxPickupKm.toFloat())
+            .putFloat(KEY_MIN_RATE_PER_KM, normalized.ratePer1Km.toFloat())
             .putFloat(KEY_SERVICE_FLOOR_FARE, normalized.serviceFloorFare.toFloat())
             .putBoolean(KEY_REJECT_INTERMEDIATE_STOPS, normalized.rejectIntermediateStops)
             .putFloat(KEY_INTERMEDIATE_STOP_MULTIPLIER, normalized.intermediateStopMultiplier.toFloat())
@@ -298,9 +302,9 @@ object BotConfig {
         }
 
         if (needV5 && sp.contains(KEY_MIN_RATE_PER_KM)) {
-            val oldRate = sp.getFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_RATE_PER_1000M.toFloat())
+            val oldRate = sp.getFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_RATE_PER_1KM.toFloat())
             if (oldRate <= 2000f) {
-                editor.putFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_RATE_PER_1000M.toFloat())
+                editor.putFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_RATE_PER_1KM.toFloat())
             }
         }
         editor.apply()
@@ -308,14 +312,24 @@ object BotConfig {
 
     private fun readFromPrefs(sp: SharedPreferences): BotSettings {
         val defaults = BotSettings()
+        val storedPickupKm = when {
+            sp.contains(KEY_MAX_PICKUP_KM) -> sp.getFloat(KEY_MAX_PICKUP_KM, defaults.maxPickupKm.toFloat())
+                .toDouble()
+                .takeIf { it.isFinite() && it >= 0.0 } ?: defaults.maxPickupKm
+            sp.contains(KEY_MAX_PICKUP_METERS) -> {
+                val legacyMeters = sp.getInt(KEY_MAX_PICKUP_METERS, 500)
+                if (legacyMeters == 500) defaults.maxPickupKm else (legacyMeters / 1000.0).coerceAtLeast(0.0)
+            }
+            else -> defaults.maxPickupKm
+        }
         return BotSettings(
             activeProfile = BotProfile.fromStorage(
                 sp.getString(KEY_ACTIVE_PROFILE, defaults.activeProfile.storageValue)
             ),
-            maxPickupMeters = sp.getInt(KEY_MAX_PICKUP_METERS, defaults.maxPickupMeters),
-            ratePer1000m = sp.getFloat(KEY_MIN_RATE_PER_KM, defaults.ratePer1000m.toFloat())
+            maxPickupKm = storedPickupKm,
+            ratePer1Km = sp.getFloat(KEY_MIN_RATE_PER_KM, defaults.ratePer1Km.toFloat())
                 .toDouble()
-                .takeIf { it.isFinite() && it > 0.0 } ?: defaults.ratePer1000m,
+                .takeIf { it.isFinite() && it > 0.0 } ?: defaults.ratePer1Km,
             serviceFloorFare = sp.getFloat(KEY_SERVICE_FLOOR_FARE, defaults.serviceFloorFare.toFloat())
                 .toDouble()
                 .takeIf { it.isFinite() && it >= 0.0 } ?: defaults.serviceFloorFare,

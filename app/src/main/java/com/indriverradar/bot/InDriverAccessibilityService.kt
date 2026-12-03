@@ -82,7 +82,7 @@ class InDriverAccessibilityService : AccessibilityService() {
     @Volatile
     private var inDriverUnavailableLockUntilMs: Long = 0L
 
-    // Pausa de estabilización (~350 ms) y memoria temporal de tarjetas descartadas
+    // Pausa de estabilización y memoria temporal (90 s) de tarjetas abiertas, ofertadas o cerradas
     @Volatile
     private var inDriverStabilizeUntilMs: Long = 0L
 
@@ -92,9 +92,15 @@ class InDriverAccessibilityService : AccessibilityService() {
     private var openedCardKey: String? = null
 
     @Volatile
+    private var openedCardAliasKey: String? = null
+
+    @Volatile
     private var openedCardAtMs: Long = 0L
 
-    private val discardedInDriverCards = ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var lastSeenToastScreenHash: Int = 0
+
+    private val seenInDriverCards = ConcurrentHashMap<String, Long>()
 
     // Estado de contraoferta automática (ícono lápiz -> Ofrece tu tarifa)
     @Volatile
@@ -114,6 +120,12 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var pendingCounterLastValidAmount: Int = 0
+
+    @Volatile
+    private var pendingCounterCardKey: String? = null
+
+    @Volatile
+    private var pendingCounterCardAliasKey: String? = null
 
     @Volatile
     private var pendingCounterOfferSignature: String? = null
@@ -140,6 +152,9 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastCounterSubmittedAtMs: Long = 0L
+
+    @Volatile
+    private var awaitingPostCounterCloseCheck: Boolean = false
 
     // Estado para modo P1000 / Disparo Rápido
     @Volatile
@@ -278,19 +293,16 @@ class InDriverAccessibilityService : AccessibilityService() {
             BotConfig.MAX_RAPID_GESTURE_DURATION_MS
         )
 
+        if (counterSequenceJob?.isActive == true) {
+            return
+        }
+
         if (pendingCounterOfferAmount > 0 && now < pendingCounterOfferUntilMs) {
             if (handlePendingCounterOfferStep(now, scanMeta, tapDurationMs)) {
                 return
             }
-            if (counterSequenceJob?.isActive == true) {
-                return
-            }
         } else if (pendingCounterOfferAmount > 0 && now >= pendingCounterOfferUntilMs) {
             clearPendingCounterOffer()
-        }
-
-        if (counterSequenceJob?.isActive == true) {
-            return
         }
 
         val screenHash = allTexts.hashCode()
@@ -317,37 +329,56 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
 
         // FILTRO 2 — TARJETA ABIERTA (solo trayecto A -> B)
-        val isDetailCandidate = cards.size <= 1 && (
+        val hasExplicitDetailUI = scanMeta.closeButtonNode != null ||
+            scanMeta.closeButtonBounds != null ||
+            scanMeta.counterInputNode != null ||
+            scanMeta.counterSubmitNode != null ||
+            scanMeta.pencilButtonNode != null ||
+            scanMeta.quickOfferChips.isNotEmpty() ||
+            scanMeta.quickOfferArrowNode != null
+        val isDetailCandidate = (cards.size <= 1 && (
             scanMeta.acceptButtonNode != null ||
-                scanMeta.closeButtonNode != null ||
-                scanMeta.pencilButtonNode != null ||
-                scanMeta.closeButtonBounds != null ||
-                scanMeta.quickOfferChips.isNotEmpty() ||
-                scanMeta.quickOfferArrowNode != null ||
+                hasExplicitDetailUI ||
                 (isStep2Armed && (isWindowStateChange || screenHash != lastStep1ScreenHash))
-            )
+            )) || (isStep2Armed && hasExplicitDetailUI)
 
         if (isDetailCandidate) {
-            val detailOffer = cards.firstOrNull()?.offer ?: OfferParser.extractAndNormalize(allTexts)
+            // Si venimos de enviar una contraoferta y ya pasó la espera de 3s en la misma tarjeta, cerrarla y seguir
+            if (awaitingPostCounterCloseCheck &&
+                (now - lastCounterSubmittedAtMs) >= COUNTER_SENT_WAIT_MS &&
+                (scanMeta.closeButtonNode != null || scanMeta.quickOfferChips.isNotEmpty() || scanMeta.pencilButtonNode != null)
+            ) {
+                val offeredDetail = OfferParser.extractAndNormalize(allTexts) ?: cards.firstOrNull()?.offer
+                awaitingPostCounterCloseCheck = false
+                closeDetailCardAndStabilize(
+                    now = now,
+                    reasonLine = "SKIP_SEEN • Oferta ya enviada (cerrando para continuar)",
+                    scanMeta = scanMeta,
+                    detailOffer = offeredDetail,
+                    liveTexts = allTexts,
+                    tapDurationMs = tapDurationMs
+                )
+                return
+            }
+
+            val fullScreenOffer = OfferParser.extractAndNormalize(allTexts)
+            val cardOffer = cards.firstOrNull()?.offer
+            val detailOffer = when {
+                fullScreenOffer != null && !fullScreenOffer.isPickupOnlyPreview && fullScreenOffer.tripKm > 0.0 -> fullScreenOffer
+                cardOffer != null && !cardOffer.isPickupOnlyPreview && cardOffer.tripKm > 0.0 -> cardOffer
+                else -> fullScreenOffer ?: cardOffer
+            }
             val candidateOffer = detailOffer ?: if (isStep2Armed) armedInDriverOffer else null
 
-            // Si no cargó tripKm (A->B <= 0 o solo 1 distancia visible), marca SIN_AB, pulsa "Cerrar" y espera ~350 ms
+            // Si no cargó tripKm (A->B <= 0 o solo 1 distancia visible), dar margen adicional tras los 500 ms antes de cerrar
             if (candidateOffer == null || candidateOffer.isPickupOnlyPreview || candidateOffer.tripKm <= 0.0) {
-                val hasDetailControls = scanMeta.acceptButtonNode != null ||
-                    scanMeta.closeButtonNode != null ||
-                    scanMeta.quickOfferChips.isNotEmpty() ||
-                    scanMeta.pencilButtonNode != null
-                if (!hasDetailControls && isStep2Armed && openedCardAtMs > 0L &&
-                    (now - openedCardAtMs) < (CARD_STABILIZE_DELAY_MS + SIN_AB_LOAD_GRACE_MS)
+                if (openedCardAtMs > 0L &&
+                    (now - openedCardAtMs) < (CARD_OPEN_STABILIZE_DELAY_MS + SIN_AB_LOAD_GRACE_MS)
                 ) {
                     scheduleStabilizedRescan(SIN_AB_LOAD_GRACE_MS)
                     return
                 }
-                if (hasDetailControls && openedCardAtMs > 0L &&
-                    (now - openedCardAtMs) < (CARD_STABILIZE_DELAY_MS + SIN_AB_LOAD_GRACE_MS) &&
-                    candidateOffer != null && candidateOffer.isPickupOnlyPreview
-                ) {
-                    scheduleStabilizedRescan(SIN_AB_LOAD_GRACE_MS)
+                if (!hasExplicitDetailUI && !isStep2Armed) {
                     return
                 }
                 val fareInt = candidateOffer?.fare?.roundToInt()
@@ -384,7 +415,8 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        // FILTRO 1 — EN LA SÁBANA ("Solicitudes de viaje", sin abrir tarjeta si recogida supera recogidaMaximaKm o ya fue descartada)
+        // FILTRO 1 — EN LA SÁBANA ("Solicitudes de viaje", sin abrir tarjeta si recogida supera recogidaMaximaKm o ya fue vista/ofertada en últimos 90s)
+        awaitingPostCounterCloseCheck = false
         if (cards.isEmpty()) return
 
         if (screenHash == lastScreenHash &&
@@ -394,9 +426,19 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
         lastScreenHash = screenHash
 
-        val discardedKeys = pruneAndGetActiveDiscardedKeys(now)
-        val eligibleCards = cards.filterNot { it.cardKey.isNotEmpty() && it.cardKey in discardedKeys }
-        if (eligibleCards.isEmpty()) return
+        val seenKeys = pruneAndGetActiveSeenKeys(now)
+        val seenSkippedCards = cards.filter { isCardAlreadySeen(it, seenKeys) }
+        val eligibleCards = cards.filterNot { isCardAlreadySeen(it, seenKeys) }
+        if (eligibleCards.isEmpty()) {
+            if (seenSkippedCards.isNotEmpty() && screenHash != lastSeenToastScreenHash) {
+                lastSeenToastScreenHash = screenHash
+                val skipSeenMsg = "SKIP_SEEN • ${seenSkippedCards.size} solicitud(es) reciente(s) (90s)"
+                Log.i(TAG, skipSeenMsg)
+                showLiveEvalToastIfDue(now = now, screenHash = screenHash, debugLine = skipSeenMsg, force = false)
+                reportAsync { BotConfig.updateLastOfferSummary(skipSeenMsg) }
+            }
+            return
+        }
 
         val bestCard = OfferParser.selectBestCard(eligibleCards)
         val bestCounterCard = if (bestCard == null && settings.counterOfferEnabled) {
@@ -411,6 +453,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
         val selectedCard = bestCard ?: bestCounterCard ?: bestPreviewCard ?: eligibleCards.maxByOrNull { it.offer.ratePerKm } ?: return
         val cardNode = nodeMap[selectedCard.nodeId]
+        val selectedAliasKey = buildStableCardAliasKey(selectedCard.cardKey, selectedCard.offer)
 
         if (selectedCard.evaluation.action == OfferAction.REJECT) {
             executeInDriverDecision(
@@ -440,6 +483,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                 return
             }
             openedCardKey = selectedCard.cardKey
+            openedCardAliasKey = selectedAliasKey
             openedCardAtMs = now
             executeInDriverDecision(
                 offer = selectedCard.offer,
@@ -470,10 +514,9 @@ class InDriverAccessibilityService : AccessibilityService() {
             ) {
                 return
             }
-            if (!useInlineCounter) {
-                openedCardKey = selectedCard.cardKey
-                openedCardAtMs = now
-            }
+            openedCardKey = selectedCard.cardKey
+            openedCardAliasKey = selectedAliasKey
+            openedCardAtMs = now
             executeInDriverDecision(
                 offer = selectedCard.offer,
                 settings = settings,
@@ -525,6 +568,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
 
         openedCardKey = selectedCard.cardKey
+        openedCardAliasKey = selectedAliasKey
         openedCardAtMs = now
         executeInDriverDecision(
             offer = selectedCard.offer,
@@ -549,6 +593,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         inDriverStabilizeUntilMs = 0L
         inDriverStabilizeJob?.cancel()
         openedCardKey = null
+        openedCardAliasKey = null
         openedCardAtMs = 0L
         clearPendingCounterOffer()
         pendingClickJob?.cancel()
@@ -560,9 +605,9 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun pruneAndGetActiveDiscardedKeys(now: Long): Set<String> {
+    private fun pruneAndGetActiveSeenKeys(now: Long): Set<String> {
         val active = HashSet<String>()
-        val it = discardedInDriverCards.entries.iterator()
+        val it = seenInDriverCards.entries.iterator()
         while (it.hasNext()) {
             val entry = it.next()
             if (entry.value <= now) {
@@ -574,21 +619,66 @@ class InDriverAccessibilityService : AccessibilityService() {
         return active
     }
 
-    private fun markCurrentOpenedCardDiscarded(
+    private fun extractDescriptorsFromCardKey(cardKey: String): String {
+        if (cardKey.isEmpty()) return ""
+        val firstSep = cardKey.indexOf('_')
+        if (firstSep < 0) return ""
+        val secondSep = cardKey.indexOf('_', firstSep + 1)
+        if (secondSep < 0 || secondSep + 1 >= cardKey.length) return ""
+        return cardKey.substring(secondSep + 1)
+    }
+
+    private fun buildStableCardAliasKey(cardKey: String, offer: ParsedOffer?): String {
+        val descriptors = extractDescriptorsFromCardKey(cardKey)
+        if (descriptors.length >= 4 && offer != null) {
+            return "desc_${offer.fare.roundToInt()}_$descriptors"
+        }
+        return ""
+    }
+
+    private fun isCardAlreadySeen(card: ScannedOfferCard, seenKeys: Set<String>): Boolean {
+        if (card.cardKey.isNotEmpty() && card.cardKey in seenKeys) return true
+        val alias = buildStableCardAliasKey(card.cardKey, card.offer)
+        return alias.isNotEmpty() && alias in seenKeys
+    }
+
+    private fun recordCardSeen(
+        expiryMs: Long,
+        vararg keys: String?,
+    ) {
+        for (key in keys) {
+            val clean = key?.trim().orEmpty()
+            if (clean.isNotEmpty()) {
+                val prev = seenInDriverCards[clean] ?: 0L
+                if (expiryMs > prev) {
+                    seenInDriverCards[clean] = expiryMs
+                }
+            }
+        }
+    }
+
+    private fun markCurrentOpenedCardSeen(
         now: Long,
         detailOffer: ParsedOffer?,
         liveTexts: List<String>,
+        ttlMs: Long = SEEN_CARD_TTL_MS,
     ) {
-        val expiry = now + DISCARDED_CARD_TTL_MS
-        openedCardKey?.takeIf { it.isNotEmpty() }?.let { key ->
-            discardedInDriverCards[key] = expiry
+        val expiry = now + ttlMs
+        val detailKey = if (detailOffer != null) {
+            OfferParser.buildCardFingerprint(detailOffer, liveTexts)
+        } else {
+            ""
         }
-        if (detailOffer != null) {
-            val detailKey = OfferParser.buildCardFingerprint(detailOffer, liveTexts)
-            if (detailKey.isNotEmpty()) {
-                discardedInDriverCards[detailKey] = expiry
-            }
-        }
+        val detailAlias = buildStableCardAliasKey(detailKey, detailOffer)
+        recordCardSeen(
+            expiryMs = expiry,
+            openedCardKey,
+            openedCardAliasKey,
+            pendingCounterCardKey,
+            pendingCounterCardAliasKey,
+            detailKey,
+            detailAlias
+        )
     }
 
     private fun scheduleStabilizedRescan(delayMs: Long) {
@@ -610,12 +700,13 @@ class InDriverAccessibilityService : AccessibilityService() {
         liveTexts: List<String>,
         tapDurationMs: Long,
     ) {
-        markCurrentOpenedCardDiscarded(now, detailOffer, liveTexts)
+        markCurrentOpenedCardSeen(now, detailOffer, liveTexts)
         armedInDriverDetailUntilMs = 0L
         armedInDriverOffer = null
         openedCardKey = null
+        openedCardAliasKey = null
         openedCardAtMs = 0L
-        clearPendingCounterOffer()
+        clearPendingCounterOffer(cancelJob = true)
 
         Log.i(TAG, reasonLine)
         showLiveEvalToastIfDue(
@@ -634,12 +725,12 @@ class InDriverAccessibilityService : AccessibilityService() {
         } else {
             false
         }
-        if (!closed) {
+        if (!closed && (scanMeta.closeButtonBounds != null || scanMeta.acceptButtonNode != null || scanMeta.quickOfferChips.isNotEmpty() || scanMeta.pencilButtonNode != null || scanMeta.counterInputNode != null)) {
             runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
         }
 
-        inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_STABILIZE_DELAY_MS
-        scheduleStabilizedRescan(CARD_STABILIZE_DELAY_MS)
+        inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_CLOSE_STABILIZE_DELAY_MS
+        scheduleStabilizedRescan(CARD_CLOSE_STABILIZE_DELAY_MS)
     }
 
     /**
@@ -703,9 +794,13 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         when (evaluation.action) {
             OfferAction.REJECT -> {
-                if (step1CardNode == null &&
-                    (scanMeta.closeButtonNode != null || scanMeta.acceptButtonNode != null || scanMeta.quickOfferChips.isNotEmpty())
-                ) {
+                val hasDetailUI = scanMeta.closeButtonNode != null ||
+                    scanMeta.closeButtonBounds != null ||
+                    scanMeta.quickOfferChips.isNotEmpty() ||
+                    scanMeta.pencilButtonNode != null ||
+                    scanMeta.counterInputNode != null ||
+                    (armedInDriverDetailUntilMs > now && scanMeta.acceptButtonNode != null)
+                if (step1CardNode == null && hasDetailUI) {
                     closeDetailCardAndStabilize(
                         now = now,
                         reasonLine = debugLine,
@@ -752,11 +847,13 @@ class InDriverAccessibilityService : AccessibilityService() {
                 if (!clickNodeOrBounds(step1CardNode, tapDurationMs)) {
                     armedInDriverDetailUntilMs = 0L
                     openedCardKey = null
+                    openedCardAliasKey = null
                     openedCardAtMs = 0L
                     return false
                 }
-                inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_STABILIZE_DELAY_MS
-                scheduleStabilizedRescan(CARD_STABILIZE_DELAY_MS)
+                recordCardSeen(now + SEEN_CARD_TTL_MS, openedCardKey, openedCardAliasKey)
+                inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_OPEN_STABILIZE_DELAY_MS
+                scheduleStabilizedRescan(CARD_OPEN_STABILIZE_DELAY_MS)
                 return true
             }
 
@@ -799,6 +896,8 @@ class InDriverAccessibilityService : AccessibilityService() {
                     extractMaxQuickChipAmount(scanMeta)
                 )
                 pendingCounterLastValidAmount = 0
+                pendingCounterCardKey = openedCardKey
+                pendingCounterCardAliasKey = openedCardAliasKey
                 pendingCounterOfferSignature = verifiedOffer.signature
                 pendingCounterOfferUntilMs = now + COUNTER_OFFER_WINDOW_MS
                 pendingCounterPencilTappedAtMs = 0L
@@ -806,19 +905,24 @@ class InDriverAccessibilityService : AccessibilityService() {
                 lastCounterTextSetAtMs = 0L
 
                 if (tapCardInstead) {
-                    clickNodeOrBounds(step1CardNode!!, tapDurationMs)
-                    inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_STABILIZE_DELAY_MS
-                    scheduleStabilizedRescan(CARD_STABILIZE_DELAY_MS)
-                    reportAsync {
-                        BotConfig.updateLastOfferSummary("COUNTER $$counterAmount (abriendo tarjeta) • $debugLine")
+                    if (clickNodeOrBounds(step1CardNode!!, tapDurationMs)) {
+                        recordCardSeen(now + SEEN_CARD_TTL_MS, openedCardKey, openedCardAliasKey)
+                        inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_OPEN_STABILIZE_DELAY_MS
+                        scheduleStabilizedRescan(CARD_OPEN_STABILIZE_DELAY_MS)
+                        reportAsync {
+                            BotConfig.updateLastOfferSummary("COUNTER $$counterAmount (abriendo tarjeta) • $debugLine")
+                        }
+                        return true
                     }
-                    return true
+                    clearPendingCounterOffer()
+                    return false
                 }
 
                 launchCounterOfferSequence(
                     settings = settings,
                     initialPencilNode = pencilOrCardNode,
                     initialMeta = scanMeta,
+                    initialTexts = liveScreenTexts,
                     counterAmount = counterAmount,
                     tapDurationMs = tapDurationMs,
                     debugLine = debugLine
@@ -861,8 +965,14 @@ class InDriverAccessibilityService : AccessibilityService() {
                     if (!clickNodeOrBounds(step1CardNode, tapDurationMs)) {
                         armedInDriverDetailUntilMs = 0L
                         armedInDriverOffer = null
+                        openedCardKey = null
+                        openedCardAliasKey = null
+                        openedCardAtMs = 0L
                         return false
                     }
+                    recordCardSeen(now + SEEN_CARD_TTL_MS, openedCardKey, openedCardAliasKey)
+                    inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_OPEN_STABILIZE_DELAY_MS
+                    scheduleStabilizedRescan(CARD_OPEN_STABILIZE_DELAY_MS)
                     return true
                 }
 
@@ -877,6 +987,10 @@ class InDriverAccessibilityService : AccessibilityService() {
                 if (acceptNode != null) {
                     val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(acceptNode) }.getOrDefault(false)
                     if (clicked) {
+                        markCurrentOpenedCardSeen(now, verifiedOffer, liveScreenTexts)
+                        openedCardKey = null
+                        openedCardAliasKey = null
+                        openedCardAtMs = 0L
                         reportAsync {
                             val count = BotConfig.incrementAcceptedCount()
                             BotConfig.updateLastOfferSummary("$debugLine • Total: $count")
@@ -896,6 +1010,10 @@ class InDriverAccessibilityService : AccessibilityService() {
                             durationMs = tapDurationMs
                         ) { ok ->
                             if (ok) {
+                                markCurrentOpenedCardSeen(System.currentTimeMillis(), verifiedOffer, liveScreenTexts)
+                                openedCardKey = null
+                                openedCardAliasKey = null
+                                openedCardAtMs = 0L
                                 reportAsync {
                                     val count = BotConfig.incrementAcceptedCount()
                                     BotConfig.updateLastOfferSummary("$debugLine • Total: $count")
@@ -914,6 +1032,10 @@ class InDriverAccessibilityService : AccessibilityService() {
                         durationMs = tapDurationMs
                     ) { ok ->
                         if (ok) {
+                            markCurrentOpenedCardSeen(System.currentTimeMillis(), verifiedOffer, liveScreenTexts)
+                            openedCardKey = null
+                            openedCardAliasKey = null
+                            openedCardAtMs = 0L
                             reportAsync {
                                 val count = BotConfig.incrementAcceptedCount()
                                 BotConfig.updateLastOfferSummary("$debugLine • Total: $count")
@@ -942,8 +1064,10 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun clearPendingCounterOffer() {
-        counterSequenceJob?.cancel()
+    private fun clearPendingCounterOffer(cancelJob: Boolean = true) {
+        if (cancelJob) {
+            counterSequenceJob?.cancel()
+        }
         counterSequenceJob = null
         pendingCounterOfferAmount = 0
         pendingCounterTripKm = 0.0
@@ -951,6 +1075,8 @@ class InDriverAccessibilityService : AccessibilityService() {
         pendingCounterOriginalOffer = 0
         pendingCounterMaxQuickChipAmount = 0
         pendingCounterLastValidAmount = 0
+        pendingCounterCardKey = null
+        pendingCounterCardAliasKey = null
         pendingCounterOfferSignature = null
         pendingCounterOfferUntilMs = 0L
         pendingCounterPencilTappedAtMs = 0L
@@ -962,6 +1088,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         settings: BotSettings,
         initialPencilNode: AccessibilityNodeInfo?,
         initialMeta: InDriverTreeScanMeta,
+        initialTexts: List<String>,
         counterAmount: Int,
         tapDurationMs: Long,
         debugLine: String,
@@ -970,7 +1097,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         counterSequenceJob = serviceScope.launch {
             var currentMeta = initialMeta
             if (currentMeta.counterInputNode != null) {
-                writeAndSubmitCounterInSequence(currentMeta, emptyList(), tapDurationMs)
+                writeAndSubmitCounterInSequence(currentMeta, initialTexts, tapDurationMs)
                 return@launch
             }
 
@@ -1024,9 +1151,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
 
             if (!tapDispatched) {
-                Log.w(TAG, "PENCIL_TAP_FAIL | Lápiz no encontrado tras $MAX_PENCIL_REVEAL_SWIPES deslizamientos ni respaldo configurado")
-                BotConfig.updateLastOfferSummary("PENCIL_TAP_FAIL • $debugLine")
-                clearPendingCounterOffer()
+                closeDetailCardFromSequence("PENCIL_TAP_FAIL • $debugLine", tapDurationMs)
                 return@launch
             }
 
@@ -1057,9 +1182,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                 writeAndSubmitCounterInSequence(retryTap.first, retryTap.second, tapDurationMs)
             } else {
                 pendingCounterPencilAwaitingVerify = false
-                Log.w(TAG, "PENCIL_TAP_FAIL | $tapSource no abrió el campo de entrada de monto")
-                BotConfig.updateLastOfferSummary("PENCIL_TAP_FAIL: no abrió monto")
-                clearPendingCounterOffer()
+                closeDetailCardFromSequence("PENCIL_TAP_FAIL: no abrió monto • $debugLine", tapDurationMs)
             }
         }
     }
@@ -1158,15 +1281,52 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
 
         val failLine = buildCounterAuditLine(usedAmount = 0, actionLabel = "COUNTER_FAIL")
-        Log.w(TAG, failLine)
+        closeDetailCardFromSequence(failLine, tapDurationMs)
+    }
+
+    private fun closeDetailCardFromSequence(
+        reasonLine: String,
+        tapDurationMs: Long,
+    ) {
+        val now = System.currentTimeMillis()
+        val live = rescanWindowMetaWithTexts()
+        val meta = live?.first
+        val texts = live?.second.orEmpty()
+        val detailOffer = if (texts.isNotEmpty()) OfferParser.extractAndNormalize(texts) else null
+
+        markCurrentOpenedCardSeen(now, detailOffer, texts)
+        armedInDriverDetailUntilMs = 0L
+        armedInDriverOffer = null
+        openedCardKey = null
+        openedCardAliasKey = null
+        openedCardAtMs = 0L
+        clearPendingCounterOffer(cancelJob = false)
+
+        Log.w(TAG, reasonLine)
         showLiveEvalToastIfDue(
-            now = System.currentTimeMillis(),
-            screenHash = verifyTexts.hashCode(),
-            debugLine = failLine,
+            now = now,
+            screenHash = texts.hashCode(),
+            debugLine = reasonLine,
             force = true
         )
-        BotConfig.updateLastOfferSummary(failLine)
-        clearPendingCounterOffer()
+        reportAsync {
+            BotConfig.updateLastOfferSummary(reasonLine)
+        }
+
+        val closeNode = meta?.closeButtonNode
+        val closed = if (closeNode != null) {
+            clickNodeOrBounds(closeNode, tapDurationMs)
+        } else {
+            false
+        }
+        if (!closed && meta != null &&
+            (meta.closeButtonBounds != null || meta.acceptButtonNode != null || meta.quickOfferChips.isNotEmpty() || meta.pencilButtonNode != null || meta.counterInputNode != null)
+        ) {
+            runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+        }
+
+        inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_CLOSE_STABILIZE_DELAY_MS
+        scheduleStabilizedRescan(CARD_CLOSE_STABILIZE_DELAY_MS)
     }
 
     private fun dispatchCounterSubmit(
@@ -1184,21 +1344,34 @@ class InDriverAccessibilityService : AccessibilityService() {
     private fun finalizeSubmittedCounter(usedAmount: Int) {
         val now = System.currentTimeMillis()
         val sig = pendingCounterOfferSignature
-        val logLine = buildCounterAuditLine(usedAmount = usedAmount, actionLabel = "COUNTER")
+        val logLine = "${buildCounterAuditLine(usedAmount = usedAmount, actionLabel = "COUNTER")} • OFFER_SENT_WAIT_3S"
+
+        val live = rescanWindowMetaWithTexts()
+        val liveTexts = live?.second.orEmpty()
+        val liveOffer = if (liveTexts.isNotEmpty()) OfferParser.extractAndNormalize(liveTexts) else null
+        markCurrentOpenedCardSeen(
+            now = now,
+            detailOffer = liveOffer,
+            liveTexts = liveTexts,
+            ttlMs = COUNTER_SENT_WAIT_MS + SEEN_CARD_TTL_MS
+        )
+
         lastCounterSubmittedSignature = sig
         lastCounterSubmittedAtMs = now
         lastCounterOfferShotMs = now
+        awaitingPostCounterCloseCheck = true
         if (sig != null) lastOfferSignature = sig
         lastProcessedTimestampMs = now
         armedInDriverDetailUntilMs = 0L
-        openedCardKey?.takeIf { it.isNotEmpty() }?.let { key ->
-            discardedInDriverCards[key] = now + DISCARDED_CARD_TTL_MS
-        }
+        armedInDriverOffer = null
         openedCardKey = null
+        openedCardAliasKey = null
         openedCardAtMs = 0L
-        clearPendingCounterOffer()
-        inDriverStabilizeUntilMs = now + CARD_STABILIZE_DELAY_MS
-        scheduleStabilizedRescan(CARD_STABILIZE_DELAY_MS)
+        clearPendingCounterOffer(cancelJob = false)
+
+        // Espera ~3000 ms tras enviar la contraoferta para dar margen a inDriver antes de cerrar/continuar
+        inDriverStabilizeUntilMs = now + COUNTER_SENT_WAIT_MS
+        scheduleStabilizedRescan(COUNTER_SENT_WAIT_MS)
 
         Log.i(TAG, logLine)
         showLiveEvalToastIfDue(
@@ -2206,10 +2379,12 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val SAME_SCREEN_COOLDOWN_MS = 120L
         private const val EVAL_TOAST_COOLDOWN_MS = 2500L
         private const val INDRIVER_CARD_TAP_COOLDOWN_MS = 250L
-        private const val INDRIVER_STEP2_WINDOW_MS = 3500L
-        private const val CARD_STABILIZE_DELAY_MS = 350L
-        private const val SIN_AB_LOAD_GRACE_MS = 300L
-        private const val DISCARDED_CARD_TTL_MS = 15_000L
+        private const val INDRIVER_STEP2_WINDOW_MS = 4500L
+        private const val CARD_OPEN_STABILIZE_DELAY_MS = 500L
+        private const val CARD_CLOSE_STABILIZE_DELAY_MS = 350L
+        private const val SIN_AB_LOAD_GRACE_MS = 500L
+        private const val COUNTER_SENT_WAIT_MS = 3000L
+        private const val SEEN_CARD_TTL_MS = 90_000L
         private const val COUNTER_OFFER_WINDOW_MS = 6000L
         private const val COUNTER_DUPLICATE_COOLDOWN_MS = 5000L
         private const val MAX_PENCIL_REVEAL_SWIPES = 4

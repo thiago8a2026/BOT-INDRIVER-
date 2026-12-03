@@ -70,6 +70,7 @@
     <string name="btn_picker_confirm">Fijar (X, Y)</string>
     <string name="btn_picker_cancel">Cerrar</string>
     <string name="cd_target_crosshair">Mira para capturar coordenada en pantalla</string>
+    <string name="cd_swipe_pointer">Puntero manual de deslizamiento a la izquierda</string>
 
     <string name="notif_channel_name">Control Flotante InDriverRadarBot</string>
     <string name="notif_channel_desc">Mantiene activo el botón flotante ON/OFF sobre la pantalla.</string>

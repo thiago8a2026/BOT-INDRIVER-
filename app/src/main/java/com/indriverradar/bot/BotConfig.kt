@@ -39,6 +39,10 @@ data class BotSettings(
     // Coordenada (X, Y) opcional de respaldo para el ícono del lápiz de contraoferta en inDriver
     val inDriverPencilX: Int = 0,
     val inDriverPencilY: Int = 0,
+    // Puntero flotante manual para deslizar tarifas sugeridas en inDriver
+    val swipePointerEnabled: Boolean = true,
+    val swipePointerX: Int = 0,
+    val swipePointerY: Int = 0,
     // Contraoferta automática mediante ícono del lápiz en inDriver
     val counterOfferEnabled: Boolean = true,
     val counterOfferMaxMarginPercent: Int = BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT,
@@ -102,6 +106,9 @@ object BotConfig {
     private const val KEY_INDRIVER_ACCEPT_Y = "indriver_accept_y"
     private const val KEY_INDRIVER_PENCIL_X = "indriver_pencil_x"
     private const val KEY_INDRIVER_PENCIL_Y = "indriver_pencil_y"
+    private const val KEY_SWIPE_POINTER_ENABLED = "swipe_pointer_enabled"
+    private const val KEY_SWIPE_POINTER_X = "swipe_pointer_x"
+    private const val KEY_SWIPE_POINTER_Y = "swipe_pointer_y"
     private const val KEY_COUNTER_OFFER_ENABLED = "counter_offer_enabled"
     private const val KEY_COUNTER_OFFER_MARGIN_PERCENT = "counter_offer_margin_percent"
     private const val KEY_BOT_ENABLED = "bot_enabled"
@@ -176,6 +183,8 @@ object BotConfig {
             inDriverAcceptY = settings.inDriverAcceptY.coerceAtLeast(0),
             inDriverPencilX = settings.inDriverPencilX.coerceAtLeast(0),
             inDriverPencilY = settings.inDriverPencilY.coerceAtLeast(0),
+            swipePointerX = settings.swipePointerX.coerceAtLeast(0),
+            swipePointerY = settings.swipePointerY.coerceAtLeast(0),
             counterOfferMaxMarginPercent = settings.counterOfferMaxMarginPercent.coerceIn(
                 0,
                 MAX_COUNTER_OFFER_MARGIN_PERCENT
@@ -211,6 +220,9 @@ object BotConfig {
             .putInt(KEY_INDRIVER_ACCEPT_Y, normalized.inDriverAcceptY)
             .putInt(KEY_INDRIVER_PENCIL_X, normalized.inDriverPencilX)
             .putInt(KEY_INDRIVER_PENCIL_Y, normalized.inDriverPencilY)
+            .putBoolean(KEY_SWIPE_POINTER_ENABLED, normalized.swipePointerEnabled)
+            .putInt(KEY_SWIPE_POINTER_X, normalized.swipePointerX)
+            .putInt(KEY_SWIPE_POINTER_Y, normalized.swipePointerY)
             .putBoolean(KEY_COUNTER_OFFER_ENABLED, normalized.counterOfferEnabled)
             .putInt(KEY_COUNTER_OFFER_MARGIN_PERCENT, normalized.counterOfferMaxMarginPercent)
             .putBoolean(KEY_BOT_ENABLED, normalized.botEnabled)
@@ -246,6 +258,20 @@ object BotConfig {
         val current = getSettings(context)
         if (current.rapidDirectCoordinateMode == enabled) return
         saveSettings(context, current.copy(rapidDirectCoordinateMode = enabled))
+    }
+
+    fun setSwipePointerEnabled(context: Context, enabled: Boolean) {
+        val current = getSettings(context)
+        if (current.swipePointerEnabled == enabled) return
+        saveSettings(context, current.copy(swipePointerEnabled = enabled))
+    }
+
+    fun saveSwipePointerCoords(context: Context, x: Int, y: Int) {
+        val safeX = x.coerceAtLeast(1)
+        val safeY = y.coerceAtLeast(1)
+        val current = getSettings(context)
+        if (current.swipePointerX == safeX && current.swipePointerY == safeY) return
+        saveSettings(context, current.copy(swipePointerX = safeX, swipePointerY = safeY))
     }
 
     fun incrementAcceptedCount(): Int {
@@ -350,6 +376,9 @@ object BotConfig {
             inDriverAcceptY = sp.getInt(KEY_INDRIVER_ACCEPT_Y, defaults.inDriverAcceptY),
             inDriverPencilX = sp.getInt(KEY_INDRIVER_PENCIL_X, defaults.inDriverPencilX),
             inDriverPencilY = sp.getInt(KEY_INDRIVER_PENCIL_Y, defaults.inDriverPencilY),
+            swipePointerEnabled = sp.getBoolean(KEY_SWIPE_POINTER_ENABLED, defaults.swipePointerEnabled),
+            swipePointerX = sp.getInt(KEY_SWIPE_POINTER_X, defaults.swipePointerX),
+            swipePointerY = sp.getInt(KEY_SWIPE_POINTER_Y, defaults.swipePointerY),
             counterOfferEnabled = sp.getBoolean(KEY_COUNTER_OFFER_ENABLED, defaults.counterOfferEnabled),
             counterOfferMaxMarginPercent = sp.getInt(
                 KEY_COUNTER_OFFER_MARGIN_PERCENT,

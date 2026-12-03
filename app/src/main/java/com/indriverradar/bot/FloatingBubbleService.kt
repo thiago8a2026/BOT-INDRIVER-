@@ -51,11 +51,17 @@ class FloatingBubbleService : Service() {
 
     private var btnToggle: Button? = null
     private var btnSecondary: Button? = null
+    private var btnSwipePointer: ImageButton? = null
     private var tvTitle: TextView? = null
     private var tvCounter: TextView? = null
 
     private var pickerView: View? = null
     private var pickerParams: WindowManager.LayoutParams? = null
+
+    private var swipePointerView: View? = null
+    private var swipePointerParams: WindowManager.LayoutParams? = null
+    @Volatile
+    private var manualSwipeInFlight: Boolean = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -167,6 +173,7 @@ class FloatingBubbleService : Service() {
 
         btnToggle = view.findViewById(R.id.btnBubbleToggle)
         btnSecondary = view.findViewById(R.id.btnBubbleSecondary)
+        btnSwipePointer = view.findViewById(R.id.btnBubbleSwipePointer)
         tvTitle = view.findViewById(R.id.tvBubbleTitle)
         tvCounter = view.findViewById(R.id.tvBubbleCounter)
         val btnPickPoint = view.findViewById<ImageButton>(R.id.btnBubblePickPoint)
@@ -254,6 +261,17 @@ class FloatingBubbleService : Service() {
             } else {
                 BotConfig.setActiveProfile(this, BotProfile.RAPID_FIRE)
             }
+        }
+
+        btnSwipePointer?.setOnClickListener {
+            val current = BotConfig.getSettings(this)
+            val nextEnabled = !current.swipePointerEnabled
+            BotConfig.setSwipePointerEnabled(this, nextEnabled)
+            Toast.makeText(
+                this,
+                if (nextEnabled) "Puntero manual activado" else "Puntero manual oculto",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         btnPickPoint.setOnClickListener {
@@ -466,6 +484,193 @@ class FloatingBubbleService : Service() {
         pickerParams = null
     }
 
+    private fun ensureSwipePointerOnMainThread() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (swipePointerView == null && Settings.canDrawOverlays(this)) {
+                setupSwipePointer()
+            }
+        } else {
+            mainHandler.post {
+                if (swipePointerView == null && Settings.canDrawOverlays(this)) {
+                    setupSwipePointer()
+                }
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility", "InflateParams")
+    private fun setupSwipePointer() {
+        if (swipePointerView != null) return
+
+        val wm = windowManager ?: (getSystemService(Context.WINDOW_SERVICE) as WindowManager).also {
+            windowManager = it
+        }
+        val themedContext = ContextThemeWrapper(this, R.style.Theme_InDriverRadarBot)
+        val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_swipe_pointer, null)
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+        val density = dm.density
+        val pointerSizePx = (48f * density).toInt().coerceAtLeast(48)
+        val halfPointerPx = pointerSizePx / 2
+
+        val currentSettings = BotConfig.getSettings(this)
+        val targetCenterX = if (currentSettings.swipePointerX > 0) {
+            currentSettings.swipePointerX
+        } else {
+            (screenWidth * 0.86f).toInt()
+        }.coerceIn(halfPointerPx, (screenWidth - halfPointerPx).coerceAtLeast(halfPointerPx))
+        val targetCenterY = if (currentSettings.swipePointerY > 0) {
+            currentSettings.swipePointerY
+        } else {
+            (screenHeight * 0.84f).toInt()
+        }.coerceIn(halfPointerPx, (screenHeight - halfPointerPx).coerceAtLeast(halfPointerPx))
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (targetCenterX - halfPointerPx).coerceAtLeast(0)
+            y = (targetCenterY - halfPointerPx).coerceAtLeast(0)
+        }
+        swipePointerParams = params
+
+        fun readPointerCenter(): Pair<Int, Int> {
+            val loc = IntArray(2)
+            view.getLocationOnScreen(loc)
+            val w = if (view.width > 0) view.width else pointerSizePx
+            val h = if (view.height > 0) view.height else pointerSizePx
+            val cx = (loc[0] + w / 2).coerceAtLeast(1)
+            val cy = (loc[1] + h / 2).coerceAtLeast(1)
+            return cx to cy
+        }
+
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        view.setOnTouchListener(object : View.OnTouchListener {
+            private var initialX = 0
+            private var initialY = 0
+            private var initialTouchX = 0f
+            private var initialTouchY = 0f
+            private var isDragging = false
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        isDragging = false
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - initialTouchX).toInt()
+                        val dy = (event.rawY - initialTouchY).toInt()
+                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                            isDragging = true
+                        }
+                        if (isDragging) {
+                            val w = if (view.width > 0) view.width else pointerSizePx
+                            val h = if (view.height > 0) view.height else pointerSizePx
+                            params.x = (initialX + dx).coerceIn(0, (screenWidth - w).coerceAtLeast(0))
+                            params.y = (initialY + dy).coerceIn(0, (screenHeight - h).coerceAtLeast(0))
+                            runCatching { wm.updateViewLayout(view, params) }
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val (cx, cy) = readPointerCenter()
+                        if (isDragging) {
+                            BotConfig.saveSwipePointerCoords(this@FloatingBubbleService, cx, cy)
+                            Toast.makeText(
+                                this@FloatingBubbleService,
+                                "Puntero swipe fijado (Y: $cy)",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            BotConfig.saveSwipePointerCoords(this@FloatingBubbleService, cx, cy)
+                            triggerManualSwipeFromPointer(cy)
+                        }
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+
+        try {
+            wm.addView(view, params)
+            swipePointerView = view
+        } catch (e: Exception) {
+            swipePointerView = null
+            swipePointerParams = null
+            Toast.makeText(
+                this,
+                "No se pudo mostrar el puntero de deslizamiento: ${e.localizedMessage ?: "error"}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun triggerManualSwipeFromPointer(centerY: Int) {
+        if (manualSwipeInFlight) return
+        val view = swipePointerView ?: return
+        val params = swipePointerParams ?: return
+        val wm = windowManager ?: return
+
+        manualSwipeInFlight = true
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        view.alpha = 0.45f
+        runCatching { wm.updateViewLayout(view, params) }
+
+        mainHandler.postDelayed({
+            val dispatched = InDriverAccessibilityService.triggerManualQuickOfferSwipe(centerY.toFloat()) {
+                restorePointerTouchability()
+            }
+            if (!dispatched) {
+                restorePointerTouchability()
+                Toast.makeText(
+                    this@FloatingBubbleService,
+                    "Activa Accesibilidad de ANTHI para deslizar con el puntero.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                mainHandler.postDelayed({ restorePointerTouchability() }, 450L)
+            }
+        }, 35L)
+    }
+
+    private fun restorePointerTouchability() {
+        manualSwipeInFlight = false
+        val view = swipePointerView ?: return
+        val params = swipePointerParams ?: return
+        val wm = windowManager ?: return
+        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        view.alpha = 1.0f
+        runCatching { wm.updateViewLayout(view, params) }
+    }
+
+    private fun removeSwipePointer() {
+        manualSwipeInFlight = false
+        swipePointerView?.let { view ->
+            runCatching { windowManager?.removeView(view) }
+        }
+        swipePointerView = null
+        swipePointerParams = null
+    }
+
     private fun openMainApp() {
         runCatching {
             val intent = Intent(this, MainActivity::class.java).apply {
@@ -533,6 +738,25 @@ class FloatingBubbleService : Service() {
             if (isRapid) R.string.bubble_shots_format else R.string.bubble_counter_format,
             acceptedCount
         )
+
+        btnSwipePointer?.let { pointerBtn ->
+            if (!isRapid) {
+                pointerBtn.visibility = View.VISIBLE
+                val tintColor = ContextCompat.getColor(
+                    this,
+                    if (settings.swipePointerEnabled) R.color.radar_lime else R.color.text_secondary
+                )
+                pointerBtn.imageTintList = ColorStateList.valueOf(tintColor)
+            } else {
+                pointerBtn.visibility = View.GONE
+            }
+        }
+
+        if (!isRapid && settings.swipePointerEnabled) {
+            ensureSwipePointerOnMainThread()
+        } else {
+            removeSwipePointer()
+        }
     }
 
     private fun startForegroundWithType(profile: BotProfile, botEnabled: Boolean, acceptedCount: Int) {
@@ -606,7 +830,9 @@ class FloatingBubbleService : Service() {
     override fun onDestroy() {
         BotConfig.setBubbleRunning(false)
         serviceScope.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
         removeTargetPicker()
+        removeSwipePointer()
         bubbleView?.let { view ->
             runCatching { windowManager?.removeView(view) }
         }

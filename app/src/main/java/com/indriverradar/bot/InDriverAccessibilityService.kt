@@ -2336,6 +2336,56 @@ class InDriverAccessibilityService : AccessibilityService() {
         serviceScope.launch { block() }
     }
 
+    private fun dispatchManualQuickOfferSwipe(
+        yPx: Float,
+        onResult: (Boolean) -> Unit,
+    ): Boolean {
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+        val settings = BotConfig.getSettings(this)
+
+        val resolvedY = when {
+            yPx.isFinite() && yPx > 0f -> yPx
+            settings.swipePointerY > 0 -> settings.swipePointerY.toFloat()
+            else -> screenHeight * DEFAULT_MANUAL_SWIPE_Y_RATIO
+        }.coerceIn(screenHeight * 0.15f, screenHeight * 0.96f)
+
+        val startX = (screenWidth * 0.88f).coerceAtLeast(120f)
+        val endX = (screenWidth * 0.12f).coerceAtLeast(24f)
+
+        inDriverStabilizeUntilMs = maxOf(
+            inDriverStabilizeUntilMs,
+            System.currentTimeMillis() + MANUAL_SWIPE_DURATION_MS + 120L
+        )
+
+        return RapidFireEngine.dispatchSwipeGesture(
+            service = this,
+            startX = startX,
+            startY = resolvedY,
+            endX = endX,
+            endY = resolvedY,
+            durationMs = MANUAL_SWIPE_DURATION_MS
+        ) { ok ->
+            if (ok) {
+                val msg = "SWIPE_PUNTERO_OK • Y=${resolvedY.roundToInt()}"
+                Log.i(TAG, "$msg (${startX.roundToInt()} -> ${endX.roundToInt()})")
+                mainHandler.post {
+                    Toast.makeText(applicationContext, "SWIPE_PUNTERO_OK", Toast.LENGTH_SHORT).show()
+                }
+                reportAsync {
+                    BotConfig.updateLastOfferSummary(msg)
+                }
+            } else {
+                Log.w(TAG, "SWIPE_PUNTERO_FAIL | Y=${resolvedY.roundToInt()}")
+                mainHandler.post {
+                    Toast.makeText(applicationContext, "SWIPE_PUNTERO_FAIL", Toast.LENGTH_SHORT).show()
+                }
+            }
+            mainHandler.post { onResult(ok) }
+        }
+    }
+
     override fun onInterrupt() {
         pendingClickJob?.cancel()
         Log.w(TAG, "InDriverAccessibilityService interrumpido")
@@ -2389,6 +2439,8 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val COUNTER_DUPLICATE_COOLDOWN_MS = 5000L
         private const val MAX_PENCIL_REVEAL_SWIPES = 4
         private const val QUICK_ROW_SWIPE_DURATION_MS = 220L
+        private const val MANUAL_SWIPE_DURATION_MS = 300L
+        private const val DEFAULT_MANUAL_SWIPE_Y_RATIO = 0.84f
         private const val SWIPE_REVEAL_DELAY_MS = 220L
         private const val INPUT_OPEN_WAIT_MS = 200L
         private const val INPUT_OPEN_RETRY_WAIT_MS = 250L
@@ -2425,6 +2477,16 @@ class InDriverAccessibilityService : AccessibilityService() {
                 ),
                 onResult = onResult
             )
+        }
+
+        fun triggerManualQuickOfferSwipe(
+            yPx: Float = 0f,
+            onResult: (Boolean) -> Unit = {},
+        ): Boolean {
+            val service = activeInstance?.get() ?: return false
+            if (!service.serviceActive) return false
+            if (!LicenseSessionGuard.isOperationAuthorized()) return false
+            return service.dispatchManualQuickOfferSwipe(yPx, onResult)
         }
 
         val TARGET_PACKAGES = setOf(

@@ -66,6 +66,15 @@
     </LinearLayout>
 
     <ImageButton
+        android:id="@+id/btnBubbleSwipePointer"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/cd_swipe_pointer"
+        android:src="@drawable/ic_swipe_left"
+        app:tint="@color/radar_lime" />
+
+    <ImageButton
         android:id="@+id/btnBubblePickPoint"
         android:layout_width="32dp"
         android:layout_height="32dp"

@@ -58,6 +58,9 @@ data class ScannedOfferCard(
  */
 object OfferParser {
 
+    const val DEFAULT_BASE_RATE_PER_KM = 2200.0
+    const val MIN_SERVICE_FARE = 8000.0
+
     // Captura distancias con unidad m o km (ej. "450 m", "1.2 km", "1,2 km")
     private val distanceRegex = Regex(
         """(\d+(?:[.,]\d+)?)\s*(km|m)\b""",
@@ -180,17 +183,21 @@ object OfferParser {
                 reason = "Trayecto ${offer.tripMeters}m fuera de [${settings.minTripMeters}..${settings.maxTripMeters}]m"
             )
         }
-        if (offer.ratePerKm < settings.minRatePerKm) {
+        val baseRatePerKm = if (settings.minRatePerKm > 0.0) settings.minRatePerKm else DEFAULT_BASE_RATE_PER_KM
+        val distanceAmount = (offer.totalMeters.toDouble() / 1000.0) * baseRatePerKm
+        val requiredFare = maxOf(MIN_SERVICE_FARE, distanceAmount)
+
+        if (offer.fare < requiredFare) {
             return OfferEvaluation(
                 offer = offer,
                 matches = false,
-                reason = "Valor/km $${offer.ratePerKm.roundToInt()} < mín $${settings.minRatePerKm.roundToInt()}"
+                reason = "Tarifa $${offer.fare.roundToInt()} < mín $${requiredFare.roundToInt()} (${offer.totalMeters}m)"
             )
         }
         return OfferEvaluation(
             offer = offer,
             matches = true,
-            reason = "Válida • ${offer.pickupMeters}m+${offer.tripMeters}m=${offer.totalMeters}m, $${offer.ratePerKm.roundToInt()}/km"
+            reason = "Válida • ${offer.pickupMeters}m+${offer.tripMeters}m=${offer.totalMeters}m, $${offer.fare.roundToInt()} >= $${requiredFare.roundToInt()}"
         )
     }
 

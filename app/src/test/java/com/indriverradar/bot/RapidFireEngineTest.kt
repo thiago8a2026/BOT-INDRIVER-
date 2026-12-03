@@ -74,7 +74,7 @@ class RapidFireEngineTest {
         val defaults = BotSettings()
         assertEquals(BotProfile.INDRIVER, defaults.activeProfile)
         assertEquals(500, defaults.maxPickupMeters)
-        assertEquals(2000.0, defaults.minRatePerKm, 0.01)
+        assertEquals(2200.0, defaults.minRatePerKm, 0.01)
         assertEquals(0.0, defaults.maxRatePerKm, 0.01)
         assertEquals(100L, defaults.minDelayMs)
         assertEquals(120L, defaults.maxDelayMs)

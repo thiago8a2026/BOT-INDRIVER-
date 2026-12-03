@@ -9,20 +9,32 @@ import org.junit.Test
 class OfferParserTest {
 
     @Test
-    fun `computes totalMeters and ratePerKm purely in meters`() {
-        val texts = listOf("450 m", "3,5 km", "COP 7.500", "Aceptar")
+    fun `computes totalMeters and enforces max(8000, totalMeters_km * 2200)`() {
+        // 450m + 3500m = 3950m -> monto_por_distancia = (3950 / 1000.0) * 2200 = 8690 -> requerida = 8690
+        val texts = listOf("450 m", "3,5 km", "COP 8.600", "Aceptar")
         val offer = OfferParser.parseFromTexts(texts)
 
         assertNotNull(offer)
         assertEquals(450, offer!!.pickupMeters)
         assertEquals(3500, offer.tripMeters)
         assertEquals(3950, offer.totalMeters)
-        assertEquals(7500.0, offer.fare, 0.01)
-        assertEquals((7500.0 / 3950.0) * 1000.0, offer.ratePerKm, 0.01)
+        assertEquals(8600.0, offer.fare, 0.01)
 
-        // Con mínimo 2000/km se rechaza (1898.73 < 2000), pero con mínimo 1800/km se acepta
-        assertFalse(OfferParser.evaluate(offer, BotSettings(minRatePerKm = 2000.0)).matches)
-        assertTrue(OfferParser.evaluate(offer, BotSettings(minRatePerKm = 1800.0)).matches)
+        // Con 2200/km requiere 8690 -> 8600 se rechaza; 8700 se acepta
+        assertFalse(OfferParser.evaluate(offer, BotSettings()).matches)
+        val validOffer = OfferParser.parseFromTexts(listOf("450 m", "3,5 km", "COP 8.700"))!!
+        assertTrue(OfferParser.evaluate(validOffer, BotSettings()).matches)
+    }
+
+    @Test
+    fun `enforces mandatory 8000 floor on short trips even when ratePerKm is high`() {
+        // 400m + 1600m = 2000m -> monto_por_distancia = 4400 -> piso obligatorio = 8000
+        val shortLow = OfferParser.parseFromTexts(listOf("400 m", "1.6 km", "$7.500"))!!
+        val shortExact = OfferParser.parseFromTexts(listOf("400 m", "1.6 km", "$8.000"))!!
+
+        assertEquals(2000, shortLow.totalMeters)
+        assertFalse(OfferParser.evaluate(shortLow, BotSettings()).matches)
+        assertTrue(OfferParser.evaluate(shortExact, BotSettings()).matches)
     }
 
     @Test
@@ -37,6 +49,7 @@ class OfferParserTest {
         assertEquals(13800.0, offer.fare, 0.01)
         assertEquals(3000.0, offer.ratePerKm, 0.01)
 
+        // 4600m -> (4.6 * 2200) = 10120; 13800 >= 10120
         val evaluation = OfferParser.evaluate(offer, BotSettings())
         assertTrue(evaluation.matches)
     }
@@ -68,12 +81,12 @@ class OfferParserTest {
             isClickable = true,
             children = listOf(
                 OfferNodeSnapshot(nodeId = 21, texts = listOf("400 m", "3,6 km")),
-                OfferNodeSnapshot(nodeId = 22, texts = listOf("COP 8.000"))
+                OfferNodeSnapshot(nodeId = 22, texts = listOf("COP 9.200"))
             )
         )
         val card3Best = OfferNodeSnapshot(
             nodeId = 30,
-            texts = listOf("300 m", "2.7 km", "$7.500"),
+            texts = listOf("300 m", "2.7 km", "$9.000"),
             isClickable = true
         )
         val recyclerRoot = OfferNodeSnapshot(
@@ -84,7 +97,7 @@ class OfferParserTest {
 
         val settings = BotSettings(
             maxPickupMeters = 500,
-            minRatePerKm = 2000.0,
+            minRatePerKm = 2200.0,
             maxRatePerKm = 0.0
         )
 
@@ -98,32 +111,24 @@ class OfferParserTest {
         assertNotNull(best)
         assertEquals(30, best!!.nodeId)
         assertEquals(3000, best.offer.totalMeters)
-        assertEquals(2500.0, best.offer.ratePerKm, 0.01)
+        assertEquals(3000.0, best.offer.ratePerKm, 0.01)
     }
 
     @Test
-    fun `enforces minRatePerKm floor on total meters and ignores maxRatePerKm`() {
-        val exactFloorTexts = listOf("500 m", "3.5 km", "$8.000")
-        val exactOffer = OfferParser.parseFromTexts(exactFloorTexts)!!
-        assertEquals(4000, exactOffer.totalMeters)
-        assertEquals(2000.0, exactOffer.ratePerKm, 0.01)
-
-        val belowFloorTexts = listOf("500 m", "3.5 km", "$7.900")
-        val belowOffer = OfferParser.parseFromTexts(belowFloorTexts)!!
-        assertEquals(1975.0, belowOffer.ratePerKm, 0.01)
-
-        val highFareTexts = listOf("400 m", "3.6 km", "$20.000")
-        val highOffer = OfferParser.parseFromTexts(highFareTexts)!!
-        assertEquals(5000.0, highOffer.ratePerKm, 0.01)
+    fun `enforces max(8000, totalMeters * 2200_1000) and ignores maxRatePerKm`() {
+        // 500m + 3500m = 4000m -> requerida = max(8000, 8800) = 8800
+        val belowRequired = OfferParser.parseFromTexts(listOf("500 m", "3.5 km", "$8.700"))!!
+        val exactRequired = OfferParser.parseFromTexts(listOf("500 m", "3.5 km", "$8.800"))!!
+        val highFare = OfferParser.parseFromTexts(listOf("400 m", "3.6 km", "$25.000"))!!
 
         val settingsWithCap = BotSettings(
             maxPickupMeters = 500,
-            minRatePerKm = 2000.0,
+            minRatePerKm = 2200.0,
             maxRatePerKm = 1500.0,
         )
 
-        assertTrue(OfferParser.evaluate(exactOffer, settingsWithCap).matches)
-        assertFalse(OfferParser.evaluate(belowOffer, settingsWithCap).matches)
-        assertTrue(OfferParser.evaluate(highOffer, settingsWithCap).matches)
+        assertFalse(OfferParser.evaluate(belowRequired, settingsWithCap).matches)
+        assertTrue(OfferParser.evaluate(exactRequired, settingsWithCap).matches)
+        assertTrue(OfferParser.evaluate(highFare, settingsWithCap).matches)
     }
 }

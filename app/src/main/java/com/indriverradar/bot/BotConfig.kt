@@ -29,8 +29,8 @@ data class BotSettings(
     val maxPickupMeters: Int = 500,
     val minTripMeters: Int = 300,
     val maxTripMeters: Int = 15000,
-    val minRatePerKm: Double = 2000.0,
-    // 0.0 = sin tope máximo para priorizar siempre la tarjeta con mayor $/km
+    val minRatePerKm: Double = OfferParser.DEFAULT_BASE_RATE_PER_KM,
+    // 0.0 = sin tope máximo (límite superior desactivado)
     val maxRatePerKm: Double = 0.0,
     val minDelayMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
     val maxDelayMs: Long = BotConfig.MAX_RAPID_COOLDOWN_MS,
@@ -77,6 +77,7 @@ object BotConfig {
     private const val PREFS_NAME = "indriver_radar_bot_prefs"
     private const val KEY_TIMINGS_V3_MIGRATED = "timings_v3_migrated"
     private const val KEY_LOCKOUT_30S_V4_MIGRATED = "lockout_30s_v4_migrated"
+    private const val KEY_RATE_2200_V5_MIGRATED = "rate_2200_v5_migrated"
     private const val KEY_ACTIVE_PROFILE = "active_profile"
     private const val KEY_MAX_PICKUP_METERS = "max_pickup_meters"
     private const val KEY_MIN_TRIP_METERS = "min_trip_meters"
@@ -171,6 +172,7 @@ object BotConfig {
         prefs(context).edit()
             .putBoolean(KEY_TIMINGS_V3_MIGRATED, true)
             .putBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, true)
+            .putBoolean(KEY_RATE_2200_V5_MIGRATED, true)
             .putString(KEY_ACTIVE_PROFILE, normalized.activeProfile.storageValue)
             .putInt(KEY_MAX_PICKUP_METERS, normalized.maxPickupMeters)
             .putInt(KEY_MIN_TRIP_METERS, normalized.minTripMeters)
@@ -237,11 +239,13 @@ object BotConfig {
     private fun migrateLegacyTimingsIfNeeded(sp: SharedPreferences) {
         val needV3 = !sp.getBoolean(KEY_TIMINGS_V3_MIGRATED, false)
         val needV4 = !sp.getBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, false)
-        if (!needV3 && !needV4) return
+        val needV5 = !sp.getBoolean(KEY_RATE_2200_V5_MIGRATED, false)
+        if (!needV3 && !needV4 && !needV5) return
 
         val editor = sp.edit()
             .putBoolean(KEY_TIMINGS_V3_MIGRATED, true)
             .putBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, true)
+            .putBoolean(KEY_RATE_2200_V5_MIGRATED, true)
 
         if (needV3) {
             if (sp.contains(KEY_RAPID_COOLDOWN_MS)) {
@@ -264,6 +268,13 @@ object BotConfig {
                 if (oldLockout < DEFAULT_RAPID_LOCKOUT_MS) {
                     editor.putLong(KEY_RAPID_LOCKOUT_COOLDOWN_MS, DEFAULT_RAPID_LOCKOUT_MS)
                 }
+            }
+        }
+
+        if (needV5 && sp.contains(KEY_MIN_RATE_PER_KM)) {
+            val oldRate = sp.getFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_BASE_RATE_PER_KM.toFloat())
+            if (oldRate <= 2000f) {
+                editor.putFloat(KEY_MIN_RATE_PER_KM, OfferParser.DEFAULT_BASE_RATE_PER_KM.toFloat())
             }
         }
         editor.apply()

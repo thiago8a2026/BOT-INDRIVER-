@@ -60,6 +60,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etMaxDelayMs: TextInputEditText
     private lateinit var etInDriverAcceptX: TextInputEditText
     private lateinit var etInDriverAcceptY: TextInputEditText
+    private lateinit var switchCounterOfferEnabled: MaterialSwitch
+    private lateinit var etCounterOfferMarginPercent: TextInputEditText
     private lateinit var btnPickInDriverPoint: MaterialButton
 
     private lateinit var etRapidTargetPackage: TextInputEditText
@@ -185,6 +187,8 @@ class MainActivity : AppCompatActivity() {
         etMaxDelayMs = findViewById(R.id.etMaxDelayMs)
         etInDriverAcceptX = findViewById(R.id.etInDriverAcceptX)
         etInDriverAcceptY = findViewById(R.id.etInDriverAcceptY)
+        switchCounterOfferEnabled = findViewById(R.id.switchCounterOfferEnabled)
+        etCounterOfferMarginPercent = findViewById(R.id.etCounterOfferMarginPercent)
         btnPickInDriverPoint = findViewById(R.id.btnPickInDriverPoint)
 
         etRapidTargetPackage = findViewById(R.id.etRapidTargetPackage)
@@ -232,6 +236,8 @@ class MainActivity : AppCompatActivity() {
         etMaxDelayMs.setText(settings.maxDelayMs.toString())
         etInDriverAcceptX.setText(settings.inDriverAcceptX.toString())
         etInDriverAcceptY.setText(settings.inDriverAcceptY.toString())
+        switchCounterOfferEnabled.isChecked = settings.counterOfferEnabled
+        etCounterOfferMarginPercent.setText(settings.counterOfferMaxMarginPercent.toString())
 
         etRapidTargetPackage.setText(settings.rapidTargetPackage)
         etRapidTriggerText.setText(settings.rapidTriggerText)
@@ -485,20 +491,25 @@ class MainActivity : AppCompatActivity() {
             val maxDelay = etMaxDelayMs.text?.toString()?.trim()?.toLongOrNull()
             val acceptX = etInDriverAcceptX.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
             val acceptY = etInDriverAcceptY.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
+            val counterOfferEnabled = switchCounterOfferEnabled.isChecked
+            val counterMargin = etCounterOfferMarginPercent.text?.toString()?.trim()
+                ?.ifEmpty { BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT.toString() }?.toIntOrNull()
 
             if (maxPickup == null || minTrip == null || maxTrip == null ||
                 minRate == null || minDelay == null || maxDelay == null ||
-                acceptX == null || acceptY == null ||
+                acceptX == null || acceptY == null || counterMargin == null ||
                 !minRate.isFinite()
             ) {
                 Toast.makeText(this, "Completa todos los campos de inDriver con números válidos.", Toast.LENGTH_SHORT).show()
                 return
             }
 
-            if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || minDelay < 0L || acceptX < 0 || acceptY < 0) {
+            if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || minDelay < 0L ||
+                acceptX < 0 || acceptY < 0 || counterMargin !in 0..BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT
+            ) {
                 Toast.makeText(
                     this,
-                    "Los parámetros deben ser mayores o iguales a cero (trayecto mínimo > 0).",
+                    "Los parámetros deben ser válidos (trayecto mínimo > 0, margen contraoferta 0-${BotConfig.MAX_COUNTER_OFFER_MARGIN_PERCENT}%).",
                     Toast.LENGTH_LONG
                 ).show()
                 return
@@ -524,6 +535,8 @@ class MainActivity : AppCompatActivity() {
                 maxDelayMs = maxDelay,
                 inDriverAcceptX = acceptX,
                 inDriverAcceptY = acceptY,
+                counterOfferEnabled = counterOfferEnabled,
+                counterOfferMaxMarginPercent = counterMargin,
                 botEnabled = switchBotEnabled.isChecked,
             )
             BotConfig.saveSettings(this, updated)

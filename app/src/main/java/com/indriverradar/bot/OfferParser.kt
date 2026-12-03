@@ -21,12 +21,24 @@ data class ParsedOffer(
 }
 
 /**
+ * Acción recomendada tras evaluar una solicitud en metros.
+ */
+enum class OfferAction {
+    ACCEPT,
+    COUNTER_OFFER,
+    REJECT
+}
+
+/**
  * Resultado de evaluar una oferta frente a los parámetros configurados en [BotSettings].
  */
 data class OfferEvaluation(
     val offer: ParsedOffer,
     val matches: Boolean,
     val reason: String,
+    val action: OfferAction = if (matches) OfferAction.ACCEPT else OfferAction.REJECT,
+    val requiredFare: Double = 0.0,
+    val counterOfferAmount: Int? = null,
 )
 
 /**
@@ -187,18 +199,56 @@ object OfferParser {
         val distanceAmount = (offer.totalMeters.toDouble() / 1000.0) * baseRatePerKm
         val requiredFare = maxOf(MIN_SERVICE_FARE, distanceAmount)
 
-        if (offer.fare < requiredFare) {
+        if (offer.fare >= requiredFare) {
+            return OfferEvaluation(
+                offer = offer,
+                matches = true,
+                reason = "Válida • ${offer.pickupMeters}m+${offer.tripMeters}m=${offer.totalMeters}m, $${offer.fare.roundToInt()} >= $${requiredFare.roundToInt()}",
+                action = OfferAction.ACCEPT,
+                requiredFare = requiredFare,
+                counterOfferAmount = null
+            )
+        }
+
+        val marginPct = settings.counterOfferMaxMarginPercent.coerceIn(0, 95)
+        if (settings.counterOfferEnabled && marginPct > 0) {
+            val minCounterFloor = requiredFare * (1.0 - (marginPct / 100.0))
+            if (offer.fare >= minCounterFloor) {
+                val targetCounter = roundUpToHundred(requiredFare)
+                return OfferEvaluation(
+                    offer = offer,
+                    matches = false,
+                    reason = "Contraoferta $$targetCounter (ofrecida $${offer.fare.roundToInt()} < mín $${requiredFare.roundToInt()})",
+                    action = OfferAction.COUNTER_OFFER,
+                    requiredFare = requiredFare,
+                    counterOfferAmount = targetCounter
+                )
+            }
             return OfferEvaluation(
                 offer = offer,
                 matches = false,
-                reason = "Tarifa $${offer.fare.roundToInt()} < mín $${requiredFare.roundToInt()} (${offer.totalMeters}m)"
+                reason = "Muy baja $${offer.fare.roundToInt()} < piso contraoferta $${minCounterFloor.roundToInt()} (mín $${requiredFare.roundToInt()})",
+                action = OfferAction.REJECT,
+                requiredFare = requiredFare
             )
         }
+
         return OfferEvaluation(
             offer = offer,
-            matches = true,
-            reason = "Válida • ${offer.pickupMeters}m+${offer.tripMeters}m=${offer.totalMeters}m, $${offer.fare.roundToInt()} >= $${requiredFare.roundToInt()}"
+            matches = false,
+            reason = "Tarifa $${offer.fare.roundToInt()} < mín $${requiredFare.roundToInt()} (${offer.totalMeters}m)",
+            action = OfferAction.REJECT,
+            requiredFare = requiredFare
         )
+    }
+
+    /**
+     * Redondea hacia arriba al múltiplo de 100 más cercano evitando desbordes por precisión flotante.
+     */
+    fun roundUpToHundred(value: Double): Int {
+        if (!value.isFinite() || value <= 0.0) return 0
+        val safeValue = kotlin.math.max(0.0, value - 1e-6)
+        return (kotlin.math.ceil(safeValue / 100.0) * 100.0).toInt()
     }
 
     /**
@@ -230,7 +280,16 @@ object OfferParser {
      */
     fun selectBestCard(cards: List<ScannedOfferCard>): ScannedOfferCard? {
         return cards.asSequence()
-            .filter { it.evaluation.matches }
+            .filter { it.evaluation.action == OfferAction.ACCEPT }
+            .maxByOrNull { it.offer.ratePerKm }
+    }
+
+    /**
+     * Selecciona la mejor tarjeta candidata a contraoferta cuando ninguna cumple aceptación directa.
+     */
+    fun selectBestCounterOfferCard(cards: List<ScannedOfferCard>): ScannedOfferCard? {
+        return cards.asSequence()
+            .filter { it.evaluation.action == OfferAction.COUNTER_OFFER && it.evaluation.counterOfferAmount != null }
             .maxByOrNull { it.offer.ratePerKm }
     }
 

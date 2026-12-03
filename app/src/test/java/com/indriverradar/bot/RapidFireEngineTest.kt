@@ -82,6 +82,8 @@ class RapidFireEngineTest {
         assertEquals(8L, defaults.rapidGestureDurationMs)
         assertEquals(30_000L, defaults.rapidLockoutCooldownMs)
         assertEquals(30_000L, BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS)
+        assertTrue(defaults.counterOfferEnabled)
+        assertEquals(25, defaults.counterOfferMaxMarginPercent)
         assertFalse(defaults.rapidEnableOptionalFilters)
     }
 

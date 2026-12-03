@@ -37,6 +37,9 @@ data class BotSettings(
     // Coordenada (X, Y) calibrada opcional como respaldo para el botón Aceptar en pantalla detalle inDriver
     val inDriverAcceptX: Int = 0,
     val inDriverAcceptY: Int = 0,
+    // Contraoferta automática mediante ícono del lápiz en inDriver
+    val counterOfferEnabled: Boolean = true,
+    val counterOfferMaxMarginPercent: Int = BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT,
     val botEnabled: Boolean = false,
     // Configuración exclusiva del perfil Disparo Rápido / Aviso Superior (P1000)
     val rapidTargetPackage: String = "",
@@ -73,6 +76,8 @@ object BotConfig {
     const val MIN_RAPID_LOCKOUT_MS = 1000L
     const val DEFAULT_RAPID_LOCKOUT_MS = 30_000L
     const val INDRIVER_UNAVAILABLE_LOCKOUT_MS = 30_000L
+    const val DEFAULT_COUNTER_OFFER_MARGIN_PERCENT = 25
+    const val MAX_COUNTER_OFFER_MARGIN_PERCENT = 90
 
     private const val PREFS_NAME = "indriver_radar_bot_prefs"
     private const val KEY_TIMINGS_V3_MIGRATED = "timings_v3_migrated"
@@ -88,6 +93,8 @@ object BotConfig {
     private const val KEY_MAX_DELAY_MS = "max_delay_ms"
     private const val KEY_INDRIVER_ACCEPT_X = "indriver_accept_x"
     private const val KEY_INDRIVER_ACCEPT_Y = "indriver_accept_y"
+    private const val KEY_COUNTER_OFFER_ENABLED = "counter_offer_enabled"
+    private const val KEY_COUNTER_OFFER_MARGIN_PERCENT = "counter_offer_margin_percent"
     private const val KEY_BOT_ENABLED = "bot_enabled"
 
     private const val KEY_RAPID_TARGET_PACKAGE = "rapid_target_package"
@@ -154,6 +161,10 @@ object BotConfig {
             maxDelayMs = settings.maxDelayMs.coerceAtLeast(safeMinDelay),
             inDriverAcceptX = settings.inDriverAcceptX.coerceAtLeast(0),
             inDriverAcceptY = settings.inDriverAcceptY.coerceAtLeast(0),
+            counterOfferMaxMarginPercent = settings.counterOfferMaxMarginPercent.coerceIn(
+                0,
+                MAX_COUNTER_OFFER_MARGIN_PERCENT
+            ),
             rapidTargetPackage = settings.rapidTargetPackage.trim(),
             rapidTriggerText = settings.rapidTriggerText.trim(),
             rapidTriggerViewId = settings.rapidTriggerViewId.trim(),
@@ -183,6 +194,8 @@ object BotConfig {
             .putLong(KEY_MAX_DELAY_MS, normalized.maxDelayMs)
             .putInt(KEY_INDRIVER_ACCEPT_X, normalized.inDriverAcceptX)
             .putInt(KEY_INDRIVER_ACCEPT_Y, normalized.inDriverAcceptY)
+            .putBoolean(KEY_COUNTER_OFFER_ENABLED, normalized.counterOfferEnabled)
+            .putInt(KEY_COUNTER_OFFER_MARGIN_PERCENT, normalized.counterOfferMaxMarginPercent)
             .putBoolean(KEY_BOT_ENABLED, normalized.botEnabled)
             .putString(KEY_RAPID_TARGET_PACKAGE, normalized.rapidTargetPackage)
             .putString(KEY_RAPID_TRIGGER_TEXT, normalized.rapidTriggerText)
@@ -295,6 +308,11 @@ object BotConfig {
             maxDelayMs = sp.getLong(KEY_MAX_DELAY_MS, defaults.maxDelayMs),
             inDriverAcceptX = sp.getInt(KEY_INDRIVER_ACCEPT_X, defaults.inDriverAcceptX),
             inDriverAcceptY = sp.getInt(KEY_INDRIVER_ACCEPT_Y, defaults.inDriverAcceptY),
+            counterOfferEnabled = sp.getBoolean(KEY_COUNTER_OFFER_ENABLED, defaults.counterOfferEnabled),
+            counterOfferMaxMarginPercent = sp.getInt(
+                KEY_COUNTER_OFFER_MARGIN_PERCENT,
+                defaults.counterOfferMaxMarginPercent
+            ).coerceIn(0, MAX_COUNTER_OFFER_MARGIN_PERCENT),
             botEnabled = sp.getBoolean(KEY_BOT_ENABLED, defaults.botEnabled),
             rapidTargetPackage = sp.getString(KEY_RAPID_TARGET_PACKAGE, defaults.rapidTargetPackage).orEmpty(),
             rapidTriggerText = sp.getString(KEY_RAPID_TRIGGER_TEXT, defaults.rapidTriggerText).orEmpty(),

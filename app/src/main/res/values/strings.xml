@@ -26,6 +26,8 @@
     <string name="hint_max_delay">Retraso máximo humano (ms)</string>
     <string name="hint_indriver_accept_x">Respaldo Aceptar X (px, 0=off)</string>
     <string name="hint_indriver_accept_y">Respaldo Aceptar Y (px, 0=off)</string>
+    <string name="switch_counter_offer_enabled">Contraoferta automática (ícono lápiz)</string>
+    <string name="hint_counter_offer_margin">Margen máx contraoferta debajo mín (%)</string>
     <string name="btn_pick_indriver_point">Capturar respaldo Aceptar (X, Y)</string>
 
     <string name="btn_save_config">Guardar Configuración</string>

@@ -3,6 +3,7 @@ package com.indriverradar.bot
 import android.accessibilityservice.AccessibilityService
 import android.app.Notification
 import android.graphics.Rect
+import android.os.Bundle
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -60,6 +61,31 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var inDriverUnavailableLockUntilMs: Long = 0L
+
+    // Estado de contraoferta automática (ícono lápiz -> Ofrece tu tarifa)
+    @Volatile
+    private var pendingCounterOfferAmount: Int = 0
+
+    @Volatile
+    private var pendingCounterOfferSignature: String? = null
+
+    @Volatile
+    private var pendingCounterOfferUntilMs: Long = 0L
+
+    @Volatile
+    private var pendingCounterPencilTappedAtMs: Long = 0L
+
+    @Volatile
+    private var lastCounterTextSetAtMs: Long = 0L
+
+    @Volatile
+    private var lastCounterOfferShotMs: Long = 0L
+
+    @Volatile
+    private var lastCounterSubmittedSignature: String? = null
+
+    @Volatile
+    private var lastCounterSubmittedAtMs: Long = 0L
 
     // Estado para modo P1000 / Disparo Rápido
     @Volatile
@@ -186,15 +212,42 @@ class InDriverAccessibilityService : AccessibilityService() {
             BotConfig.MAX_RAPID_GESTURE_DURATION_MS
         )
 
+        if (pendingCounterOfferAmount > 0 && now < pendingCounterOfferUntilMs) {
+            if (handlePendingCounterOfferStep(now, scanMeta, tapDurationMs)) {
+                return
+            }
+        } else if (pendingCounterOfferAmount > 0 && now >= pendingCounterOfferUntilMs) {
+            clearPendingCounterOffer()
+        }
+
         // PASO 2: Pantalla de detalle/aceptar de una tarjeta (disparo inmediato en milisegundos)
         val isDetailCandidate = cards.size <= 1 && (
             scanMeta.acceptButtonNode != null ||
+                scanMeta.pencilButtonNode != null ||
                 (isStep2Armed && (isWindowStateChange || screenHash != lastStep1ScreenHash))
             )
 
         if (isDetailCandidate) {
             val detailCard = cards.firstOrNull()
             if (!isStep2Armed && detailCard != null && !detailCard.evaluation.matches) {
+                if (detailCard.evaluation.action == OfferAction.COUNTER_OFFER &&
+                    settings.counterOfferEnabled
+                ) {
+                    val targetCounter = detailCard.evaluation.counterOfferAmount
+                    val inDuplicateCooldown = detailCard.offer.signature == lastCounterSubmittedSignature &&
+                        (now - lastCounterSubmittedAtMs) < COUNTER_DUPLICATE_COOLDOWN_MS
+                    if (targetCounter != null && !inDuplicateCooldown && (now - lastCounterOfferShotMs) >= antiBounceMs) {
+                        pendingCounterOfferAmount = targetCounter
+                        pendingCounterOfferSignature = detailCard.offer.signature
+                        pendingCounterOfferUntilMs = now + COUNTER_OFFER_WINDOW_MS
+                        pendingCounterPencilTappedAtMs = 0L
+                        lastCounterTextSetAtMs = 0L
+                        if (handlePendingCounterOfferStep(now, scanMeta, tapDurationMs)) {
+                            return
+                        }
+                    }
+                    return
+                }
                 if (screenHash != lastScreenHash) {
                     lastScreenHash = screenHash
                     reportAsync {
@@ -291,7 +344,13 @@ class InDriverAccessibilityService : AccessibilityService() {
         lastScreenHash = screenHash
 
         val bestCard = OfferParser.selectBestCard(cards)
-        if (bestCard == null) {
+        val bestCounterCard = if (bestCard == null && settings.counterOfferEnabled) {
+            OfferParser.selectBestCounterOfferCard(cards)
+        } else {
+            null
+        }
+
+        if (bestCard == null && bestCounterCard == null) {
             val highestSeen = cards.maxByOrNull { it.offer.ratePerKm }
             reportAsync {
                 val extra = highestSeen?.let {
@@ -302,20 +361,69 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        val bestNode = nodeMap[bestCard.nodeId] ?: return
+        if (bestCard == null && bestCounterCard != null) {
+            val counterAmount = bestCounterCard.evaluation.counterOfferAmount ?: return
+            if ((now - lastCounterOfferShotMs) < antiBounceMs) return
+            if (bestCounterCard.offer.signature == lastCounterSubmittedSignature &&
+                (now - lastCounterSubmittedAtMs) < COUNTER_DUPLICATE_COOLDOWN_MS
+            ) {
+                return
+            }
+            if (bestCounterCard.offer.signature == lastOfferSignature &&
+                (now - lastProcessedTimestampMs) < DUPLICATE_COOLDOWN_MS
+            ) {
+                return
+            }
+
+            val counterNode = nodeMap[bestCounterCard.nodeId] ?: return
+            pendingCounterOfferAmount = counterAmount
+            pendingCounterOfferSignature = bestCounterCard.offer.signature
+            pendingCounterOfferUntilMs = now + COUNTER_OFFER_WINDOW_MS
+            pendingCounterPencilTappedAtMs = 0L
+            lastCounterTextSetAtMs = 0L
+            lastOfferSignature = bestCounterCard.offer.signature
+            lastProcessedTimestampMs = now
+            lastStep1ScreenHash = screenHash
+
+            val inlinePencil = findPencilButtonInSubtree(counterNode)
+            if (inlinePencil != null) {
+                pendingCounterPencilTappedAtMs = now
+                clickNodeOrBounds(inlinePencil, tapDurationMs)
+                reportAsync {
+                    BotConfig.updateLastOfferSummary(
+                        "Sábana (${cards.size}): Contraoferta $$counterAmount (lápiz)"
+                    )
+                }
+                return
+            }
+
+            if ((now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return
+            lastInDriverCardTapMs = now
+            clickNodeOrBounds(counterNode, tapDurationMs)
+            reportAsync {
+                BotConfig.updateLastOfferSummary(
+                    "Sábana (${cards.size}): Abriendo tarjeta para contraoferta $$counterAmount"
+                )
+            }
+            return
+        }
+
+        clearPendingCounterOffer()
+        val winningCard = bestCard ?: return
+        val bestNode = nodeMap[winningCard.nodeId] ?: return
 
         // Si la tarjeta ganadora ya contiene un botón Aceptar directo dentro de su propio subárbol
         val inlineAcceptNode = findAcceptButtonInSubtree(bestNode)
         if (inlineAcceptNode != null) {
             if ((now - lastInDriverAcceptShotMs) < antiBounceMs) return
-            if (bestCard.offer.signature == lastOfferSignature &&
+            if (winningCard.offer.signature == lastOfferSignature &&
                 (now - lastProcessedTimestampMs) < DUPLICATE_COOLDOWN_MS
             ) {
                 return
             }
 
             lastInDriverAcceptShotMs = now
-            lastOfferSignature = bestCard.offer.signature
+            lastOfferSignature = winningCard.offer.signature
             lastProcessedTimestampMs = now
             armedInDriverDetailUntilMs = 0L
 
@@ -326,8 +434,8 @@ class InDriverAccessibilityService : AccessibilityService() {
                 reportAsync {
                     val count = BotConfig.incrementAcceptedCount()
                     BotConfig.updateLastOfferSummary(
-                        "Sábana (${cards.size}) ACEPTADA: ${bestCard.offer.pickupMeters}m+${bestCard.offer.tripMeters}m=${bestCard.offer.totalMeters}m • " +
-                            "$${bestCard.offer.fare.roundToInt()} ($${bestCard.offer.ratePerKm.roundToInt()}/km) • Total: $count"
+                        "Sábana (${cards.size}) ACEPTADA: ${winningCard.offer.pickupMeters}m+${winningCard.offer.tripMeters}m=${winningCard.offer.totalMeters}m • " +
+                            "$${winningCard.offer.fare.roundToInt()} ($${winningCard.offer.ratePerKm.roundToInt()}/km) • Total: $count"
                     )
                 }
                 return
@@ -335,22 +443,22 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
 
         if ((now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return
-        if (bestCard.offer.signature == lastOfferSignature &&
+        if (winningCard.offer.signature == lastOfferSignature &&
             (now - lastProcessedTimestampMs) < DUPLICATE_COOLDOWN_MS
         ) {
             return
         }
 
         lastInDriverCardTapMs = now
-        lastOfferSignature = bestCard.offer.signature
+        lastOfferSignature = winningCard.offer.signature
         lastProcessedTimestampMs = now
         lastStep1ScreenHash = screenHash
         armedInDriverDetailUntilMs = now + INDRIVER_STEP2_WINDOW_MS
 
         reportAsync {
             BotConfig.updateLastOfferSummary(
-                "Sábana (${cards.size}): Mejor ${bestCard.offer.pickupMeters}m+${bestCard.offer.tripMeters}m=${bestCard.offer.totalMeters}m • " +
-                    "$${bestCard.offer.fare.roundToInt()} ($${bestCard.offer.ratePerKm.roundToInt()}/km) -> Abriendo"
+                "Sábana (${cards.size}): Mejor ${winningCard.offer.pickupMeters}m+${winningCard.offer.tripMeters}m=${winningCard.offer.totalMeters}m • " +
+                    "$${winningCard.offer.fare.roundToInt()} ($${winningCard.offer.ratePerKm.roundToInt()}/km) -> Abriendo"
             )
         }
 
@@ -374,6 +482,7 @@ class InDriverAccessibilityService : AccessibilityService() {
     private fun activateInDriverLockout(now: Long) {
         inDriverUnavailableLockUntilMs = now + BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS
         armedInDriverDetailUntilMs = 0L
+        clearPendingCounterOffer()
         pendingClickJob?.cancel()
         reportAsync {
             BotConfig.updateLastOfferSummary(
@@ -381,6 +490,101 @@ class InDriverAccessibilityService : AccessibilityService() {
             )
             Log.w(TAG, "Estado NO DISPONIBLE en inDriver. Bloqueo ${BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS}ms")
         }
+    }
+
+    private fun clearPendingCounterOffer() {
+        pendingCounterOfferAmount = 0
+        pendingCounterOfferSignature = null
+        pendingCounterOfferUntilMs = 0L
+        pendingCounterPencilTappedAtMs = 0L
+        lastCounterTextSetAtMs = 0L
+    }
+
+    private fun handlePendingCounterOfferStep(
+        now: Long,
+        scanMeta: InDriverTreeScanMeta,
+        tapDurationMs: Long,
+    ): Boolean {
+        val targetAmount = pendingCounterOfferAmount
+        if (targetAmount <= 0) return false
+        val targetStr = targetAmount.toString()
+
+        val inputNode = scanMeta.counterInputNode
+        if (inputNode != null) {
+            val currentDigits = inputNode.text?.toString().orEmpty().filter { it.isDigit() }
+            if (currentDigits != targetStr) {
+                if ((now - lastCounterTextSetAtMs) >= 120L) {
+                    runCatching { inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, targetStr)
+                    }
+                    val setOk = runCatching {
+                        inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    }.getOrDefault(false)
+                    if (setOk) {
+                        lastCounterTextSetAtMs = now
+                        pendingCounterOfferUntilMs = now + COUNTER_OFFER_WINDOW_MS
+                    }
+                }
+                return true
+            }
+
+            val submitNode = scanMeta.counterSubmitNode ?: scanMeta.acceptButtonNode
+            if (submitNode != null && submitNode.isEnabled) {
+                val sent = clickNodeOrBounds(submitNode, tapDurationMs)
+                if (sent) {
+                    val sig = pendingCounterOfferSignature
+                    lastCounterSubmittedSignature = sig
+                    lastCounterSubmittedAtMs = now
+                    lastCounterOfferShotMs = now
+                    if (sig != null) lastOfferSignature = sig
+                    lastProcessedTimestampMs = now
+                    armedInDriverDetailUntilMs = 0L
+                    clearPendingCounterOffer()
+                    reportAsync {
+                        val count = BotConfig.incrementAcceptedCount()
+                        BotConfig.updateLastOfferSummary(
+                            "inDriver CONTRAOFERTA enviada: $$targetAmount • Total: $count"
+                        )
+                    }
+                }
+                return true
+            }
+            return true
+        }
+
+        val pencilNode = scanMeta.pencilButtonNode
+        if (pencilNode != null) {
+            if ((now - pendingCounterPencilTappedAtMs) >= 350L) {
+                pendingCounterPencilTappedAtMs = now
+                pendingCounterOfferUntilMs = now + COUNTER_OFFER_WINDOW_MS
+                clickNodeOrBounds(pencilNode, tapDurationMs)
+                reportAsync {
+                    BotConfig.updateLastOfferSummary(
+                        "inDriver CONTRAOFERTA: pulsando lápiz -> $$targetAmount"
+                    )
+                }
+            }
+            return true
+        }
+
+        return false
+    }
+
+    private fun clickNodeOrBounds(node: AccessibilityNodeInfo, tapDurationMs: Long): Boolean {
+        val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(node) }.getOrDefault(false)
+        if (clicked) return true
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (!rect.isEmpty && rect.centerX() > 0 && rect.centerY() > 0) {
+            return RapidFireEngine.dispatchUltraFastTap(
+                service = this,
+                x = rect.centerX().toFloat(),
+                y = rect.centerY().toFloat(),
+                durationMs = tapDurationMs
+            )
+        }
+        return false
     }
 
     private fun captureInDriverSnapshot(
@@ -414,8 +618,18 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
         }
 
+        val rawId = node.viewIdResourceName?.trim()
         if (meta.acceptButtonNode == null && isAcceptKeywordNode(rawText, rawDesc)) {
             meta.acceptButtonNode = node
+        }
+        if (meta.pencilButtonNode == null && isPencilCounterNode(node, rawText, rawDesc, rawId)) {
+            meta.pencilButtonNode = node
+        }
+        if (meta.counterInputNode == null && isCounterInputNode(node, rawId)) {
+            meta.counterInputNode = node
+        }
+        if (meta.counterSubmitNode == null && isCounterSubmitNode(node, rawText, rawDesc, rawId)) {
+            meta.counterSubmitNode = node
         }
 
         val childSnapshots = ArrayList<OfferNodeSnapshot>(node.childCount.coerceAtLeast(0))
@@ -452,11 +666,88 @@ class InDriverAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun findPencilButtonInSubtree(node: AccessibilityNodeInfo, visited: IntArray = intArrayOf(0)): AccessibilityNodeInfo? {
+        if (visited[0] >= 50) return null
+        visited[0]++
+
+        val text = node.text?.toString()?.trim()
+        val desc = node.contentDescription?.toString()?.trim()
+        val viewId = node.viewIdResourceName?.trim()
+        if (isPencilCounterNode(node, text, desc, viewId)) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findPencilButtonInSubtree(child, visited)
+            if (found != null) return found
+        }
+        return null
+    }
+
     private fun isAcceptKeywordNode(text: String?, desc: String?): Boolean {
         return ACCEPT_KEYWORDS.any { kw ->
             (!text.isNullOrEmpty() && text.contains(kw, ignoreCase = true)) ||
                 (!desc.isNullOrEmpty() && desc.contains(kw, ignoreCase = true))
         }
+    }
+
+    private fun isPencilCounterNode(
+        node: AccessibilityNodeInfo,
+        text: String?,
+        desc: String?,
+        viewId: String?,
+    ): Boolean {
+        if (!node.isEnabled || !node.isVisibleToUser) return false
+        val matchesText = PENCIL_KEYWORDS.any { kw ->
+            (!text.isNullOrEmpty() && text.contains(kw, ignoreCase = true)) ||
+                (!desc.isNullOrEmpty() && desc.contains(kw, ignoreCase = true))
+        }
+        if (matchesText) return true
+        if (!viewId.isNullOrEmpty()) {
+            val excludedId = COUNTER_EXCLUDED_KEYWORDS.any { viewId.contains(it, ignoreCase = true) }
+            if (!excludedId && PENCIL_VIEW_ID_KEYWORDS.any { viewId.contains(it, ignoreCase = true) }) {
+                return node.isClickable || node.parent?.isClickable == true
+            }
+        }
+        return false
+    }
+
+    private fun isCounterInputNode(node: AccessibilityNodeInfo, viewId: String?): Boolean {
+        if (!node.isEnabled || !node.isVisibleToUser) return false
+        val isEdit = node.isEditable || node.className?.toString()?.contains("EditText", ignoreCase = true) == true
+        if (!isEdit) return false
+        if (!viewId.isNullOrEmpty() && INPUT_EXCLUDED_ID_KEYWORDS.any { viewId.contains(it, ignoreCase = true) }) {
+            return false
+        }
+        return true
+    }
+
+    private fun isCounterSubmitNode(
+        node: AccessibilityNodeInfo,
+        text: String?,
+        desc: String?,
+        viewId: String?,
+    ): Boolean {
+        if (!node.isEnabled || !node.isVisibleToUser) return false
+        if (isPencilCounterNode(node, text, desc, viewId)) return false
+        val isExcludedText = COUNTER_EXCLUDED_KEYWORDS.any { kw ->
+            (!text.isNullOrEmpty() && text.contains(kw, ignoreCase = true)) ||
+                (!desc.isNullOrEmpty() && desc.contains(kw, ignoreCase = true))
+        }
+        if (isExcludedText) return false
+
+        val matchesSubmitText = COUNTER_SUBMIT_KEYWORDS.any { kw ->
+            (!text.isNullOrEmpty() && text.contains(kw, ignoreCase = true)) ||
+                (!desc.isNullOrEmpty() && desc.contains(kw, ignoreCase = true))
+        }
+        if (matchesSubmitText) {
+            return node.isClickable || node.parent?.isClickable == true ||
+                node.className?.toString()?.contains("Button", ignoreCase = true) == true
+        }
+        if (!viewId.isNullOrEmpty() && COUNTER_SUBMIT_VIEW_ID_KEYWORDS.any { viewId.contains(it, ignoreCase = true) }) {
+            return node.isClickable || node.parent?.isClickable == true
+        }
+        return false
     }
 
     private fun handleRapidFireEvent(event: AccessibilityEvent, settings: BotSettings) {
@@ -864,6 +1155,9 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     private class InDriverTreeScanMeta(
         var acceptButtonNode: AccessibilityNodeInfo? = null,
+        var pencilButtonNode: AccessibilityNodeInfo? = null,
+        var counterInputNode: AccessibilityNodeInfo? = null,
+        var counterSubmitNode: AccessibilityNodeInfo? = null,
         var hasUnavailableText: Boolean = false,
     )
 
@@ -874,6 +1168,8 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val SAME_SCREEN_COOLDOWN_MS = 120L
         private const val INDRIVER_CARD_TAP_COOLDOWN_MS = 250L
         private const val INDRIVER_STEP2_WINDOW_MS = 3500L
+        private const val COUNTER_OFFER_WINDOW_MS = 6000L
+        private const val COUNTER_DUPLICATE_COOLDOWN_MS = 5000L
         private const val DUPLICATE_COOLDOWN_MS = 1800L
         private const val HIGH_PRIORITY_WINDOW_MS = 4000L
         private const val POST_CAPTURE_HOLD_MS = 2500L
@@ -912,5 +1208,58 @@ class InDriverAccessibilityService : AccessibilityService() {
         )
 
         private val ACCEPT_KEYWORDS = listOf("aceptar", "accept")
+        private val PENCIL_KEYWORDS = listOf(
+            "ofrece tu tarifa",
+            "ofrecer tarifa",
+            "editar tarifa",
+            "contraofertar",
+            "offer your fare",
+            "offer fare",
+            "edit fare",
+            "tu tarifa",
+            "lápiz",
+            "lapiz",
+            "pencil"
+        )
+        private val PENCIL_VIEW_ID_KEYWORDS = listOf(
+            "pencil",
+            "edit_price",
+            "price_edit",
+            "edit_fare",
+            "fare_edit",
+            "btn_edit",
+            "iv_edit",
+            "ic_edit",
+            "counter",
+            "custom_price",
+            "custom_fare",
+            "negotiate",
+            "bargain"
+        )
+        private val INPUT_EXCLUDED_ID_KEYWORDS = listOf("search", "comment", "chat", "message", "note")
+        private val COUNTER_SUBMIT_KEYWORDS = listOf(
+            "enviar",
+            "ofrecer",
+            "ofertar",
+            "send",
+            "confirmar",
+            "confirm",
+            "listo",
+            "aplicar",
+            "submit"
+        )
+        private val COUNTER_SUBMIT_VIEW_ID_KEYWORDS = listOf("send", "submit", "confirm_offer", "btn_offer")
+        private val COUNTER_EXCLUDED_KEYWORDS = listOf(
+            "cancelar",
+            "cancel",
+            "cerrar",
+            "close",
+            "rechazar",
+            "decline",
+            "skip",
+            "back",
+            "atrás",
+            "atras"
+        )
     }
 }

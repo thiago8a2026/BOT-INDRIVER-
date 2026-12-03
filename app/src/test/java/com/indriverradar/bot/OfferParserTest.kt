@@ -121,14 +121,89 @@ class OfferParserTest {
         val exactRequired = OfferParser.parseFromTexts(listOf("500 m", "3.5 km", "$8.800"))!!
         val highFare = OfferParser.parseFromTexts(listOf("400 m", "3.6 km", "$25.000"))!!
 
-        val settingsWithCap = BotSettings(
+        val settingsNoCounter = BotSettings(
             maxPickupMeters = 500,
             minRatePerKm = 2200.0,
             maxRatePerKm = 1500.0,
+            counterOfferEnabled = false,
         )
 
-        assertFalse(OfferParser.evaluate(belowRequired, settingsWithCap).matches)
-        assertTrue(OfferParser.evaluate(exactRequired, settingsWithCap).matches)
-        assertTrue(OfferParser.evaluate(highFare, settingsWithCap).matches)
+        assertFalse(OfferParser.evaluate(belowRequired, settingsNoCounter).matches)
+        assertEquals(OfferAction.REJECT, OfferParser.evaluate(belowRequired, settingsNoCounter).action)
+        assertTrue(OfferParser.evaluate(exactRequired, settingsNoCounter).matches)
+        assertEquals(OfferAction.ACCEPT, OfferParser.evaluate(exactRequired, settingsNoCounter).action)
+        assertTrue(OfferParser.evaluate(highFare, settingsNoCounter).matches)
+    }
+
+    @Test
+    fun `triggers counteroffer rounded up to 100 when within margin and rejects when too low or pickup too far`() {
+        // 450m + 3500m = 3950m -> minimo_requerido = 8690 -> redondeado a 100 = 8700
+        // Con margen 25%: piso contraoferta = 8690 * 0.75 = 6517.5
+        val settings = BotSettings(
+            maxPickupMeters = 500,
+            minRatePerKm = 2200.0,
+            counterOfferEnabled = true,
+            counterOfferMaxMarginPercent = 25,
+        )
+
+        val counterCandidate = OfferParser.parseFromTexts(listOf("450 m", "3.5 km", "$7.000"))!!
+        val counterEval = OfferParser.evaluate(counterCandidate, settings)
+        assertFalse(counterEval.matches)
+        assertEquals(OfferAction.COUNTER_OFFER, counterEval.action)
+        assertEquals(8700, counterEval.counterOfferAmount)
+
+        val tooLow = OfferParser.parseFromTexts(listOf("450 m", "3.5 km", "$5.500"))!!
+        val lowEval = OfferParser.evaluate(tooLow, settings)
+        assertFalse(lowEval.matches)
+        assertEquals(OfferAction.REJECT, lowEval.action)
+        assertEquals(null, lowEval.counterOfferAmount)
+
+        // Recogida > maxPickupMeters nunca debe contraofertar
+        val tooFarPickup = OfferParser.parseFromTexts(listOf("750 m", "3.2 km", "$7.500"))!!
+        val farEval = OfferParser.evaluate(tooFarPickup, settings)
+        assertEquals(OfferAction.REJECT, farEval.action)
+        assertEquals(null, farEval.counterOfferAmount)
+
+        // Múltiplo exacto no debe subir de 100 extra por imprecisión flotante
+        assertEquals(8000, OfferParser.roundUpToHundred(8000.0))
+        assertEquals(8800, OfferParser.roundUpToHundred(8800.0))
+        assertEquals(8700, OfferParser.roundUpToHundred(8690.0))
+    }
+
+    @Test
+    fun `selectBestCounterOfferCard picks highest rate candidate only when no ACCEPT exists`() {
+        val cardLowCounter = OfferNodeSnapshot(
+            nodeId = 11,
+            texts = listOf("400 m", "3.6 km", "$7.000"),
+            isClickable = true
+        )
+        val cardBetterCounter = OfferNodeSnapshot(
+            nodeId = 12,
+            texts = listOf("300 m", "2.7 km", "$7.200"),
+            isClickable = true
+        )
+        val cardTooLow = OfferNodeSnapshot(
+            nodeId = 13,
+            texts = listOf("200 m", "1.8 km", "$4.000"),
+            isClickable = true
+        )
+        val root = OfferNodeSnapshot(
+            nodeId = 1,
+            texts = listOf("Solicitudes"),
+            children = listOf(cardLowCounter, cardBetterCounter, cardTooLow)
+        )
+        val settings = BotSettings(
+            maxPickupMeters = 500,
+            minRatePerKm = 2200.0,
+            counterOfferEnabled = true,
+            counterOfferMaxMarginPercent = 25,
+        )
+
+        val cards = OfferParser.extractCardsFromSnapshot(root, settings)
+        assertEquals(null, OfferParser.selectBestCard(cards))
+        val counterBest = OfferParser.selectBestCounterOfferCard(cards)
+        assertNotNull(counterBest)
+        assertEquals(12, counterBest!!.nodeId)
+        assertEquals(8000, counterBest.evaluation.counterOfferAmount)
     }
 }

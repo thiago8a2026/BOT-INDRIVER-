@@ -62,7 +62,14 @@ class FloatingBubbleService : Service() {
     private var tvTitle: TextView? = null
     private var tvCounter: TextView? = null
 
-    // Barra superior de perfiles y controles de punteros
+    // Panel colapsable con listas desplegables (Perfiles y Punteros)
+    private var scrollPointerDrawer: android.widget.ScrollView? = null
+    private var btnSectionProfilesHeader: TextView? = null
+    private var layoutSectionProfilesBody: LinearLayout? = null
+    private var btnSectionPointersHeader: TextView? = null
+    private var profilesSectionExpanded: Boolean = true
+    private var pointersSectionExpanded: Boolean = true
+
     private var containerProfileTabs: LinearLayout? = null
     private var btnProfileAdd: TextView? = null
     private var btnProfileEdit: TextView? = null
@@ -216,6 +223,11 @@ class FloatingBubbleService : Service() {
         val btnPickPoint = view.findViewById<ImageButton>(R.id.btnBubblePickPoint)
         val btnClose = view.findViewById<ImageButton>(R.id.btnBubbleClose)
 
+        scrollPointerDrawer = view.findViewById(R.id.scrollPointerDrawer)
+        btnSectionProfilesHeader = view.findViewById(R.id.btnSectionProfilesHeader)
+        layoutSectionProfilesBody = view.findViewById(R.id.layoutSectionProfilesBody)
+        btnSectionPointersHeader = view.findViewById(R.id.btnSectionPointersHeader)
+
         containerProfileTabs = view.findViewById(R.id.containerProfileTabs)
         btnProfileAdd = view.findViewById(R.id.btnProfileAdd)
         btnProfileEdit = view.findViewById(R.id.btnProfileEdit)
@@ -279,12 +291,14 @@ class FloatingBubbleService : Service() {
                         if (isDragging) {
                             params.x = initialX + dx
                             params.y = initialY + dy
-                            runCatching { windowManager?.updateViewLayout(view, params) }
+                            clampBubbleInsideScreen(view, params)
                         }
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
-                        if (!isDragging) {
+                        if (isDragging) {
+                            clampBubbleInsideScreen(view, params)
+                        } else {
                             when (v.id) {
                                 R.id.btnBubbleToggle,
                                 R.id.btnBubbleSecondary -> v.performClick()
@@ -321,6 +335,19 @@ class FloatingBubbleService : Service() {
             showShortToast(if (expanded) "Panel punteros visible" else "Panel punteros minimizado")
         }
 
+        btnSectionProfilesHeader?.setOnClickListener {
+            profilesSectionExpanded = !profilesSectionExpanded
+            if (!profilesSectionExpanded && layoutProfileEditor?.visibility == View.VISIBLE) {
+                closeProfileEditor()
+            }
+            renderPointerControls(OverlayPointerConfig.getBundle(this))
+        }
+
+        btnSectionPointersHeader?.setOnClickListener {
+            pointersSectionExpanded = !pointersSectionExpanded
+            renderPointerControls(OverlayPointerConfig.getBundle(this))
+        }
+
         btnPickPoint.setOnClickListener {
             ensureTargetPickerOnMainThread()
         }
@@ -329,8 +356,20 @@ class FloatingBubbleService : Service() {
             stopSelf()
         }
 
-        btnProfileAdd?.setOnClickListener { openProfileEditor(addMode = true) }
-        btnProfileEdit?.setOnClickListener { openProfileEditor(addMode = false) }
+        btnProfileAdd?.setOnClickListener {
+            if (!profilesSectionExpanded) {
+                profilesSectionExpanded = true
+                renderPointerControls(OverlayPointerConfig.getBundle(this))
+            }
+            openProfileEditor(addMode = true)
+        }
+        btnProfileEdit?.setOnClickListener {
+            if (!profilesSectionExpanded) {
+                profilesSectionExpanded = true
+                renderPointerControls(OverlayPointerConfig.getBundle(this))
+            }
+            openProfileEditor(addMode = false)
+        }
         btnProfileEditorCancel?.setOnClickListener { closeProfileEditor() }
         btnProfileEditorSave?.setOnClickListener { saveProfileEditor() }
 
@@ -475,8 +514,48 @@ class FloatingBubbleService : Service() {
     }
 
     private fun renderPointerControls(bundle: OverlayPointerBundle) {
-        layoutPointerControls?.visibility = if (bundle.panelExpanded) View.VISIBLE else View.GONE
+        val drawer = scrollPointerDrawer
         val active = bundle.activeProfile
+
+        if (drawer != null) {
+            drawer.visibility = if (bundle.panelExpanded) View.VISIBLE else View.GONE
+            if (bundle.panelExpanded) {
+                val dm = resources.displayMetrics
+                val maxDrawerHeight = (dm.heightPixels * 0.42f).toInt().coerceAtLeast((140f * dm.density).toInt())
+                drawer.layoutParams?.let { lp ->
+                    if (lp.height != LinearLayout.LayoutParams.WRAP_CONTENT) {
+                        lp.height = LinearLayout.LayoutParams.WRAP_CONTENT
+                    }
+                }
+                drawer.post {
+                    val v = bubbleView ?: return@post
+                    val p = layoutParams ?: return@post
+                    if (drawer.height > maxDrawerHeight) {
+                        drawer.layoutParams = drawer.layoutParams?.apply { height = maxDrawerHeight }
+                    }
+                    clampBubbleInsideScreen(v, p)
+                }
+            }
+        }
+
+        val profArrow = if (profilesSectionExpanded) "▾" else "▸"
+        btnSectionProfilesHeader?.text = getString(
+            R.string.overlay_section_profiles_fmt,
+            active.name,
+            profArrow
+        )
+        layoutSectionProfilesBody?.visibility = if (profilesSectionExpanded) View.VISIBLE else View.GONE
+
+        val activeCount = listOf(active.horizontal.enabled, active.vertical.enabled, active.tap.enabled).count { it }
+        val lockText = getString(if (bundle.locked) R.string.pointer_mode_locked else R.string.pointer_mode_move)
+        val ptrArrow = if (pointersSectionExpanded) "▾" else "▸"
+        btnSectionPointersHeader?.text = getString(
+            R.string.overlay_section_pointers_fmt,
+            activeCount,
+            lockText,
+            ptrArrow
+        )
+        layoutPointerControls?.visibility = if (pointersSectionExpanded) View.VISIBLE else View.GONE
 
         styleChipToggle(btnPtrHorizToggle, active.horizontal.enabled, R.color.radar_cyan)
         btnPtrHorizDir?.text = active.horizontalDir.badge
@@ -504,6 +583,24 @@ class FloatingBubbleService : Service() {
                 }
             }
         }
+
+        val view = bubbleView
+        val params = layoutParams
+        if (view != null && params != null) {
+            view.post { clampBubbleInsideScreen(view, params) }
+        }
+    }
+
+    private fun clampBubbleInsideScreen(view: View, params: WindowManager.LayoutParams) {
+        val dm = resources.displayMetrics
+        val marginPx = (6f * dm.density).toInt()
+        val viewW = view.width.takeIf { it > 0 } ?: return
+        val viewH = view.height.takeIf { it > 0 } ?: return
+        val maxX = (dm.widthPixels - viewW - marginPx).coerceAtLeast(marginPx)
+        val maxY = (dm.heightPixels - viewH - marginPx).coerceAtLeast(marginPx)
+        params.x = params.x.coerceIn(marginPx, maxX)
+        params.y = params.y.coerceIn(marginPx, maxY)
+        runCatching { windowManager?.updateViewLayout(view, params) }
     }
 
     private fun styleChipToggle(chip: TextView?, active: Boolean, activeColorRes: Int) {

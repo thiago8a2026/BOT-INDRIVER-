@@ -349,21 +349,20 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
         }
 
-        // FILTRO 2 — TARJETA ABIERTA (solo trayecto A -> B o respaldo si contraoferta está activa)
-        val hasExplicitDetailUI = scanMeta.closeButtonNode != null ||
-            scanMeta.closeButtonBounds != null ||
-            scanMeta.counterInputNode != null ||
-            scanMeta.counterSubmitNode != null ||
-            scanMeta.pencilButtonNode != null ||
-            scanMeta.quickOfferChips.isNotEmpty() ||
-            scanMeta.quickOfferArrowNode != null ||
-            scanMeta.offerFareLabelBounds != null
+        // FILTRO 2 — TARJETA / VISTA DE OFERTA ABIERTA ("Ofrece tu tarifa" / "Aceptar por COL$ ...")
+        // Se activa tanto en modo ocupado (tras abrir tarjeta) como en línea (entrada directa de servicio)
+        val counterOfferViewOpen = hasCounterOfferViewOpen(scanMeta, cards.size)
+        val hasExplicitDetailUI = counterOfferViewOpen ||
+            scanMeta.closeButtonNode != null ||
+            scanMeta.closeButtonBounds != null
         val singleSheetPreviewOnly = cards.size == 1 && cards[0].offer.isPickupOnlyPreview
-        val isDetailCandidate = (cards.size <= 1 && (
-            hasExplicitDetailUI ||
-                (scanMeta.acceptButtonNode != null && !singleSheetPreviewOnly) ||
-                (isStep2Armed && (isWindowStateChange || screenHash != lastStep1ScreenHash))
-            )) || (isStep2Armed && hasExplicitDetailUI)
+        val isDetailCandidate = counterOfferViewOpen ||
+            (cards.size <= 1 && (
+                hasExplicitDetailUI ||
+                    (scanMeta.acceptButtonNode != null && !singleSheetPreviewOnly) ||
+                    (isStep2Armed && (isWindowStateChange || screenHash != lastStep1ScreenHash))
+                )) ||
+            (isStep2Armed && hasExplicitDetailUI)
 
         if (isDetailCandidate) {
             // Si venimos de enviar una contraoferta y ya pasó la espera de registro en la misma tarjeta, cerrarla y seguir
@@ -433,8 +432,8 @@ class InDriverAccessibilityService : AccessibilityService() {
                     return
                 }
 
-                // Si la contraoferta está activa, NO cerrar por SIN_AB: usar respaldo configurado y abrir lápiz
-                if (settings.counterOfferEnabled) {
+                // Si la contraoferta está activa y la vista de contraoferta ya está abierta, usar respaldo y abrir secuencia
+                if (settings.counterOfferEnabled && counterOfferViewOpen) {
                     launchFallbackCounterOfferWithoutTripKm(
                         pickupKm = fallbackPickupKm,
                         candidateOffer = candidateOffer,
@@ -568,12 +567,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
 
         if (selectedCard.evaluation.action == OfferAction.COUNTER_OFFER) {
-            val inlinePencil = findRelativePencilNode(cardNode, scanMeta)
-            val hasInlineQuickRow = scanMeta.quickOfferChips.isNotEmpty() ||
-                scanMeta.quickOfferArrowNode != null ||
-                scanMeta.closeButtonBounds != null
-            val useInlineCounter = inlinePencil != null || hasInlineQuickRow
-            if (!useInlineCounter && (now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return
+            if ((now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return
             if (selectedCard.offer.signature == lastOfferSignature &&
                 (now - lastProcessedTimestampMs) < DUPLICATE_COOLDOWN_MS
             ) {
@@ -591,8 +585,8 @@ class InDriverAccessibilityService : AccessibilityService() {
                 tapDurationMs = tapDurationMs,
                 liveScreenTexts = allTexts,
                 acceptNode = null,
-                pencilOrCardNode = inlinePencil,
-                step1CardNode = if (useInlineCounter) null else cardNode,
+                pencilOrCardNode = null,
+                step1CardNode = cardNode,
                 allowFallbackCoords = false,
                 scanMeta = scanMeta
             )
@@ -923,8 +917,8 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
 
             OfferAction.COUNTER_OFFER -> {
-                armedInDriverDetailUntilMs = 0L
-                armedInDriverOffer = null
+                val tapCardInstead = step1CardNode != null
+                val counterViewOpen = hasCounterOfferViewOpen(scanMeta, cardCount = if (tapCardInstead) 2 else 1)
                 val counterAmount = evaluation.counterOfferAmount
                 showLiveEvalToastIfDue(
                     now = now,
@@ -933,12 +927,46 @@ class InDriverAccessibilityService : AccessibilityService() {
                     force = true
                 )
                 if (!settings.counterOfferEnabled ||
-                    verifiedOffer.isPickupOnlyPreview ||
                     verifiedOffer.fare >= minRequired ||
                     counterAmount == null
                 ) {
                     return false
                 }
+
+                // Paso 1 (sábana): SOLO abrir la tarjeta; jamás disparar secuencia flechita/lápiz aquí
+                if (tapCardInstead) {
+                    if ((now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return false
+                    armedInDriverDetailUntilMs = now + INDRIVER_STEP2_WINDOW_MS
+                    armedInDriverOffer = verifiedOffer
+                    lastInDriverCardTapMs = now
+                    lastStep1ScreenHash = screenHash
+                    lastOfferSignature = verifiedOffer.signature
+                    lastProcessedTimestampMs = now
+                    clearPendingCounterOffer(cancelJob = true)
+                    if (clickNodeOrBounds(step1CardNode!!, tapDurationMs)) {
+                        recordCardSeen(now + SEEN_CARD_TTL_MS, openedCardKey, openedCardAliasKey)
+                        inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_OPEN_STABILIZE_DELAY_MS
+                        scheduleStabilizedRescan(CARD_OPEN_STABILIZE_DELAY_MS)
+                        reportAsync {
+                            BotConfig.updateLastOfferSummary("Abriendo tarjeta • $debugLine")
+                        }
+                        return true
+                    }
+                    armedInDriverDetailUntilMs = 0L
+                    armedInDriverOffer = null
+                    openedCardKey = null
+                    openedCardAliasKey = null
+                    openedCardAtMs = 0L
+                    return false
+                }
+
+                // Paso 2 / en línea: activar ÚNICAMENTE si la vista de contraoferta está abierta
+                if (!counterViewOpen || verifiedOffer.isPickupOnlyPreview) {
+                    return false
+                }
+
+                armedInDriverDetailUntilMs = 0L
+                armedInDriverOffer = null
                 if ((now - lastCounterOfferShotMs) < antiBounceMs) return false
                 if (verifiedOffer.signature == lastCounterSubmittedSignature &&
                     (now - lastCounterSubmittedAtMs) < COUNTER_DUPLICATE_COOLDOWN_MS
@@ -946,11 +974,9 @@ class InDriverAccessibilityService : AccessibilityService() {
                     return false
                 }
 
-                val tapCardInstead = step1CardNode != null
                 lastStep1ScreenHash = screenHash
                 lastOfferSignature = verifiedOffer.signature
                 lastProcessedTimestampMs = now
-                if (tapCardInstead) lastInDriverCardTapMs = now
 
                 pendingCounterOfferAmount = counterAmount
                 pendingCounterPickupKm = verifiedOffer.pickupKm
@@ -970,20 +996,6 @@ class InDriverAccessibilityService : AccessibilityService() {
                 pendingCounterPencilTappedAtMs = 0L
                 pendingCounterPencilAwaitingVerify = false
                 lastCounterTextSetAtMs = 0L
-
-                if (tapCardInstead) {
-                    if (clickNodeOrBounds(step1CardNode!!, tapDurationMs)) {
-                        recordCardSeen(now + SEEN_CARD_TTL_MS, openedCardKey, openedCardAliasKey)
-                        inDriverStabilizeUntilMs = System.currentTimeMillis() + CARD_OPEN_STABILIZE_DELAY_MS
-                        scheduleStabilizedRescan(CARD_OPEN_STABILIZE_DELAY_MS)
-                        reportAsync {
-                            BotConfig.updateLastOfferSummary("COUNTER $$counterAmount (abriendo) • $debugLine")
-                        }
-                        return true
-                    }
-                    clearPendingCounterOffer()
-                    return false
-                }
 
                 launchCounterOfferSequence(
                     settings = settings,
@@ -1241,151 +1253,229 @@ class InDriverAccessibilityService : AccessibilityService() {
         counterSequenceJob = serviceScope.launch {
             var currentMeta = initialMeta
             if (currentMeta.counterInputNode != null) {
+                if (!refreshPendingCounterTargetFromScreen(currentMeta, initialTexts, tapDurationMs)) {
+                    return@launch
+                }
                 writeAndSubmitCounterInSequence(currentMeta, initialTexts, tapDurationMs)
                 return@launch
             }
 
-            // Solo saltamos la búsqueda/flechita si ya existe un nodo EXPLÍCITO de lápiz visible
-            var explicitPencilNode = initialPencilNode ?: currentMeta.pencilButtonNode
-
-            var revealAttempt = 1
-            while (explicitPencilNode == null && revealAttempt <= MAX_PENCIL_REVEAL_SWIPES) {
-                val beforeChipsSig = buildQuickChipsSignature(currentMeta)
-                val arrowItem = findQuickOfferArrowNode(currentMeta)
-
-                if (arrowItem != null) {
-                    Log.i(
-                        TAG,
-                        "Flechita fila rápida intento $revealAttempt/$MAX_PENCIL_REVEAL_SWIPES (${arrowItem.bounds.centerX()},${arrowItem.bounds.centerY()})"
-                    )
-                    clickNodeOrBounds(arrowItem.node, tapDurationMs)
-                    delay(SWIPE_REVEAL_DELAY_MS)
-                    val (afterArrowMeta, afterArrowTexts) = rescanWindowMetaWithTexts() ?: break
-                    currentMeta = afterArrowMeta
-                    val chipMaxAfterArrow = extractMaxQuickChipAmount(afterArrowMeta)
-                    if (chipMaxAfterArrow > pendingCounterMaxQuickChipAmount) {
-                        pendingCounterMaxQuickChipAmount = chipMaxAfterArrow
-                    }
-                    if (afterArrowMeta.counterInputNode != null) {
-                        Log.i(TAG, "PENCIL_TAP_OK | Campo de monto abierto tras pulsar flechita/lápiz (intento $revealAttempt)")
-                        writeAndSubmitCounterInSequence(afterArrowMeta, afterArrowTexts, tapDurationMs)
-                        return@launch
-                    }
-                    explicitPencilNode = afterArrowMeta.pencilButtonNode
-                    if (explicitPencilNode != null) {
-                        break
-                    }
-                    val afterChipsSig = buildQuickChipsSignature(afterArrowMeta)
-                    if (afterChipsSig != beforeChipsSig) {
-                        revealAttempt++
-                        continue
-                    }
-                }
-
-                // Respaldo: desplazamiento horizontal de derecha a izquierda sobre la fila "Ofrece tu tarifa"
-                val swipeCoords = computeQuickOfferSwipeCoords(currentMeta) ?: break
-                Log.i(
-                    TAG,
-                    "Deslizando fila rápida intento $revealAttempt/$MAX_PENCIL_REVEAL_SWIPES (${swipeCoords.first.first.toInt()},${swipeCoords.first.second.toInt()} -> ${swipeCoords.second.first.toInt()},${swipeCoords.second.second.toInt()}) para mostrar lápiz"
-                )
-                RapidFireEngine.dispatchSwipeGesture(
-                    service = this@InDriverAccessibilityService,
-                    startX = swipeCoords.first.first,
-                    startY = swipeCoords.first.second,
-                    endX = swipeCoords.second.first,
-                    endY = swipeCoords.second.second,
-                    durationMs = QUICK_ROW_SWIPE_DURATION_MS
-                )
-                delay(SWIPE_REVEAL_DELAY_MS)
-                val (afterSwipeMeta, afterSwipeTexts) = rescanWindowMetaWithTexts() ?: break
-                currentMeta = afterSwipeMeta
-                val swipeMaxChip = extractMaxQuickChipAmount(afterSwipeMeta)
-                if (swipeMaxChip > pendingCounterMaxQuickChipAmount) {
-                    pendingCounterMaxQuickChipAmount = swipeMaxChip
-                }
-                if (afterSwipeMeta.counterInputNode != null) {
-                    Log.i(TAG, "PENCIL_TAP_OK | Campo de monto abierto tras deslizar (intento $revealAttempt)")
-                    writeAndSubmitCounterInSequence(afterSwipeMeta, afterSwipeTexts, tapDurationMs)
-                    return@launch
-                }
-                explicitPencilNode = afterSwipeMeta.pencilButtonNode
-                revealAttempt++
+            // 1. Localizar el área rectangular derecha (flechita -> luego lápiz en la misma área)
+            val area = findCounterRectangularArea(
+                meta = currentMeta,
+                settings = settings,
+                preferredNode = initialPencilNode
+            )
+            val areaRect = area.second
+            val areaNode = area.first
+            if (areaRect == null && areaNode == null) {
+                closeDetailCardFromSequence("COUNTER_AREA_NOT_FOUND • $debugLine", tapDurationMs)
+                return@launch
             }
 
-            var pencilNode = explicitPencilNode ?: findRelativePencilNode(null, currentMeta)
-            var tapDispatched = false
-            var tapSource = "node"
-            var usedFallbackCoord = false
-            if (pencilNode != null) {
-                tapDispatched = clickNodeOrBounds(pencilNode, tapDurationMs)
-            } else if (settings.inDriverPencilX > 0 && settings.inDriverPencilY > 0) {
-                usedFallbackCoord = true
-                tapSource = "fallback(${settings.inDriverPencilX},${settings.inDriverPencilY})"
-                Log.w(TAG, "Lápiz no visible tras $MAX_PENCIL_REVEAL_SWIPES intentos; usando respaldo $tapSource")
-                tapDispatched = RapidFireEngine.dispatchUltraFastTap(
+            val areaX = (areaRect?.centerX() ?: settings.inDriverPencilX).toFloat()
+            val areaY = (areaRect?.centerY() ?: settings.inDriverPencilY).toFloat()
+            val savedRect = areaRect?.let { Rect(it) }
+
+            // Toque 1: área rectangular (flechita)
+            val tap1Ok = when {
+                areaNode != null -> clickNodeOrBounds(areaNode, tapDurationMs)
+                areaX > 0f && areaY > 0f -> RapidFireEngine.dispatchUltraFastTap(
                     service = this@InDriverAccessibilityService,
-                    x = settings.inDriverPencilX.toFloat(),
-                    y = settings.inDriverPencilY.toFloat(),
+                    x = areaX,
+                    y = areaY,
+                    durationMs = tapDurationMs
+                )
+                else -> false
+            }
+            if (!tap1Ok) {
+                closeDetailCardFromSequence("COUNTER_TAP1_FAIL • $debugLine", tapDurationMs)
+                return@launch
+            }
+
+            Log.i(TAG, "COUNTER_TAP1_ARROW | (${areaX.roundToInt()},${areaY.roundToInt()})")
+            pendingCounterPencilTappedAtMs = System.currentTimeMillis()
+            pendingCounterPencilAwaitingVerify = true
+            pendingCounterOfferUntilMs = pendingCounterPencilTappedAtMs + COUNTER_ARROW_TO_PENCIL_DELAY_MS + COUNTER_OFFER_WINDOW_MS
+            BotConfig.updateLastOfferSummary("Flechita tocada • esperando ${COUNTER_ARROW_TO_PENCIL_DELAY_MS}ms...")
+
+            // 2. Espera exacta de 2000 ms para absorber latencia de red / renderizado
+            delay(COUNTER_ARROW_TO_PENCIL_DELAY_MS)
+            if (!serviceActive || !LicenseSessionGuard.isOperationAuthorized()) {
+                clearPendingCounterOffer(cancelJob = false)
+                return@launch
+            }
+            val liveSettingsAfterWait = BotConfig.getSettings(this@InDriverAccessibilityService)
+            if (!liveSettingsAfterWait.botEnabled ||
+                liveSettingsAfterWait.activeProfile != BotProfile.INDRIVER ||
+                !liveSettingsAfterWait.counterOfferEnabled
+            ) {
+                clearPendingCounterOffer(cancelJob = false)
+                return@launch
+            }
+
+            val postWait = rescanWindowMetaWithTexts()
+            if (postWait == null) {
+                clearPendingCounterOffer(cancelJob = false)
+                return@launch
+            }
+            val (afterWaitMeta, afterWaitTexts) = postWait
+            currentMeta = afterWaitMeta
+            val chipMaxAfterWait = extractMaxQuickChipAmount(afterWaitMeta)
+            if (chipMaxAfterWait > pendingCounterMaxQuickChipAmount) {
+                pendingCounterMaxQuickChipAmount = chipMaxAfterWait
+            }
+
+            // Verificar que la vista de contraoferta siga abierta tras los 2000 ms (evita toques fantasma)
+            if (!hasCounterOfferViewOpen(afterWaitMeta, cardCount = 1)) {
+                clearPendingCounterOffer(cancelJob = false)
+                return@launch
+            }
+
+            // Si tras el primer toque ya quedó abierto el campo numérico, recalcular A->B * casilla y escribir
+            if (afterWaitMeta.counterInputNode != null) {
+                pendingCounterPencilAwaitingVerify = false
+                Log.i(TAG, "PENCIL_TAP_OK | Campo numérico abierto tras flechita + ${COUNTER_ARROW_TO_PENCIL_DELAY_MS}ms")
+                if (!refreshPendingCounterTargetFromScreen(afterWaitMeta, afterWaitTexts, tapDurationMs)) {
+                    return@launch
+                }
+                writeAndSubmitCounterInSequence(afterWaitMeta, afterWaitTexts, tapDurationMs)
+                return@launch
+            }
+
+            // 3. Toque 2: MISMA área rectangular (lápiz)
+            val sameAreaNode = findNodeInSameRectangularArea(
+                meta = afterWaitMeta,
+                targetRect = savedRect,
+                areaX = areaX,
+                areaY = areaY
+            )
+            val tap2Ok = if (sameAreaNode != null) {
+                clickNodeOrBounds(sameAreaNode, tapDurationMs)
+            } else {
+                RapidFireEngine.dispatchUltraFastTap(
+                    service = this@InDriverAccessibilityService,
+                    x = areaX,
+                    y = areaY,
                     durationMs = tapDurationMs
                 )
             }
-
-            if (!tapDispatched) {
+            if (!tap2Ok) {
+                pendingCounterPencilAwaitingVerify = false
                 closeDetailCardFromSequence("PENCIL_TAP_FAIL • $debugLine", tapDurationMs)
                 return@launch
             }
 
+            Log.i(TAG, "COUNTER_TAP2_PENCIL | (${areaX.roundToInt()},${areaY.roundToInt()})")
             pendingCounterPencilTappedAtMs = System.currentTimeMillis()
             pendingCounterPencilAwaitingVerify = true
             pendingCounterOfferUntilMs = pendingCounterPencilTappedAtMs + COUNTER_OFFER_WINDOW_MS
-            BotConfig.updateLastOfferSummary(debugLine)
 
-            // Espera breve a que abra el campo de entrada del monto antes de limpiar/escribir/enviar
+            // 4. Tiempo prudencial para apertura del teclado / campo de monto antes de leer A->B * casilla
             delay(INPUT_OPEN_WAIT_MS)
             if (!pendingCounterPencilAwaitingVerify || pendingCounterOfferAmount <= 0) return@launch
 
-            val postTap = rescanWindowMetaWithTexts()
-            if (postTap?.first?.counterInputNode != null) {
-                pendingCounterPencilAwaitingVerify = false
-                Log.i(TAG, "PENCIL_TAP_OK | $tapSource abrió campo de monto")
-                writeAndSubmitCounterInSequence(postTap.first, postTap.second, tapDurationMs)
-                return@launch
+            var openPair = rescanWindowMetaWithTexts()
+            if (openPair?.first?.counterInputNode == null) {
+                delay(INPUT_OPEN_RETRY_WAIT_MS)
+                if (!pendingCounterPencilAwaitingVerify || pendingCounterOfferAmount <= 0) return@launch
+                openPair = rescanWindowMetaWithTexts()
             }
 
-            delay(INPUT_OPEN_RETRY_WAIT_MS)
-            if (!pendingCounterPencilAwaitingVerify || pendingCounterOfferAmount <= 0) return@launch
-
-            val retryTap = rescanWindowMetaWithTexts()
-            if (retryTap?.first?.counterInputNode != null) {
-                pendingCounterPencilAwaitingVerify = false
-                Log.i(TAG, "PENCIL_TAP_OK | $tapSource abrió campo de monto")
-                writeAndSubmitCounterInSequence(retryTap.first, retryTap.second, tapDurationMs)
-                return@launch
-            }
-
-            // Último intento por coordenada configurada del lápiz si el nodo relativo no abrió el campo
-            if (!usedFallbackCoord && settings.inDriverPencilX > 0 && settings.inDriverPencilY > 0) {
-                val fbOk = RapidFireEngine.dispatchUltraFastTap(
-                    service = this@InDriverAccessibilityService,
-                    x = settings.inDriverPencilX.toFloat(),
-                    y = settings.inDriverPencilY.toFloat(),
-                    durationMs = tapDurationMs
-                )
-                if (fbOk) {
-                    delay(INPUT_OPEN_RETRY_WAIT_MS)
-                    val afterFb = rescanWindowMetaWithTexts()
-                    if (afterFb?.first?.counterInputNode != null) {
-                        pendingCounterPencilAwaitingVerify = false
-                        Log.i(TAG, "PENCIL_TAP_OK | fallback(${settings.inDriverPencilX},${settings.inDriverPencilY}) abrió campo de monto")
-                        writeAndSubmitCounterInSequence(afterFb.first, afterFb.second, tapDurationMs)
-                        return@launch
+            // Respaldo adicional solo si existe coordenada de lápiz configurada lejos del área detectada
+            if (openPair?.first?.counterInputNode == null &&
+                liveSettingsAfterWait.inDriverPencilX > 0 &&
+                liveSettingsAfterWait.inDriverPencilY > 0
+            ) {
+                val fbDist = abs(liveSettingsAfterWait.inDriverPencilX - areaX) +
+                    abs(liveSettingsAfterWait.inDriverPencilY - areaY)
+                if (fbDist > 36f) {
+                    val fbOk = RapidFireEngine.dispatchUltraFastTap(
+                        service = this@InDriverAccessibilityService,
+                        x = liveSettingsAfterWait.inDriverPencilX.toFloat(),
+                        y = liveSettingsAfterWait.inDriverPencilY.toFloat(),
+                        durationMs = tapDurationMs
+                    )
+                    if (fbOk) {
+                        delay(INPUT_OPEN_RETRY_WAIT_MS)
+                        openPair = rescanWindowMetaWithTexts()
                     }
                 }
+            }
+
+            val openedMeta = openPair?.first
+            val openedTexts = openPair?.second.orEmpty()
+            if (openedMeta?.counterInputNode != null) {
+                pendingCounterPencilAwaitingVerify = false
+                Log.i(TAG, "PENCIL_TAP_OK | Campo de monto abierto")
+                if (!refreshPendingCounterTargetFromScreen(openedMeta, openedTexts, tapDurationMs)) {
+                    return@launch
+                }
+                writeAndSubmitCounterInSequence(openedMeta, openedTexts, tapDurationMs)
+                return@launch
             }
 
             pendingCounterPencilAwaitingVerify = false
             closeDetailCardFromSequence("PENCIL_TAP_FAIL • $debugLine", tapDurationMs)
         }
+    }
+
+    private fun refreshPendingCounterTargetFromScreen(
+        meta: InDriverTreeScanMeta,
+        texts: List<String>,
+        tapDurationMs: Long,
+    ): Boolean {
+        val liveSettings = BotConfig.getSettings(this)
+        if (!liveSettings.ratePer1Km.isFinite() || liveSettings.ratePer1Km <= 0.0) {
+            val sinTarifa = "Rec:${OfferParser.formatKmPublic(pendingCounterPickupKm)}km | A->B:${OfferParser.formatKmPublic(pendingCounterTripKm)}km | Rate:0 | Cnt:0 | SIN_TARIFA_KM"
+            closeDetailCardFromSequence(sinTarifa, tapDurationMs)
+            return false
+        }
+
+        pendingCounterRatePerKm = liveSettings.ratePer1Km
+        val liveOffer = OfferParser.extractAndNormalize(texts)
+        if (liveOffer != null && !liveOffer.isPickupOnlyPreview && liveOffer.tripKm > 0.0) {
+            val eval = OfferParser.evaluate(liveOffer, liveSettings)
+            pendingCounterPickupKm = liveOffer.pickupKm
+            pendingCounterTripKm = liveOffer.tripKm
+            pendingCounterOriginalOffer = liveOffer.fare.roundToInt()
+
+            if (eval.action == OfferAction.REJECT) {
+                closeDetailCardFromSequence(OfferParser.formatDebugSummary(eval.offer, eval), tapDurationMs)
+                return false
+            }
+            if (eval.action == OfferAction.ACCEPT && meta.acceptButtonNode != null) {
+                val now = System.currentTimeMillis()
+                val debugAccept = OfferParser.formatDebugSummary(eval.offer, eval)
+                clearPendingCounterOffer(cancelJob = false)
+                if (clickNodeOrBounds(meta.acceptButtonNode!!, tapDurationMs)) {
+                    markCurrentOpenedCardSeen(now, eval.offer, texts)
+                    reportAsync {
+                        val count = BotConfig.incrementAcceptedCount()
+                        BotConfig.updateLastOfferSummary("$debugAccept • Total: $count")
+                    }
+                    return false
+                }
+            }
+            pendingCounterMinRequired = eval.requiredFare
+            val recalculated = eval.counterOfferAmount ?: OfferParser.roundUpToHundred(eval.requiredFare)
+            if (recalculated > 0) {
+                pendingCounterOfferAmount = recalculated
+            }
+        } else if (pendingCounterTripKm > 0.0) {
+            val baseRequired = pendingCounterTripKm * liveSettings.ratePer1Km
+            val minReq = if (liveSettings.serviceFloorFare.isFinite() && liveSettings.serviceFloorFare > 0.0) {
+                maxOf(liveSettings.serviceFloorFare, baseRequired)
+            } else {
+                baseRequired
+            }
+            pendingCounterMinRequired = minReq
+            val recalculated = OfferParser.roundUpToHundred(minReq)
+            if (recalculated > 0) {
+                pendingCounterOfferAmount = recalculated
+            }
+        }
+        return pendingCounterOfferAmount > 0
     }
 
     private suspend fun writeAndSubmitCounterInSequence(
@@ -1398,7 +1488,17 @@ class InDriverAccessibilityService : AccessibilityService() {
         val inputNode = initialMeta.counterInputNode ?: return
 
         val preExisting = extractDigitsInt(inputNode.text?.toString())
-        if (preExisting > pendingCounterOriginalOffer && preExisting < targetAmount) {
+        val initialSubmit = initialMeta.counterSubmitNode ?: initialMeta.acceptButtonNode
+        if (preExisting > pendingCounterOriginalOffer &&
+            preExisting < targetAmount &&
+            !hasCounterInputErrorOrRedState(
+                inputNode = inputNode,
+                submitNode = initialSubmit,
+                texts = initialTexts,
+                targetAmount = preExisting,
+                originalOffer = pendingCounterOriginalOffer
+            )
+        ) {
             pendingCounterLastValidAmount = preExisting
         }
 
@@ -1413,22 +1513,30 @@ class InDriverAccessibilityService : AccessibilityService() {
         val verifyInput = verifyMeta.counterInputNode
         val verifySubmit = verifyMeta.counterSubmitNode ?: verifyMeta.acceptButtonNode
         val actualDigits = extractDigitsInt(verifyInput?.text?.toString())
-        val explicitLowerCap = extractMaxAllowedCounterFromTexts(verifyTexts, targetAmount, pendingCounterOriginalOffer)
+        val hasRedOrError = hasCounterInputErrorOrRedState(
+            inputNode = verifyInput,
+            submitNode = verifySubmit,
+            texts = verifyTexts,
+            targetAmount = targetAmount,
+            originalOffer = pendingCounterOriginalOffer
+        )
 
-        if (actualDigits in (pendingCounterOriginalOffer + 1) until targetAmount) {
+        if (!hasRedOrError && actualDigits in (pendingCounterOriginalOffer + 1) until targetAmount) {
             pendingCounterLastValidAmount = actualDigits
         }
 
-        // 1) Valor exacto aceptado sin mensaje de tope inferior y botón enviar habilitado
-        if (actualDigits == targetAmount && explicitLowerCap == null && verifySubmit != null && verifySubmit.isEnabled) {
+        // 1) Valor exacto admitido (sin error/rojo y botón enviar habilitado)
+        if (actualDigits == targetAmount && !hasRedOrError && verifySubmit != null && verifySubmit.isEnabled) {
             if (dispatchCounterSubmit(verifySubmit, usedAmount = targetAmount, tapDurationMs = tapDurationMs)) {
                 return
             }
         }
 
-        // 2) Si inDriver recortó/ajustó automáticamente al máximo permitido dentro del campo y habilitó enviar
+        // 2) Si inDriver recortó/ajustó automáticamente al último valor admitido sin marcar rojo
         if (actualDigits in (pendingCounterOriginalOffer + 1) until targetAmount &&
-            verifySubmit != null && verifySubmit.isEnabled
+            !hasRedOrError &&
+            verifySubmit != null &&
+            verifySubmit.isEnabled
         ) {
             pendingCounterLastValidAmount = actualDigits
             if (dispatchCounterSubmit(verifySubmit, usedAmount = actualDigits, tapDurationMs = tapDurationMs)) {
@@ -1436,8 +1544,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 3) Si targetAmount fue bloqueado/rechazado por tope de inDriver, probar en orden:
-        //    tope explícito en pantalla -> último válido en campo -> chip rápido más alto -> reducciones escalonadas
+        // 3) Si inDriver marcó rojo / tope / deshabilitó enviar: probar tope explícito, último admitido y escalones descendentes
         val candidates = buildCappedCounterCandidates(
             targetAmount = targetAmount,
             originalOffer = pendingCounterOriginalOffer,
@@ -1456,19 +1563,15 @@ class InDriverAccessibilityService : AccessibilityService() {
             val capSubmit = capMeta.counterSubmitNode ?: capMeta.acceptButtonNode
             val capDigits = extractDigitsInt(capInput?.text?.toString())
 
-            val effectiveAmount = when {
-                capDigits > 0 -> capDigits
-                else -> candidate
-            }
-            if (effectiveAmount > pendingCounterLastValidAmount && effectiveAmount < targetAmount) {
-                pendingCounterLastValidAmount = effectiveAmount
-            }
-            val capStillTooHigh = extractMaxAllowedCounterFromTexts(
-                capTexts,
-                effectiveAmount,
-                pendingCounterOriginalOffer
-            ) != null
-            if (!capStillTooHigh && capSubmit != null && capSubmit.isEnabled && effectiveAmount > pendingCounterOriginalOffer) {
+            val effectiveAmount = if (capDigits > 0) capDigits else candidate
+            val capRedOrError = hasCounterInputErrorOrRedState(
+                inputNode = capInput,
+                submitNode = capSubmit,
+                texts = capTexts,
+                targetAmount = effectiveAmount,
+                originalOffer = pendingCounterOriginalOffer
+            )
+            if (!capRedOrError && capSubmit != null && capSubmit.isEnabled && effectiveAmount > pendingCounterOriginalOffer) {
                 pendingCounterLastValidAmount = effectiveAmount
                 if (dispatchCounterSubmit(capSubmit, usedAmount = effectiveAmount, tapDurationMs = tapDurationMs)) {
                     return
@@ -1476,7 +1579,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 4) Respaldo final: último monto válido en campo o chip rápido más alto disponible
+        // 4) Respaldo final: aplicar el último valor admitido válido conocido o chip rápido más alto
         val finalMeta = rescanWindowMeta() ?: verifyMeta
         val finalSubmit = finalMeta.counterSubmitNode ?: finalMeta.acceptButtonNode
         if (pendingCounterLastValidAmount > pendingCounterOriginalOffer &&
@@ -1485,11 +1588,19 @@ class InDriverAccessibilityService : AccessibilityService() {
         ) {
             writeCounterAmountToInput(finalMeta.counterInputNode!!, pendingCounterLastValidAmount.toString())
             delay(COUNTER_CAP_RETRY_DELAY_MS)
-            val recheck = rescanWindowMeta()
+            val recheckPair = rescanWindowMetaWithTexts()
+            val recheck = recheckPair?.first
             val recheckSubmit = recheck?.counterSubmitNode ?: recheck?.acceptButtonNode
             val recheckDigits = extractDigitsInt(recheck?.counterInputNode?.text?.toString()).takeIf { it > 0 }
                 ?: pendingCounterLastValidAmount
-            if (recheckSubmit != null && recheckSubmit.isEnabled &&
+            val recheckRed = hasCounterInputErrorOrRedState(
+                inputNode = recheck?.counterInputNode,
+                submitNode = recheckSubmit,
+                texts = recheckPair?.second.orEmpty(),
+                targetAmount = recheckDigits,
+                originalOffer = pendingCounterOriginalOffer
+            )
+            if (!recheckRed && recheckSubmit != null && recheckSubmit.isEnabled &&
                 dispatchCounterSubmit(recheckSubmit, usedAmount = recheckDigits, tapDurationMs = tapDurationMs)
             ) {
                 return
@@ -1643,8 +1754,8 @@ class InDriverAccessibilityService : AccessibilityService() {
         } else if (bestChip > 0 && bestChip < targetAmount) {
             ordered.add(bestChip)
         }
-        // Pasos descendentes para localizar el máximo aceptado cuando inDriver bloquea el tope sin texto
-        for (pct in listOf(0.90, 0.80, 0.70, 0.60, 0.50)) {
+        // Pasos descendentes para localizar el máximo admitido cuando inDriver marca rojo / bloquea el tope
+        for (pct in listOf(0.90, 0.85, 0.80, 0.75, 0.70, 0.60, 0.50)) {
             val stepped = OfferParser.roundUpToHundred(targetAmount * pct)
             if (stepped in (originalOffer + 1) until targetAmount) {
                 ordered.add(stepped)
@@ -1845,6 +1956,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         val rawClass = node.className?.toString()?.trim().orEmpty()
         if (meta.acceptButtonNode == null && isAcceptKeywordNode(rawText, rawDesc)) {
             meta.acceptButtonNode = node
+            meta.acceptButtonHasFare = isAcceptWithFareNode(rawText, rawDesc)
             val acceptRect = Rect()
             node.getBoundsInScreen(acceptRect)
             if (!acceptRect.isEmpty) {
@@ -2185,6 +2297,147 @@ class InDriverAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun hasCounterOfferViewOpen(meta: InDriverTreeScanMeta, cardCount: Int): Boolean {
+        if (meta.counterInputNode != null ||
+            meta.counterSubmitNode != null ||
+            meta.offerFareLabelBounds != null ||
+            meta.pencilButtonNode != null ||
+            meta.quickOfferArrowNode != null
+        ) {
+            return true
+        }
+        if (meta.acceptButtonHasFare &&
+            (meta.quickOfferChips.isNotEmpty() || meta.closeButtonNode != null || meta.closeButtonBounds != null)
+        ) {
+            return true
+        }
+        if (cardCount <= 1 &&
+            (meta.quickOfferChips.isNotEmpty() ||
+                (meta.acceptButtonNode != null && (meta.closeButtonNode != null || meta.closeButtonBounds != null)))
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun findCounterRectangularArea(
+        meta: InDriverTreeScanMeta,
+        settings: BotSettings,
+        preferredNode: AccessibilityNodeInfo?,
+    ): Pair<AccessibilityNodeInfo?, Rect?> {
+        findQuickOfferArrowNode(meta)?.let { arrow ->
+            return arrow.node to arrow.bounds
+        }
+
+        val pencil = preferredNode ?: meta.pencilButtonNode ?: findRelativePencilNode(null, meta)
+        if (pencil != null) {
+            val rect = Rect()
+            pencil.getBoundsInScreen(rect)
+            if (!rect.isEmpty) return pencil to rect
+            return pencil to null
+        }
+
+        val closeBounds = meta.closeButtonBounds
+        val maxBottom = closeBounds?.let { it.top + 16 } ?: Int.MAX_VALUE
+        val minTop = maxOf(
+            meta.offerFareLabelBounds?.bottom ?: 0,
+            meta.acceptButtonBounds?.bottom ?: 0
+        )
+        val screenWidth = resources.displayMetrics.widthPixels.coerceAtLeast(720)
+
+        val rightContainer = meta.clickableIconCandidates
+            .asSequence()
+            .filter { cand ->
+                cand.bounds.bottom <= maxBottom &&
+                    cand.bounds.top >= (minTop - 32) &&
+                    cand.bounds.centerX() >= (screenWidth * 0.68f).toInt() &&
+                    cand.bounds.width() in 20..280 &&
+                    cand.bounds.height() in 20..260 &&
+                    !QUICK_FARE_TEXT_REGEX.containsMatchIn(cand.text) &&
+                    !isAcceptKeywordNode(cand.text, cand.desc) &&
+                    !isCloseKeywordNode(cand.text, cand.desc)
+            }
+            .maxByOrNull { it.bounds.centerX() }
+        if (rightContainer != null) {
+            return rightContainer.node to rightContainer.bounds
+        }
+
+        if (settings.inDriverPencilX > 0 && settings.inDriverPencilY > 0) {
+            val x = settings.inDriverPencilX
+            val y = settings.inDriverPencilY
+            return null to Rect(x - 24, y - 24, x + 24, y + 24)
+        }
+
+        val chips = meta.quickOfferChips.filter { it.bounds.bottom <= maxBottom }
+        val row = selectBestQuickOfferRow(chips, closeBounds)
+        if (row.isNotEmpty()) {
+            val cy = row.map { it.bounds.centerY() }.average().roundToInt()
+            val cx = (screenWidth * 0.88f).roundToInt()
+            return null to Rect(cx - 24, cy - 24, cx + 24, cy + 24)
+        }
+
+        if (closeBounds != null) {
+            val safeTop = if (minTop > 0) minTop + 36 else 120
+            val cy = (closeBounds.top - 110).coerceAtLeast(safeTop)
+            val cx = (screenWidth * 0.88f).roundToInt()
+            return null to Rect(cx - 24, cy - 24, cx + 24, cy + 24)
+        }
+
+        return null to null
+    }
+
+    private fun findNodeInSameRectangularArea(
+        meta: InDriverTreeScanMeta,
+        targetRect: Rect?,
+        areaX: Float,
+        areaY: Float,
+    ): AccessibilityNodeInfo? {
+        fun isNearArea(rect: Rect): Boolean {
+            if (targetRect != null && Rect.intersects(targetRect, rect)) return true
+            return abs(rect.centerX() - areaX) <= 130f && abs(rect.centerY() - areaY) <= 130f
+        }
+
+        meta.pencilButtonNode?.let { pencil ->
+            val r = Rect()
+            pencil.getBoundsInScreen(r)
+            if (!r.isEmpty && isNearArea(r)) return pencil
+        }
+        findRelativePencilNode(null, meta)?.let { pencil ->
+            val r = Rect()
+            pencil.getBoundsInScreen(r)
+            if (!r.isEmpty && isNearArea(r)) return pencil
+        }
+        findQuickOfferArrowNode(meta)?.let { arrow ->
+            if (isNearArea(arrow.bounds)) return arrow.node
+        }
+        val candidate = meta.clickableIconCandidates
+            .asSequence()
+            .filter { cand ->
+                isNearArea(cand.bounds) &&
+                    !QUICK_FARE_TEXT_REGEX.containsMatchIn(cand.text) &&
+                    !isAcceptKeywordNode(cand.text, cand.desc) &&
+                    !isCloseKeywordNode(cand.text, cand.desc)
+            }
+            .minByOrNull { abs(it.bounds.centerX() - areaX) + abs(it.bounds.centerY() - areaY) }
+        return candidate?.node
+    }
+
+    private fun hasCounterInputErrorOrRedState(
+        inputNode: AccessibilityNodeInfo?,
+        submitNode: AccessibilityNodeInfo?,
+        texts: List<String>,
+        targetAmount: Int,
+        originalOffer: Int,
+    ): Boolean {
+        if (!inputNode?.error?.toString().isNullOrBlank()) return true
+        if (submitNode == null || !submitNode.isEnabled) return true
+        if (extractMaxAllowedCounterFromTexts(texts, targetAmount, originalOffer) != null) return true
+        return texts.any { raw ->
+            val clean = raw.trim()
+            clean.isNotEmpty() && COUNTER_RED_ERROR_TEXT_REGEX.containsMatchIn(clean)
+        }
+    }
+
     private fun isOfferFareLabelNode(text: String?, desc: String?): Boolean {
         val t = text.orEmpty()
         val d = desc.orEmpty()
@@ -2225,6 +2478,12 @@ class InDriverAccessibilityService : AccessibilityService() {
             (!text.isNullOrEmpty() && text.contains(kw, ignoreCase = true)) ||
                 (!desc.isNullOrEmpty() && desc.contains(kw, ignoreCase = true))
         }
+    }
+
+    private fun isAcceptWithFareNode(text: String?, desc: String?): Boolean {
+        if (!isAcceptKeywordNode(text, desc)) return false
+        val combined = "${text.orEmpty()} ${desc.orEmpty()}"
+        return ACCEPT_WITH_FARE_REGEX.containsMatchIn(combined)
     }
 
     private fun isPencilCounterNode(
@@ -2843,6 +3102,7 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     private class InDriverTreeScanMeta(
         var acceptButtonNode: AccessibilityNodeInfo? = null,
+        var acceptButtonHasFare: Boolean = false,
         var acceptButtonBounds: Rect? = null,
         var offerFareLabelBounds: Rect? = null,
         var pencilButtonNode: AccessibilityNodeInfo? = null,
@@ -2871,14 +3131,12 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val SEEN_CARD_TTL_MS = 90_000L
         private const val COUNTER_OFFER_WINDOW_MS = 6000L
         private const val COUNTER_DUPLICATE_COOLDOWN_MS = 5000L
-        private const val MAX_PENCIL_REVEAL_SWIPES = 4
-        private const val QUICK_ROW_SWIPE_DURATION_MS = 220L
+        private const val COUNTER_ARROW_TO_PENCIL_DELAY_MS = 2000L
         private const val MANUAL_SWIPE_DURATION_MS = 300L
         private const val DEFAULT_MANUAL_SWIPE_Y_RATIO = 0.84f
-        private const val SWIPE_REVEAL_DELAY_MS = 220L
-        private const val INPUT_OPEN_WAIT_MS = 200L
-        private const val INPUT_OPEN_RETRY_WAIT_MS = 250L
-        private const val COUNTER_SUBMIT_VERIFY_DELAY_MS = 140L
+        private const val INPUT_OPEN_WAIT_MS = 300L
+        private const val INPUT_OPEN_RETRY_WAIT_MS = 350L
+        private const val COUNTER_SUBMIT_VERIFY_DELAY_MS = 150L
         private const val COUNTER_CAP_RETRY_DELAY_MS = 130L
         private const val DUPLICATE_COOLDOWN_MS = 1800L
         private const val HIGH_PRIORITY_WINDOW_MS = 4000L
@@ -2958,6 +3216,10 @@ class InDriverAccessibilityService : AccessibilityService() {
         )
 
         private val ACCEPT_KEYWORDS = listOf("aceptar", "accept")
+        private val ACCEPT_WITH_FARE_REGEX = Regex(
+            """(?:por|for|col\$|cop|\$|€|\d[\d.,]{2,})""",
+            RegexOption.IGNORE_CASE
+        )
         private val CLOSE_KEYWORDS = listOf("cerrar", "close")
         private val OFFER_FARE_LABEL_KEYWORDS = listOf("ofrece tu tarifa", "ofrecer tarifa", "offer your fare")
         private val QUICK_ROW_ARROW_TOKENS = setOf(">", "›", "»", "→", "❯", "⟩")
@@ -2970,6 +3232,10 @@ class InDriverAccessibilityService : AccessibilityService() {
         )
         private val COUNTER_CAP_HINT_REGEX = Regex(
             """(?:m[aá]x(?:imo)?|l[ií]mite|hasta|no\s+puede\s+(?:ser\s+superior\s+a|superar)|menor\s+o\s+igual\s+a|max(?:imum)?|up\s*to|cannot\s+exceed|exceeds)\s*[:\-]?\s*(?:COL\$?|COP|USD|MXN|PEN|ARS|CLP|S/|\$|€)?\s*(\d[\d.,]{2,9})(?!\s*(?:km|m\b|mts|metros))""",
+            RegexOption.IGNORE_CASE
+        )
+        private val COUNTER_RED_ERROR_TEXT_REGEX = Regex(
+            """\b(?:tarifa\s+(?:inv[aá]lida|fuera\s+de\s+rango|muy\s+alta|demasiado\s+alta)|valor\s+(?:m[aá]ximo|inv[aá]lido)|supera\s+el\s+m[aá]ximo|excede\s+el\s+l[ií]mite|no\s+puede\s+superar|l[ií]mite\s+m[aá]ximo|too\s+high|cannot\s+exceed|invalid\s+fare)\b""",
             RegexOption.IGNORE_CASE
         )
         private val PENCIL_KEYWORDS = listOf(

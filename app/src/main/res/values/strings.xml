@@ -70,10 +70,15 @@
     <string name="btn_picker_confirm">Fijar (X, Y)</string>
     <string name="btn_picker_cancel">Cerrar</string>
     <string name="cd_target_crosshair">Mira para capturar coordenada en pantalla</string>
-    <string name="cd_swipe_pointer">Puntero manual de deslizamiento a la izquierda</string>
+    <string name="cd_swipe_pointer">Mostrar u ocultar panel de perfiles y punteros</string>
     <string name="hint_overlay_profile_name">Nombre perfil</string>
     <string name="pointer_mode_move">MOVER</string>
     <string name="pointer_mode_locked">BLOQUEADO</string>
+    <string name="overlay_section_profiles_fmt">Perfiles • %1$s %2$s</string>
+    <string name="overlay_section_pointers_fmt">Punteros (%1$d/3) • %2$s %3$s</string>
+    <string name="pointer_label_horizontal">X↔ Deslizar H</string>
+    <string name="pointer_label_vertical">Y↕ Deslizar V</string>
+    <string name="pointer_label_tap">TAP Rápido</string>
 
     <string name="notif_channel_name">Control Flotante InDriverRadarBot</string>
     <string name="notif_channel_desc">Mantiene activo el botón flotante ON/OFF sobre la pantalla.</string>

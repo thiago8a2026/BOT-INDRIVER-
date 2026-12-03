@@ -134,8 +134,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             settings.minTripMeters <= 0 ||
             settings.maxTripMeters < settings.minTripMeters ||
             !settings.minRatePerKm.isFinite() ||
-            !settings.maxRatePerKm.isFinite() ||
-            (settings.maxRatePerKm > 0.0 && settings.maxRatePerKm < settings.minRatePerKm) ||
+            settings.minRatePerKm < 0.0 ||
             settings.maxDelayMs < settings.minDelayMs
         ) {
             return

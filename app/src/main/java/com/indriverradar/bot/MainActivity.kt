@@ -479,22 +479,23 @@ class MainActivity : AppCompatActivity() {
             val minTrip = etMinTripMeters.text?.toString()?.trim()?.toIntOrNull()
             val maxTrip = etMaxTripMeters.text?.toString()?.trim()?.toIntOrNull()
             val minRate = etMinRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
-            val maxRate = etMaxRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+            val maxRate = etMaxRatePerKm.text?.toString()?.trim()?.replace(',', '.')?.ifEmpty { "0" }
+                ?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
             val minDelay = etMinDelayMs.text?.toString()?.trim()?.toLongOrNull()
             val maxDelay = etMaxDelayMs.text?.toString()?.trim()?.toLongOrNull()
             val acceptX = etInDriverAcceptX.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
             val acceptY = etInDriverAcceptY.text?.toString()?.trim()?.ifEmpty { "0" }?.toIntOrNull()
 
             if (maxPickup == null || minTrip == null || maxTrip == null ||
-                minRate == null || maxRate == null || minDelay == null || maxDelay == null ||
+                minRate == null || minDelay == null || maxDelay == null ||
                 acceptX == null || acceptY == null ||
-                !minRate.isFinite() || !maxRate.isFinite()
+                !minRate.isFinite()
             ) {
                 Toast.makeText(this, "Completa todos los campos de inDriver con números válidos.", Toast.LENGTH_SHORT).show()
                 return
             }
 
-            if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || maxRate < 0.0 || minDelay < 0L || acceptX < 0 || acceptY < 0) {
+            if (maxPickup < 0 || minTrip <= 0 || minRate < 0.0 || minDelay < 0L || acceptX < 0 || acceptY < 0) {
                 Toast.makeText(
                     this,
                     "Los parámetros deben ser mayores o iguales a cero (trayecto mínimo > 0).",
@@ -503,7 +504,7 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            if (minTrip > maxTrip || (maxRate > 0.0 && minRate > maxRate) || minDelay > maxDelay) {
+            if (minTrip > maxTrip || minDelay > maxDelay) {
                 Toast.makeText(
                     this,
                     "Los valores mínimos no pueden ser mayores que los máximos.",

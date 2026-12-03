@@ -158,8 +158,7 @@ object OfferParser {
             settings.minTripMeters <= 0 ||
             settings.maxTripMeters < settings.minTripMeters ||
             !settings.minRatePerKm.isFinite() ||
-            !settings.maxRatePerKm.isFinite() ||
-            (settings.maxRatePerKm > 0.0 && settings.maxRatePerKm < settings.minRatePerKm)
+            settings.minRatePerKm < 0.0
         ) {
             return OfferEvaluation(
                 offer = offer,
@@ -186,13 +185,6 @@ object OfferParser {
                 offer = offer,
                 matches = false,
                 reason = "Valor/km $${offer.ratePerKm.roundToInt()} < mín $${settings.minRatePerKm.roundToInt()}"
-            )
-        }
-        if (settings.maxRatePerKm > 0.0 && offer.ratePerKm > settings.maxRatePerKm) {
-            return OfferEvaluation(
-                offer = offer,
-                matches = false,
-                reason = "Valor/km $${offer.ratePerKm.roundToInt()} > máx $${settings.maxRatePerKm.roundToInt()}"
             )
         }
         return OfferEvaluation(

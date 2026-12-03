@@ -4,9 +4,12 @@ import android.accessibilityservice.AccessibilityService
 import android.app.Notification
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,9 +52,20 @@ class InDriverAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastAuditScreenHash: Int = 0
 
+    @Volatile
+    private var lastEvalToastMs: Long = 0L
+
+    @Volatile
+    private var lastEvalToastScreenHash: Int = 0
+
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
     // Estado de flujo en 2 pasos y bloqueo para modo inDriver
     @Volatile
     private var armedInDriverDetailUntilMs: Long = 0L
+
+    @Volatile
+    private var armedInDriverOffer: ParsedOffer? = null
 
     @Volatile
     private var lastStep1ScreenHash: Int = 0
@@ -207,15 +221,25 @@ class InDriverAccessibilityService : AccessibilityService() {
         val cards = OfferParser.extractCardsFromSnapshot(rootSnapshot, settings)
         if (cards.isNotEmpty() && screenHash != lastAuditScreenHash) {
             lastAuditScreenHash = screenHash
+            val preview = cards.maxByOrNull { it.offer.ratePerKm }
+            if (preview != null) {
+                showLiveEvalToastIfDue(
+                    now = now,
+                    screenHash = screenHash,
+                    totalMeters = preview.offer.totalMeters,
+                    requiredFare = preview.evaluation.requiredFare,
+                    offerFare = preview.offer.fare,
+                    actionLabel = preview.evaluation.decisionLabel
+                )
+            }
             reportAsync {
                 for (card in cards) {
                     val o = card.offer
                     val e = card.evaluation
-                    Log.d(
+                    Log.i(
                         TAG,
-                        "Audit card=${card.nodeId} pickupMeters=${o.pickupMeters} tripMeters=${o.tripMeters} " +
-                            "totalMeters=${o.totalMeters} requiredFare=${e.requiredFare.roundToInt()} " +
-                            "offer=${o.fare.roundToInt()} action=${e.decisionLabel}"
+                        "T:${o.totalMeters}m (R:${o.pickupMeters}m+V:${o.tripMeters}m) | " +
+                            "Min:${e.requiredFare.roundToInt()} | Of:${o.fare.roundToInt()} | ${e.decisionLabel}"
                     )
                 }
             }
@@ -237,7 +261,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             clearPendingCounterOffer()
         }
 
-        // PASO 2: Pantalla de detalle/aceptar de una tarjeta (disparo inmediato en milisegundos)
+        // PASO 2: Pantalla de detalle/aceptar de una tarjeta (siempre valida oferta vs requiredFare)
         val isDetailCandidate = cards.size <= 1 && (
             scanMeta.acceptButtonNode != null ||
                 scanMeta.pencilButtonNode != null ||
@@ -245,37 +269,53 @@ class InDriverAccessibilityService : AccessibilityService() {
             )
 
         if (isDetailCandidate) {
-            val detailCard = cards.firstOrNull()
-            if (detailCard != null && !detailCard.evaluation.matches) {
+            val detailOffer = cards.firstOrNull()?.offer ?: OfferParser.parseFromTexts(allTexts)
+            val evaluatedDetail = detailOffer?.let { OfferParser.evaluate(it, settings) }
+
+            if (evaluatedDetail != null && !evaluatedDetail.matches) {
                 armedInDriverDetailUntilMs = 0L
-                if (!isStep2Armed &&
-                    detailCard.evaluation.action == OfferAction.COUNTER_OFFER &&
+                armedInDriverOffer = null
+                if (evaluatedDetail.action == OfferAction.COUNTER_OFFER &&
                     settings.counterOfferEnabled
                 ) {
-                    val targetCounter = detailCard.evaluation.counterOfferAmount
-                    val inDuplicateCooldown = detailCard.offer.signature == lastCounterSubmittedSignature &&
-                        (now - lastCounterSubmittedAtMs) < COUNTER_DUPLICATE_COOLDOWN_MS
-                    if (targetCounter != null && !inDuplicateCooldown && (now - lastCounterOfferShotMs) >= antiBounceMs) {
-                        pendingCounterOfferAmount = targetCounter
-                        pendingCounterOfferSignature = detailCard.offer.signature
-                        pendingCounterOfferUntilMs = now + COUNTER_OFFER_WINDOW_MS
-                        pendingCounterPencilTappedAtMs = 0L
-                        lastCounterTextSetAtMs = 0L
-                        if (handlePendingCounterOfferStep(now, scanMeta, tapDurationMs)) {
-                            return
-                        }
-                    }
+                    executeInDriverCounterOffer(
+                        offer = evaluatedDetail.offer,
+                        settings = settings,
+                        now = now,
+                        antiBounceMs = antiBounceMs,
+                        tapDurationMs = tapDurationMs,
+                        targetNode = scanMeta.pencilButtonNode,
+                        tapCardInstead = false,
+                        scanMeta = scanMeta
+                    )
                     return
                 }
                 if (screenHash != lastScreenHash) {
                     lastScreenHash = screenHash
+                    showLiveEvalToastIfDue(
+                        now = now,
+                        screenHash = screenHash,
+                        totalMeters = evaluatedDetail.offer.totalMeters,
+                        requiredFare = evaluatedDetail.requiredFare,
+                        offerFare = evaluatedDetail.offer.fare,
+                        actionLabel = evaluatedDetail.decisionLabel
+                    )
                     reportAsync {
                         BotConfig.updateLastOfferSummary(
-                            "Detalle descartado: ${detailCard.offer.pickupMeters}m+${detailCard.offer.tripMeters}m=${detailCard.offer.totalMeters}m • " +
-                                "$${detailCard.offer.fare.roundToInt()} -> ${detailCard.evaluation.reason}"
+                            "DESCARTADA T:${evaluatedDetail.offer.totalMeters}m | " +
+                                "Min:${evaluatedDetail.requiredFare.roundToInt()} | " +
+                                "Of:${evaluatedDetail.offer.fare.roundToInt()}"
                         )
                     }
                 }
+                return
+            }
+
+            // Nunca aceptar a ciegas si no hay oferta validada ni paso 2 armado desde una tarjeta válida
+            val offerToAccept = evaluatedDetail?.offer ?: if (isStep2Armed) armedInDriverOffer else null
+            if (offerToAccept == null) {
+                armedInDriverDetailUntilMs = 0L
+                armedInDriverOffer = null
                 return
             }
 
@@ -283,71 +323,30 @@ class InDriverAccessibilityService : AccessibilityService() {
 
             val acceptNode = scanMeta.acceptButtonNode
             if (acceptNode != null) {
-                lastInDriverAcceptShotMs = now
-                lastProcessedTimestampMs = now
-                lastScreenHash = screenHash
-                if (detailCard != null) lastOfferSignature = detailCard.offer.signature
-                armedInDriverDetailUntilMs = 0L
-
-                val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(acceptNode) }.getOrDefault(false)
-                if (clicked) {
-                    val summaryMetrics = detailCard?.let {
-                        "${it.offer.pickupMeters}m+${it.offer.tripMeters}m=${it.offer.totalMeters}m • $${it.offer.ratePerKm.roundToInt()}/km"
-                    } ?: "Botón Aceptar"
-                    reportAsync {
-                        val count = BotConfig.incrementAcceptedCount()
-                        BotConfig.updateLastOfferSummary("inDriver ACEPTADA ($summaryMetrics) • Total: $count")
-                        Log.i(TAG, "Paso 2 Aceptar ejecutado ($summaryMetrics). Total: $count")
-                    }
-                    return
-                }
-
-                val coords = RapidFireEngine.resolveNodeCenterOrFallback(
-                    node = acceptNode,
-                    fallbackX = settings.inDriverAcceptX,
-                    fallbackY = settings.inDriverAcceptY
+                executeInDriverAccept(
+                    offer = offerToAccept,
+                    settings = settings,
+                    now = now,
+                    screenHash = screenHash,
+                    acceptNode = acceptNode,
+                    liveScreenTexts = allTexts,
+                    tapDurationMs = tapDurationMs,
+                    allowFallbackCoords = true
                 )
-                if (coords != null) {
-                    val dispatched = RapidFireEngine.dispatchUltraFastTap(
-                        service = this,
-                        x = coords.first,
-                        y = coords.second,
-                        durationMs = tapDurationMs
-                    ) { ok ->
-                        if (ok) {
-                            reportAsync {
-                                val count = BotConfig.incrementAcceptedCount()
-                                BotConfig.updateLastOfferSummary(
-                                    "inDriver ACEPTADA gesto (${coords.first.toInt()}, ${coords.second.toInt()}) • Total: $count"
-                                )
-                            }
-                        }
-                    }
-                    if (dispatched) return
-                }
-            } else if (isStep2Armed && settings.inDriverAcceptX > 0 && settings.inDriverAcceptY > 0) {
-                lastInDriverAcceptShotMs = now
-                lastProcessedTimestampMs = now
-                lastScreenHash = screenHash
-                armedInDriverDetailUntilMs = 0L
-
-                val fallbackX = settings.inDriverAcceptX.toFloat()
-                val fallbackY = settings.inDriverAcceptY.toFloat()
-                RapidFireEngine.dispatchUltraFastTap(
-                    service = this,
-                    x = fallbackX,
-                    y = fallbackY,
-                    durationMs = tapDurationMs
-                ) { ok ->
-                    if (ok) {
-                        reportAsync {
-                            val count = BotConfig.incrementAcceptedCount()
-                            BotConfig.updateLastOfferSummary(
-                                "inDriver RESPALDO (${fallbackX.toInt()}, ${fallbackY.toInt()}) • Total: $count"
-                            )
-                        }
-                    }
-                }
+                return
+            } else if (isStep2Armed && armedInDriverOffer != null &&
+                settings.inDriverAcceptX > 0 && settings.inDriverAcceptY > 0
+            ) {
+                executeInDriverAccept(
+                    offer = offerToAccept,
+                    settings = settings,
+                    now = now,
+                    screenHash = screenHash,
+                    acceptNode = null,
+                    liveScreenTexts = allTexts,
+                    tapDurationMs = tapDurationMs,
+                    allowFallbackCoords = true
+                )
                 return
             }
         }
@@ -373,57 +372,37 @@ class InDriverAccessibilityService : AccessibilityService() {
             val highestSeen = cards.maxByOrNull { it.offer.ratePerKm }
             reportAsync {
                 val extra = highestSeen?.let {
-                    " | Mayor vista: ${it.offer.pickupMeters}m+${it.offer.tripMeters}m=${it.offer.totalMeters}m ($${it.offer.ratePerKm.roundToInt()}/km -> ${it.evaluation.reason})"
+                    " | T:${it.offer.totalMeters}m | Min:${it.evaluation.requiredFare.roundToInt()} | Of:${it.offer.fare.roundToInt()}"
                 }.orEmpty()
-                BotConfig.updateLastOfferSummary("Sábana (${cards.size} tarjetas): sin coincidencias$extra")
+                BotConfig.updateLastOfferSummary("Sábana (${cards.size}): sin coincidencias$extra")
             }
             return
         }
 
         if (bestCard == null && bestCounterCard != null) {
-            val counterAmount = bestCounterCard.evaluation.counterOfferAmount ?: return
-            if ((now - lastCounterOfferShotMs) < antiBounceMs) return
-            if (bestCounterCard.offer.signature == lastCounterSubmittedSignature &&
-                (now - lastCounterSubmittedAtMs) < COUNTER_DUPLICATE_COOLDOWN_MS
-            ) {
-                return
-            }
+            val counterNode = nodeMap[bestCounterCard.nodeId] ?: return
+            val inlinePencil = findPencilButtonInSubtree(counterNode)
+            val usePencilDirect = inlinePencil != null
+            if (!usePencilDirect && (now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return
             if (bestCounterCard.offer.signature == lastOfferSignature &&
                 (now - lastProcessedTimestampMs) < DUPLICATE_COOLDOWN_MS
             ) {
                 return
             }
-
-            val counterNode = nodeMap[bestCounterCard.nodeId] ?: return
-            pendingCounterOfferAmount = counterAmount
-            pendingCounterOfferSignature = bestCounterCard.offer.signature
-            pendingCounterOfferUntilMs = now + COUNTER_OFFER_WINDOW_MS
-            pendingCounterPencilTappedAtMs = 0L
-            lastCounterTextSetAtMs = 0L
+            lastStep1ScreenHash = screenHash
             lastOfferSignature = bestCounterCard.offer.signature
             lastProcessedTimestampMs = now
-            lastStep1ScreenHash = screenHash
-
-            val inlinePencil = findPencilButtonInSubtree(counterNode)
-            if (inlinePencil != null) {
-                pendingCounterPencilTappedAtMs = now
-                clickNodeOrBounds(inlinePencil, tapDurationMs)
-                reportAsync {
-                    BotConfig.updateLastOfferSummary(
-                        "Sábana (${cards.size}): Contraoferta $$counterAmount (lápiz)"
-                    )
-                }
-                return
-            }
-
-            if ((now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return
-            lastInDriverCardTapMs = now
-            clickNodeOrBounds(counterNode, tapDurationMs)
-            reportAsync {
-                BotConfig.updateLastOfferSummary(
-                    "Sábana (${cards.size}): Abriendo tarjeta para contraoferta $$counterAmount"
-                )
-            }
+            if (!usePencilDirect) lastInDriverCardTapMs = now
+            executeInDriverCounterOffer(
+                offer = bestCounterCard.offer,
+                settings = settings,
+                now = now,
+                antiBounceMs = antiBounceMs,
+                tapDurationMs = tapDurationMs,
+                targetNode = inlinePencil ?: counterNode,
+                tapCardInstead = !usePencilDirect,
+                scanMeta = scanMeta
+            )
             return
         }
 
@@ -440,25 +419,17 @@ class InDriverAccessibilityService : AccessibilityService() {
             ) {
                 return
             }
-
-            lastInDriverAcceptShotMs = now
-            lastOfferSignature = winningCard.offer.signature
-            lastProcessedTimestampMs = now
-            armedInDriverDetailUntilMs = 0L
-
-            val clickedInline = runCatching {
-                RapidFireEngine.tryClickNodeOrAncestor(inlineAcceptNode)
-            }.getOrDefault(false)
-            if (clickedInline) {
-                reportAsync {
-                    val count = BotConfig.incrementAcceptedCount()
-                    BotConfig.updateLastOfferSummary(
-                        "Sábana (${cards.size}) ACEPTADA: ${winningCard.offer.pickupMeters}m+${winningCard.offer.tripMeters}m=${winningCard.offer.totalMeters}m • " +
-                            "$${winningCard.offer.fare.roundToInt()} ($${winningCard.offer.ratePerKm.roundToInt()}/km) • Total: $count"
-                    )
-                }
-                return
-            }
+            executeInDriverAccept(
+                offer = winningCard.offer,
+                settings = settings,
+                now = now,
+                screenHash = screenHash,
+                acceptNode = inlineAcceptNode,
+                liveScreenTexts = allTexts,
+                tapDurationMs = tapDurationMs,
+                allowFallbackCoords = false
+            )
+            return
         }
 
         if ((now - lastInDriverCardTapMs) < INDRIVER_CARD_TAP_COOLDOWN_MS) return
@@ -468,16 +439,21 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
+        // Doble validación en el punto de abrir tarjeta para Paso 2
+        val verifiedStep1 = verifyOfferForAction(winningCard.offer, settings, allTexts)
+        if (verifiedStep1.action != OfferAction.ACCEPT) return
+
         lastInDriverCardTapMs = now
         lastOfferSignature = winningCard.offer.signature
         lastProcessedTimestampMs = now
         lastStep1ScreenHash = screenHash
         armedInDriverDetailUntilMs = now + INDRIVER_STEP2_WINDOW_MS
+        armedInDriverOffer = verifiedStep1.offer
 
         reportAsync {
             BotConfig.updateLastOfferSummary(
-                "Sábana (${cards.size}): Mejor ${winningCard.offer.pickupMeters}m+${winningCard.offer.tripMeters}m=${winningCard.offer.totalMeters}m • " +
-                    "$${winningCard.offer.fare.roundToInt()} ($${winningCard.offer.ratePerKm.roundToInt()}/km) -> Abriendo"
+                "Abriendo ACCEPT • T:${verifiedStep1.offer.totalMeters}m | " +
+                    "Min:${verifiedStep1.requiredFare.roundToInt()} | Of:${verifiedStep1.offer.fare.roundToInt()}"
             )
         }
 
@@ -494,6 +470,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                 )
             } else {
                 armedInDriverDetailUntilMs = 0L
+                armedInDriverOffer = null
             }
         }
     }
@@ -501,6 +478,7 @@ class InDriverAccessibilityService : AccessibilityService() {
     private fun activateInDriverLockout(now: Long) {
         inDriverUnavailableLockUntilMs = now + BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS
         armedInDriverDetailUntilMs = 0L
+        armedInDriverOffer = null
         clearPendingCounterOffer()
         pendingClickJob?.cancel()
         reportAsync {
@@ -508,6 +486,211 @@ class InDriverAccessibilityService : AccessibilityService() {
                 "inDriver NO DISPONIBLE • Bloqueo ${BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS}ms"
             )
             Log.w(TAG, "Estado NO DISPONIBLE en inDriver. Bloqueo ${BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS}ms")
+        }
+    }
+
+    /**
+     * Recalcula exactamente pickupMeters, tripMeters, totalMeters y requiredFare en el instante
+     * previo a ejecutar ACCEPT o COUNTER, contrastando además con la tarifa viva visible en pantalla.
+     */
+    private fun verifyOfferForAction(
+        offer: ParsedOffer,
+        settings: BotSettings,
+        liveScreenTexts: List<String>,
+    ): OfferEvaluation {
+        val pickupMeters = offer.pickupMeters
+        val tripMeters = offer.tripMeters
+        val totalMeters = pickupMeters + tripMeters
+        val liveFare = OfferParser.extractFareFromTexts(liveScreenTexts)
+        val effectiveFare = if (liveFare != null && liveFare < offer.fare) liveFare else offer.fare
+        val effectiveOffer = offer.copy(
+            pickupMeters = pickupMeters,
+            tripMeters = tripMeters,
+            totalMeters = totalMeters,
+            fare = effectiveFare,
+            ratePerKm = if (totalMeters > 0) (effectiveFare / totalMeters.toDouble()) * 1000.0 else 0.0
+        )
+        return OfferParser.evaluate(effectiveOffer, settings)
+    }
+
+    private fun executeInDriverAccept(
+        offer: ParsedOffer,
+        settings: BotSettings,
+        now: Long,
+        screenHash: Int,
+        acceptNode: AccessibilityNodeInfo?,
+        liveScreenTexts: List<String>,
+        tapDurationMs: Long,
+        allowFallbackCoords: Boolean,
+    ): Boolean {
+        val evaluation = verifyOfferForAction(offer, settings, liveScreenTexts)
+        val verifiedOffer = evaluation.offer
+        val requiredFare = (verifiedOffer.totalMeters / 1000.0) * settings.ratePer1000m
+
+        showLiveEvalToastIfDue(
+            now = now,
+            screenHash = screenHash,
+            totalMeters = verifiedOffer.totalMeters,
+            requiredFare = requiredFare,
+            offerFare = verifiedOffer.fare,
+            actionLabel = evaluation.decisionLabel,
+            force = true
+        )
+
+        // Guardia física estricta: jamás aceptar si pickup > max o offer < requiredFare
+        if (verifiedOffer.pickupMeters > settings.maxPickupMeters ||
+            verifiedOffer.fare < requiredFare ||
+            evaluation.action != OfferAction.ACCEPT
+        ) {
+            armedInDriverDetailUntilMs = 0L
+            armedInDriverOffer = null
+            Log.w(
+                TAG,
+                "BLOQUEADO ACCEPT: T:${verifiedOffer.totalMeters}m | Min:${requiredFare.roundToInt()} | Of:${verifiedOffer.fare.roundToInt()}"
+            )
+            return false
+        }
+
+        lastInDriverAcceptShotMs = now
+        lastProcessedTimestampMs = now
+        lastScreenHash = screenHash
+        lastOfferSignature = verifiedOffer.signature
+        armedInDriverDetailUntilMs = 0L
+        armedInDriverOffer = null
+
+        val metrics = "T:${verifiedOffer.totalMeters}m | Min:${requiredFare.roundToInt()} | Of:${verifiedOffer.fare.roundToInt()}"
+        if (acceptNode != null) {
+            val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(acceptNode) }.getOrDefault(false)
+            if (clicked) {
+                reportAsync {
+                    val count = BotConfig.incrementAcceptedCount()
+                    BotConfig.updateLastOfferSummary("ACCEPT ($metrics) • Total: $count")
+                    Log.i(TAG, "ACCEPT ejecutado ($metrics). Total: $count")
+                }
+                return true
+            }
+
+            val coords = RapidFireEngine.resolveNodeCenterOrFallback(
+                node = acceptNode,
+                fallbackX = if (allowFallbackCoords) settings.inDriverAcceptX else 0,
+                fallbackY = if (allowFallbackCoords) settings.inDriverAcceptY else 0
+            )
+            if (coords != null) {
+                return RapidFireEngine.dispatchUltraFastTap(
+                    service = this,
+                    x = coords.first,
+                    y = coords.second,
+                    durationMs = tapDurationMs
+                ) { ok ->
+                    if (ok) {
+                        reportAsync {
+                            val count = BotConfig.incrementAcceptedCount()
+                            BotConfig.updateLastOfferSummary("ACCEPT gesto ($metrics) • Total: $count")
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        if (allowFallbackCoords && settings.inDriverAcceptX > 0 && settings.inDriverAcceptY > 0) {
+            return RapidFireEngine.dispatchUltraFastTap(
+                service = this,
+                x = settings.inDriverAcceptX.toFloat(),
+                y = settings.inDriverAcceptY.toFloat(),
+                durationMs = tapDurationMs
+            ) { ok ->
+                if (ok) {
+                    reportAsync {
+                        val count = BotConfig.incrementAcceptedCount()
+                        BotConfig.updateLastOfferSummary("ACCEPT respaldo ($metrics) • Total: $count")
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private fun executeInDriverCounterOffer(
+        offer: ParsedOffer,
+        settings: BotSettings,
+        now: Long,
+        antiBounceMs: Long,
+        tapDurationMs: Long,
+        targetNode: AccessibilityNodeInfo?,
+        tapCardInstead: Boolean,
+        scanMeta: InDriverTreeScanMeta,
+    ): Boolean {
+        val totalMeters = offer.pickupMeters + offer.tripMeters
+        val requiredFare = (totalMeters / 1000.0) * settings.ratePer1000m
+        val eval = OfferParser.evaluate(offer.copy(totalMeters = totalMeters), settings)
+        val counterAmount = eval.counterOfferAmount
+
+        showLiveEvalToastIfDue(
+            now = now,
+            screenHash = lastScreenHash,
+            totalMeters = totalMeters,
+            requiredFare = requiredFare,
+            offerFare = offer.fare,
+            actionLabel = eval.decisionLabel,
+            force = true
+        )
+
+        if (!settings.counterOfferEnabled ||
+            offer.pickupMeters > settings.maxPickupMeters ||
+            offer.fare >= requiredFare ||
+            eval.action != OfferAction.COUNTER_OFFER ||
+            counterAmount == null
+        ) {
+            return false
+        }
+
+        if ((now - lastCounterOfferShotMs) < antiBounceMs) return false
+        if (offer.signature == lastCounterSubmittedSignature &&
+            (now - lastCounterSubmittedAtMs) < COUNTER_DUPLICATE_COOLDOWN_MS
+        ) {
+            return false
+        }
+
+        pendingCounterOfferAmount = counterAmount
+        pendingCounterOfferSignature = offer.signature
+        pendingCounterOfferUntilMs = now + COUNTER_OFFER_WINDOW_MS
+        pendingCounterPencilTappedAtMs = 0L
+        lastCounterTextSetAtMs = 0L
+
+        if (!tapCardInstead && handlePendingCounterOfferStep(now, scanMeta, tapDurationMs)) {
+            return true
+        }
+        if (targetNode != null) {
+            if (!tapCardInstead) pendingCounterPencilTappedAtMs = now
+            clickNodeOrBounds(targetNode, tapDurationMs)
+            reportAsync {
+                BotConfig.updateLastOfferSummary(
+                    "COUNTER $$counterAmount • T:${totalMeters}m | Min:${requiredFare.roundToInt()} | Of:${offer.fare.roundToInt()}"
+                )
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun showLiveEvalToastIfDue(
+        now: Long,
+        screenHash: Int,
+        totalMeters: Int,
+        requiredFare: Double,
+        offerFare: Double,
+        actionLabel: String,
+        force: Boolean = false,
+    ) {
+        if (!force && (screenHash == lastEvalToastScreenHash || (now - lastEvalToastMs) < EVAL_TOAST_COOLDOWN_MS)) {
+            return
+        }
+        lastEvalToastMs = now
+        lastEvalToastScreenHash = screenHash
+        val msg = "T:${totalMeters}m | Min:${requiredFare.roundToInt()} | Of:${offerFare.roundToInt()} ($actionLabel)"
+        mainHandler.post {
+            Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1182,9 +1365,10 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "InDriverA11yService"
-        private const val MAX_INDRIVER_NODES = 220
+        private const val MAX_INDRIVER_NODES = 600
         private const val READ_COOLDOWN_MS = 60L
         private const val SAME_SCREEN_COOLDOWN_MS = 120L
+        private const val EVAL_TOAST_COOLDOWN_MS = 2500L
         private const val INDRIVER_CARD_TAP_COOLDOWN_MS = 250L
         private const val INDRIVER_STEP2_WINDOW_MS = 3500L
         private const val COUNTER_OFFER_WINDOW_MS = 6000L

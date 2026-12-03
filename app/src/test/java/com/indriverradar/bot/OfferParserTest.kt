@@ -166,4 +166,45 @@ class OfferParserTest {
         assertEquals(30, best!!.nodeId)
         assertEquals(3000, best.offer.totalMeters)
     }
+
+    @Test
+    fun `rejects 1_7 km plus 11_0 km for COL 12200 and merges split card children`() {
+        val settings = BotSettings(
+            maxPickupMeters = 2000,
+            ratePer1000m = 2200.0,
+            counterOfferEnabled = true,
+            counterOfferMaxMarginPercent = 25,
+        )
+
+        // Direct text list: 1.7 km + 11.0 km = 12700 m -> requiredFare = 27940 -> 12200 must REJECT (SKIP)
+        val offer = OfferParser.parseFromTexts(listOf("1.7 km", "11.0 km", "COL$ 12.200"))!!
+        assertEquals(1700, offer.pickupMeters)
+        assertEquals(11000, offer.tripMeters)
+        assertEquals(12700, offer.totalMeters)
+        assertEquals(12200.0, offer.fare, 0.01)
+
+        val eval = OfferParser.evaluate(offer, settings)
+        assertEquals(27940.0, eval.requiredFare, 0.01)
+        assertFalse(eval.matches)
+        assertEquals(OfferAction.REJECT, eval.action)
+        assertEquals("SKIP", eval.decisionLabel)
+
+        // Split card snapshot where both halves show the same COL$ 12.200 fare
+        val splitCardRoot = OfferNodeSnapshot(
+            nodeId = 1,
+            texts = emptyList(),
+            isClickable = true,
+            children = listOf(
+                OfferNodeSnapshot(nodeId = 2, texts = listOf("1.7 km", "COL$ 12.200")),
+                OfferNodeSnapshot(nodeId = 3, texts = listOf("11.0 km", "Aceptar por COL$ 12.200")),
+            )
+        )
+        val extracted = OfferParser.extractCardsFromSnapshot(splitCardRoot, settings)
+        assertEquals(1, extracted.size)
+        assertEquals(12700, extracted[0].offer.totalMeters)
+        assertEquals(27940.0, extracted[0].evaluation.requiredFare, 0.01)
+        assertEquals(OfferAction.REJECT, extracted[0].evaluation.action)
+        assertEquals(null, OfferParser.selectBestCard(extracted))
+        assertEquals(null, OfferParser.selectBestCounterOfferCard(extracted))
+    }
 }

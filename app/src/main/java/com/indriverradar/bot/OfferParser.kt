@@ -83,9 +83,9 @@ object OfferParser {
         RegexOption.IGNORE_CASE
     )
 
-    // Captura tarifas precedidas de símbolo/moneda ($8.800, COP 26.180, etc.)
+    // Captura tarifas precedidas de símbolo/moneda ($8.800, COL$ 12.200, COP 26.180, etc.)
     private val currencyFareRegex = Regex(
-        """(?:COP|USD|MXN|PEN|ARS|CLP|S/|\$|€)\s*([\d.,]+)""",
+        """(?:COL\$?|COP|USD|MXN|PEN|ARS|CLP|S/|\$|€)\s*([\d.,]+)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -267,6 +267,14 @@ object OfferParser {
         val parentOffer = parseFromTexts(subtreeTexts)
 
         if (childCards.size >= 2) {
+            val splitSingleCard = childCards.size == 2 &&
+                childCards.all { it.offer.pickupMeters == 0 && it.offer.fare == childCards[0].offer.fare } &&
+                parentOffer != null &&
+                parentOffer.pickupMeters > 0
+            if (splitSingleCard) {
+                val evaluation = evaluate(parentOffer!!, settings)
+                return listOf(ScannedOfferCard(nodeId = root.nodeId, offer = parentOffer, evaluation = evaluation))
+            }
             return childCards
         }
 
@@ -285,6 +293,31 @@ object OfferParser {
         val offer = parentOffer ?: return emptyList()
         val evaluation = evaluate(offer, settings)
         return listOf(ScannedOfferCard(nodeId = root.nodeId, offer = offer, evaluation = evaluation))
+    }
+
+    /**
+     * Extrae únicamente la tarifa visible en una lista de textos (para validación cruzada en detalle).
+     */
+    fun extractFareFromTexts(rawTexts: List<String>): Double? {
+        for (raw in rawTexts) {
+            val text = raw.trim()
+            if (text.isEmpty()) continue
+            val currencyMatch = currencyFareRegex.find(text)
+            if (currencyMatch != null) {
+                val parsed = parseLocalizedNumber(currencyMatch.groupValues[1])
+                if (parsed != null && parsed >= 1.0) return parsed
+            }
+        }
+        for (raw in rawTexts) {
+            val text = raw.trim()
+            if (text.isEmpty() || distanceRegex.containsMatchIn(text) || timePattern.containsMatchIn(text)) continue
+            val plainMatch = plainNumberRegex.matchEntire(text)
+            if (plainMatch != null) {
+                val parsed = parseLocalizedNumber(plainMatch.groupValues[1])
+                if (parsed != null && parsed >= 100.0) return parsed
+            }
+        }
+        return null
     }
 
     /**

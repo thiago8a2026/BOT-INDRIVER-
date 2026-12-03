@@ -1,6 +1,7 @@
 package com.indriverradar.bot
 
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -87,14 +88,13 @@ data class ScannedOfferCard(
 )
 
 /**
- * Evaluador unificado en KILÓMETROS para inDriver (4 etapas):
- * 1. EXTRACCIÓN Y NORMALIZACIÓN: `~3,6 km` -> `3.6 km`; `500 m` -> `0.5 km`; detecta parada intermedia.
+ * Evaluador unificado en KILÓMETROS para inDriver:
+ * 1. EXTRACCIÓN Y NORMALIZACIÓN: `520 metro` -> `0.52 km`, `~1,7 km` -> `1.7 km`, `11,2 km` -> `11.2 km`.
  * 2. FILTROS INICIALES: `pickupKm <= maxPickupKm` y política de parada intermedia.
- * 3. RENTABILIDAD:
- *    - En lista general (solo recogida visible): filtra únicamente por `pickupKm <= maxPickupKm` antes de abrir.
- *    - En solicitud abierta (recogida + trayecto): `totalKm = pickupKm + tripKm` y
- *      `minRequired = max(serviceFloorFare, totalKm * ratePer1Km * stopMultiplier)`.
- * 4. EJECUCIÓN ÚNICA: ACCEPT, OPEN (abrir para leer trayecto), COUNTER (lápiz redondeado a 100) o SKIP.
+ * 3. RENTABILIDAD SOLO TRAYECTO A -> B (`tripKm`, SIN sumar recogida):
+ *    - Lista general (solo recogida visible): filtra por `pickupKm <= maxPickupKm` antes de abrir (`OPEN`).
+ *    - Tarjeta abierta (`tripKm` visible): `minRequired = tripKm * ratePer1Km` (con multiplicador de parada/piso si aplican).
+ * 4. DECISIÓN: ACCEPT (`offer >= minRequired`), COUNTER (lápiz redondeado a 100) o SKIP.
  */
 object OfferParser {
 
@@ -195,7 +195,13 @@ object OfferParser {
         val pickupMeters = (pickupKm * 1000.0).roundToInt()
         val tripMeters = (tripKm * 1000.0).roundToInt()
         val totalMeters = pickupMeters + tripMeters
-        val ratePerKm = fare / totalKm
+        val ratePerKm = if (!isPickupOnly && tripKm > 0.0) {
+            fare / tripKm
+        } else if (pickupKm > 0.0) {
+            fare / pickupKm
+        } else {
+            0.0
+        }
         val hasIntermediateStop = detectIntermediateStop(rawTexts)
 
         return ParsedOffer(
@@ -248,7 +254,7 @@ object OfferParser {
     }
 
     /**
-     * ETAPA 3: Cálculo de rentabilidad en kilómetros (sin tope máximo, con multiplicador de parada y piso opcional).
+     * ETAPA 3: Cálculo de rentabilidad usando ÚNICAMENTE la distancia A -> B (`tripKm`, sin sumar recogida).
      */
     fun calculateProfitability(offer: ParsedOffer, settings: BotSettings): ProfitabilityMetrics {
         if (offer.isPickupOnlyPreview) {
@@ -263,9 +269,9 @@ object OfferParser {
             )
         }
 
-        val totalKm = offer.pickupKm + offer.tripKm
-        val totalMeters = (totalKm * 1000.0).roundToInt()
-        val baseRequired = totalKm * settings.ratePer1Km
+        val tripKm = offer.tripKm
+        val tripMeters = (tripKm * 1000.0).roundToInt()
+        val baseRequired = tripKm * settings.ratePer1Km
         val stopMultiplier = if (offer.hasIntermediateStop &&
             !settings.rejectIntermediateStops &&
             settings.intermediateStopMultiplier.isFinite() &&
@@ -281,10 +287,10 @@ object OfferParser {
         } else {
             adjustedRequired
         }
-        val ratePerKm = if (totalKm > 0.0) offer.fare / totalKm else 0.0
+        val ratePerKm = if (tripKm > 0.0) offer.fare / tripKm else 0.0
         return ProfitabilityMetrics(
-            totalMeters = totalMeters,
-            totalKm = totalKm,
+            totalMeters = tripMeters,
+            totalKm = tripKm,
             minRequired = minRequired,
             ratePerKm = ratePerKm,
         )
@@ -310,10 +316,11 @@ object OfferParser {
         }
 
         val minRequired = profitability.minRequired
+        val totalKm = offer.pickupKm + offer.tripKm
         val pickupMeters = (offer.pickupKm * 1000.0).roundToInt()
         val tripMeters = (offer.tripKm * 1000.0).roundToInt()
         val normalizedOffer = offer.copy(
-            totalKm = profitability.totalKm,
+            totalKm = totalKm,
             pickupMeters = pickupMeters,
             tripMeters = tripMeters,
             totalMeters = pickupMeters + tripMeters,
@@ -324,7 +331,7 @@ object OfferParser {
             return OfferEvaluation(
                 offer = normalizedOffer,
                 matches = true,
-                reason = "ACCEPT • ${formatKm(profitability.totalKm)}km, $${normalizedOffer.fare.roundToInt()} >= $${minRequired.roundToInt()}",
+                reason = "ACCEPT • A->B ${formatKm(normalizedOffer.tripKm)}km, $${normalizedOffer.fare.roundToInt()} >= $${minRequired.roundToInt()}",
                 action = OfferAction.ACCEPT,
                 requiredFare = minRequired,
                 counterOfferAmount = null
@@ -350,7 +357,7 @@ object OfferParser {
         return OfferEvaluation(
             offer = normalizedOffer,
             matches = false,
-            reason = "SKIP • $${normalizedOffer.fare.roundToInt()} < min $${minRequired.roundToInt()} (${formatKm(profitability.totalKm)}km)",
+            reason = "SKIP • $${normalizedOffer.fare.roundToInt()} < min $${minRequired.roundToInt()} (A->B ${formatKm(normalizedOffer.tripKm)}km)",
             action = OfferAction.REJECT,
             requiredFare = minRequired,
             counterOfferAmount = null
@@ -369,7 +376,13 @@ object OfferParser {
             pickupMeters = pickupMeters,
             tripMeters = tripMeters,
             totalMeters = pickupMeters + tripMeters,
-            ratePerKm = if (totalKm > 0.0) offer.fare / totalKm else 0.0,
+            ratePerKm = if (!offer.isPickupOnlyPreview && offer.tripKm > 0.0) {
+                offer.fare / offer.tripKm
+            } else if (offer.pickupKm > 0.0) {
+                offer.fare / offer.pickupKm
+            } else {
+                0.0
+            },
         )
 
         val filterRejection = applyInitialFilters(normalizedOffer, settings)
@@ -377,8 +390,8 @@ object OfferParser {
             calculateProfitability(normalizedOffer, settings)
         } else {
             ProfitabilityMetrics(
-                totalMeters = normalizedOffer.totalMeters,
-                totalKm = totalKm,
+                totalMeters = normalizedOffer.tripMeters,
+                totalKm = normalizedOffer.tripKm,
                 minRequired = 0.0,
                 ratePerKm = normalizedOffer.ratePerKm
             )
@@ -399,17 +412,15 @@ object OfferParser {
     }
 
     /**
-     * Formato de depuración en vivo en kilómetros y metros:
+     * Formato de depuración en vivo:
      * - Lista (solo recogida): `Rec:0.8km | Of:12200 | OPEN`
-     * - Completa / Abierta: `{totalMeters}m ({totalKm}km) | Min:{minRequired} | Of:{offer} | {action}`
+     * - Completa / Abierta: `A->B:{tripKm}km | Min:{Math.round(minRequired)} | Of:{offer} | {action}`
      */
     fun formatDebugSummary(offer: ParsedOffer, evaluation: OfferEvaluation): String {
         if (evaluation.action == OfferAction.OPEN_PREVIEW) {
             return "Rec:${formatKm(offer.pickupKm)}km | Of:${offer.fare.roundToInt()} | ${evaluation.decisionLabel}"
         }
-        val totalKm = offer.pickupKm + offer.tripKm
-        val totalMeters = (totalKm * 1000.0).roundToInt()
-        return "${totalMeters}m (${formatKm(totalKm)}km) | Min:${evaluation.requiredFare.roundToInt()} | Of:${offer.fare.roundToInt()} | ${evaluation.decisionLabel}"
+        return "A->B:${formatKm(offer.tripKm)}km | Min:${evaluation.requiredFare.roundToInt()} | Of:${offer.fare.roundToInt()} | ${evaluation.decisionLabel}"
     }
 
     /**
@@ -520,7 +531,14 @@ object OfferParser {
             .maxByOrNull { it.offer.ratePerKm }
     }
 
-    private fun formatKm(km: Double): String = String.format(Locale.US, "%.1f", km)
+    private fun formatKm(km: Double): String {
+        val rounded2 = (km * 100.0).roundToInt() / 100.0
+        return if (abs(rounded2 * 10.0 - (rounded2 * 10.0).roundToInt()) < 1e-6) {
+            String.format(Locale.US, "%.1f", rounded2)
+        } else {
+            String.format(Locale.US, "%.2f", rounded2)
+        }
+    }
 
     private fun collectSnapshotTexts(node: OfferNodeSnapshot, out: MutableList<String>) {
         out.addAll(node.texts)

@@ -493,7 +493,13 @@ class InDriverAccessibilityService : AccessibilityService() {
             tripMeters = tripMeters,
             totalMeters = pickupMeters + tripMeters,
             fare = effectiveFare,
-            ratePerKm = if (totalKm > 0.0) effectiveFare / totalKm else 0.0,
+            ratePerKm = if (!offer.isPickupOnlyPreview && offer.tripKm > 0.0) {
+                effectiveFare / offer.tripKm
+            } else if (offer.pickupKm > 0.0) {
+                effectiveFare / offer.pickupKm
+            } else {
+                0.0
+            },
             hasIntermediateStop = hasStop
         )
         return OfferParser.evaluate(normalized, settings)

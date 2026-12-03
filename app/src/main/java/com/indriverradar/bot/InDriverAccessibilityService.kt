@@ -1268,6 +1268,10 @@ class InDriverAccessibilityService : AccessibilityService() {
                     preferPencil = false,
                     attemptIndex = 0
                 )
+                if (tap1Coords == null) {
+                    closeDetailCardFromSequence("COUNTER_NO_SAFE_ARROW • $debugLine", tapDurationMs)
+                    return@launch
+                }
                 val tap1Ok = dispatchTapInsideRectWithPassThrough(
                     node = node1,
                     rect = editableRect,
@@ -1330,7 +1334,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                     return@launch
                 }
 
-                // 3. Toque 2 dentro del MISMO rectángulo/cuadrado sobre el lápiz (ajustado a su posición dentro del marco)
+                // 3. Toque 2 dentro del MISMO rectángulo/cuadrado sobre el lápiz (ignorando botones vecinos)
                 val activeRectAfterWait = resolveEditableCounterRect() ?: editableRect
                 val (node2, tap2Coords) = findTargetPointInsideRect(
                     rect = activeRectAfterWait,
@@ -1338,6 +1342,11 @@ class InDriverAccessibilityService : AccessibilityService() {
                     preferPencil = true,
                     attemptIndex = 0
                 )
+                if (tap2Coords == null) {
+                    pendingCounterPencilAwaitingVerify = false
+                    closeDetailCardFromSequence("PENCIL_NO_SAFE_TARGET • $debugLine", tapDurationMs)
+                    return@launch
+                }
                 val tap2Ok = dispatchTapInsideRectWithPassThrough(
                     node = node2,
                     rect = activeRectAfterWait,
@@ -1369,7 +1378,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                     openPair = rescanWindowMetaWithTexts()
                 }
 
-                // Si no hubo nodo explícito y el campo aún no abrió, muestrear otros puntos dentro del mismo rectángulo
+                // Si no hubo nodo explícito y el campo aún no abrió, muestrear solo puntos seguros dentro del mismo rectángulo
                 var sampleAttempt = 1
                 while (openPair?.first?.counterInputNode == null && node2 == null && sampleAttempt <= 2) {
                     val latestMeta = openPair?.first ?: afterWaitMeta
@@ -1383,6 +1392,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                         preferPencil = true,
                         attemptIndex = sampleAttempt
                     )
+                    if (sampleCoords == null) break
                     val sampleOk = dispatchTapInsideRectWithPassThrough(
                         node = null,
                         rect = activeRectAfterWait,
@@ -1645,9 +1655,14 @@ class InDriverAccessibilityService : AccessibilityService() {
         if (targetAmount <= 0) return
         val inputNode = initialMeta.counterInputNode ?: return
 
+        val liveFloorFare = BotConfig.getSettings(this).serviceFloorFare
+            .takeIf { it.isFinite() && it > 0.0 }
+            ?.let { OfferParser.roundUpToHundred(it) } ?: 0
+        val minAllowedAmount = maxOf(pendingCounterOriginalOffer + 1, liveFloorFare)
+
         val preExisting = extractDigitsInt(inputNode.text?.toString())
         val initialSubmit = initialMeta.counterSubmitNode ?: initialMeta.acceptButtonNode
-        if (preExisting > pendingCounterOriginalOffer &&
+        if (preExisting >= minAllowedAmount &&
             preExisting < targetAmount &&
             !hasCounterInputErrorOrRedState(
                 inputNode = inputNode,
@@ -1679,7 +1694,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             originalOffer = pendingCounterOriginalOffer
         )
 
-        if (!hasRedOrError && actualDigits in (pendingCounterOriginalOffer + 1) until targetAmount) {
+        if (!hasRedOrError && actualDigits in minAllowedAmount until targetAmount) {
             pendingCounterLastValidAmount = actualDigits
         }
 
@@ -1691,7 +1706,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
 
         // 2) Si inDriver recortó/ajustó automáticamente al último valor admitido sin marcar rojo
-        if (actualDigits in (pendingCounterOriginalOffer + 1) until targetAmount &&
+        if (actualDigits in minAllowedAmount until targetAmount &&
             !hasRedOrError &&
             verifySubmit != null &&
             verifySubmit.isEnabled
@@ -1706,6 +1721,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         val candidates = buildCappedCounterCandidates(
             targetAmount = targetAmount,
             originalOffer = pendingCounterOriginalOffer,
+            minAllowedAmount = minAllowedAmount,
             screenTexts = verifyTexts,
             meta = verifyMeta
         )
@@ -1729,7 +1745,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                 targetAmount = effectiveAmount,
                 originalOffer = pendingCounterOriginalOffer
             )
-            if (!capRedOrError && capSubmit != null && capSubmit.isEnabled && effectiveAmount > pendingCounterOriginalOffer) {
+            if (!capRedOrError && capSubmit != null && capSubmit.isEnabled && effectiveAmount >= minAllowedAmount) {
                 pendingCounterLastValidAmount = effectiveAmount
                 if (dispatchCounterSubmit(capSubmit, usedAmount = effectiveAmount, tapDurationMs = tapDurationMs)) {
                     return
@@ -1737,10 +1753,10 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 4) Respaldo final: aplicar el último valor admitido válido conocido o chip rápido más alto
+        // 4) Respaldo final: aplicar el último valor admitido válido conocido o chip rápido más alto (>= piso)
         val finalMeta = rescanWindowMeta() ?: verifyMeta
         val finalSubmit = finalMeta.counterSubmitNode ?: finalMeta.acceptButtonNode
-        if (pendingCounterLastValidAmount > pendingCounterOriginalOffer &&
+        if (pendingCounterLastValidAmount >= minAllowedAmount &&
             finalMeta.counterInputNode != null &&
             finalSubmit != null && finalSubmit.isEnabled
         ) {
@@ -1759,16 +1775,17 @@ class InDriverAccessibilityService : AccessibilityService() {
                 originalOffer = pendingCounterOriginalOffer
             )
             if (!recheckRed && recheckSubmit != null && recheckSubmit.isEnabled &&
+                recheckDigits >= minAllowedAmount &&
                 dispatchCounterSubmit(recheckSubmit, usedAmount = recheckDigits, tapDurationMs = tapDurationMs)
             ) {
                 return
             }
         }
 
-        val bestChip = selectHighestQuickOfferChip(finalMeta, pendingCounterOriginalOffer)
+        val bestChip = selectHighestQuickOfferChip(finalMeta, minAllowedAmount - 1)
         if (bestChip != null) {
             val chipAmount = parseQuickChipAmount(bestChip)
-            if (chipAmount > 0 && clickNodeOrBounds(bestChip.node, tapDurationMs)) {
+            if (chipAmount >= minAllowedAmount && clickNodeOrBounds(bestChip.node, tapDurationMs)) {
                 delay(COUNTER_CAP_RETRY_DELAY_MS)
                 val postChipMeta = rescanWindowMeta()
                 val postChipSubmit = postChipMeta?.counterSubmitNode ?: postChipMeta?.acceptButtonNode
@@ -1897,25 +1914,29 @@ class InDriverAccessibilityService : AccessibilityService() {
     private fun buildCappedCounterCandidates(
         targetAmount: Int,
         originalOffer: Int,
+        minAllowedAmount: Int = originalOffer + 1,
         screenTexts: List<String>,
         meta: InDriverTreeScanMeta,
     ): List<Int> {
+        val floorAllowed = maxOf(originalOffer + 1, minAllowedAmount)
         val ordered = LinkedHashSet<Int>()
-        extractMaxAllowedCounterFromTexts(screenTexts, targetAmount, originalOffer)?.let { ordered.add(it) }
-        if (pendingCounterLastValidAmount in (originalOffer + 1) until targetAmount) {
+        extractMaxAllowedCounterFromTexts(screenTexts, targetAmount, originalOffer)
+            ?.takeIf { it >= floorAllowed }
+            ?.let { ordered.add(it) }
+        if (pendingCounterLastValidAmount in floorAllowed until targetAmount) {
             ordered.add(pendingCounterLastValidAmount)
         }
         val chipFromMeta = extractMaxQuickChipAmount(meta)
         val bestChip = maxOf(pendingCounterMaxQuickChipAmount, chipFromMeta)
-        if (bestChip in (originalOffer + 1) until targetAmount) {
+        if (bestChip in floorAllowed until targetAmount) {
             ordered.add(bestChip)
-        } else if (bestChip > 0 && bestChip < targetAmount) {
+        } else if (bestChip >= floorAllowed && bestChip < targetAmount) {
             ordered.add(bestChip)
         }
         // Pasos descendentes para localizar el máximo admitido cuando inDriver marca rojo / bloquea el tope
         for (pct in listOf(0.90, 0.85, 0.80, 0.75, 0.70, 0.60, 0.50)) {
             val stepped = OfferParser.roundUpToHundred(targetAmount * pct)
-            if (stepped in (originalOffer + 1) until targetAmount) {
+            if (stepped in floorAllowed until targetAmount) {
                 ordered.add(stepped)
             }
         }
@@ -1943,12 +1964,11 @@ class InDriverAccessibilityService : AccessibilityService() {
 
     private fun selectHighestQuickOfferChip(
         meta: InDriverTreeScanMeta,
-        originalOffer: Int,
+        minExclusiveOffer: Int,
     ): ScannedNodeBounds? {
-        val aboveOffer = meta.quickOfferChips
-            .filter { parseQuickChipAmount(it) > originalOffer }
+        return meta.quickOfferChips
+            .filter { parseQuickChipAmount(it) > minExclusiveOffer }
             .maxByOrNull { parseQuickChipAmount(it) }
-        return aboveOffer ?: meta.quickOfferChips.maxByOrNull { parseQuickChipAmount(it) }
     }
 
     private fun parseQuickChipAmount(chip: ScannedNodeBounds): Int {
@@ -2112,7 +2132,21 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         val rawId = node.viewIdResourceName?.trim()
         val rawClass = node.className?.toString()?.trim().orEmpty()
-        if (meta.acceptButtonNode == null && isAcceptKeywordNode(rawText, rawDesc)) {
+        val isAccept = isAcceptKeywordNode(rawText, rawDesc)
+        val isClose = isCloseKeywordNode(rawText, rawDesc)
+        val isArrow = isQuickOfferArrowNode(rawText, rawDesc, rawId)
+        val isPencil = isPencilCounterNode(node, rawText, rawDesc, rawId)
+        val isInput = isCounterInputNode(node, rawId)
+        val isSubmit = isCounterSubmitNode(node, rawText, rawDesc, rawId)
+        val isExcludedKeyword = COUNTER_EXCLUDED_KEYWORDS.any { kw ->
+            (!rawText.isNullOrEmpty() && rawText.contains(kw, ignoreCase = true)) ||
+                (!rawDesc.isNullOrEmpty() && rawDesc.contains(kw, ignoreCase = true))
+        }
+        val isQuickChip = isQuickOfferChipNode(node, rawText, rawDesc)
+        val looksLikeFareLabel = QUICK_FARE_TEXT_REGEX.containsMatchIn(rawText.orEmpty()) ||
+            QUICK_FARE_TEXT_REGEX.containsMatchIn(rawDesc.orEmpty())
+
+        if (meta.acceptButtonNode == null && isAccept) {
             meta.acceptButtonNode = node
             meta.acceptButtonHasFare = isAcceptWithFareNode(rawText, rawDesc)
             val acceptRect = Rect()
@@ -2128,35 +2162,97 @@ class InDriverAccessibilityService : AccessibilityService() {
                 meta.offerFareLabelBounds = labelRect
             }
         }
-        if (meta.pencilButtonNode == null && isPencilCounterNode(node, rawText, rawDesc, rawId)) {
+        if (meta.pencilButtonNode == null && isPencil) {
             meta.pencilButtonNode = node
         }
-        if (meta.counterInputNode == null && isCounterInputNode(node, rawId)) {
+        if (meta.counterInputNode == null && isInput) {
             meta.counterInputNode = node
         }
-        if (meta.counterSubmitNode == null && isCounterSubmitNode(node, rawText, rawDesc, rawId)) {
+        if (meta.counterSubmitNode == null && isSubmit) {
             meta.counterSubmitNode = node
         }
 
         if (node.isEnabled && node.isVisibleToUser) {
-            val isClose = isCloseKeywordNode(rawText, rawDesc)
-            val isArrow = isQuickOfferArrowNode(rawText, rawDesc, rawId)
-            val isQuickChip = isQuickOfferChipNode(node, rawText, rawDesc)
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val hasBounds = !rect.isEmpty && rect.width() > 0 && rect.height() > 0
+
+            // Registrar controles vecinos a ignorar (Aceptar, Cerrar, Cancelar, chips de tarifa, Enviar, EditText y textos ajenos a flecha/lápiz)
+            if (hasBounds && !isArrow && !isPencil) {
+                val hasNonEmptyLabel = !rawText.isNullOrEmpty() || !rawDesc.isNullOrEmpty()
+                val isNeighborControl = isAccept ||
+                    isClose ||
+                    isExcludedKeyword ||
+                    isSubmit ||
+                    isInput ||
+                    isQuickChip ||
+                    looksLikeFareLabel ||
+                    (hasNonEmptyLabel && (node.childCount == 0 || (rect.width() <= 440 && rect.height() <= 220)))
+                if (isNeighborControl) {
+                    meta.excludedTargetBounds.add(Rect(rect))
+                    if ((isAccept || isClose || isExcludedKeyword || isSubmit || isQuickChip || looksLikeFareLabel) &&
+                        node.parent?.isClickable == true
+                    ) {
+                        val parentRect = Rect()
+                        node.parent?.getBoundsInScreen(parentRect)
+                        val maxParentWidth = if (isQuickChip || looksLikeFareLabel) 380 else resources.displayMetrics.widthPixels.coerceAtLeast(1080)
+                        if (!parentRect.isEmpty && parentRect.width() <= maxParentWidth && parentRect.height() <= 220) {
+                            meta.excludedTargetBounds.add(parentRect)
+                        }
+                    }
+                }
+            }
+
             val hasActionableAncestorOrSelf = node.isClickable ||
                 node.parent?.isClickable == true ||
                 node.parent?.parent?.isClickable == true
+            val hasNeutralText = rawText.isNullOrEmpty() && rawDesc.isNullOrEmpty()
             val isCompactIconLike = hasActionableAncestorOrSelf &&
-                !isAcceptKeywordNode(rawText, rawDesc) &&
+                hasNeutralText &&
+                !isAccept &&
                 !isClose &&
+                !isExcludedKeyword &&
                 !isArrow &&
-                !isCounterSubmitNode(node, rawText, rawDesc, rawId) &&
-                !isCounterInputNode(node, rawId)
+                !isSubmit &&
+                !isInput &&
+                !isQuickChip &&
+                !looksLikeFareLabel
 
-            if (isClose || isArrow || isQuickChip || isCompactIconLike) {
-                val rect = Rect()
-                node.getBoundsInScreen(rect)
-                if (!rect.isEmpty && rect.width() > 0 && rect.height() > 0) {
-                    val item = ScannedNodeBounds(
+            if (hasBounds && (isClose || isArrow || isQuickChip || isCompactIconLike)) {
+                val item = ScannedNodeBounds(
+                    node = node,
+                    bounds = rect,
+                    text = rawText.orEmpty(),
+                    desc = rawDesc.orEmpty(),
+                    viewId = rawId.orEmpty(),
+                    className = rawClass
+                )
+                if (isClose && meta.closeButtonBounds == null) {
+                    meta.closeButtonBounds = rect
+                    meta.closeButtonNode = node
+                }
+                if (isArrow && meta.quickOfferArrowNode == null) {
+                    meta.quickOfferArrowNode = item
+                }
+                if (isQuickChip) {
+                    meta.quickOfferChips.add(item)
+                } else if (isCompactIconLike && rect.width() in 16..240 && rect.height() in 16..220) {
+                    meta.clickableIconCandidates.add(item)
+                }
+            } else if (hasBounds &&
+                hasNeutralText &&
+                !isAccept &&
+                !isClose &&
+                !isExcludedKeyword &&
+                !isSubmit &&
+                !isInput &&
+                !isQuickChip &&
+                !looksLikeFareLabel &&
+                rect.width() in 16..220 &&
+                rect.height() in 16..200
+            ) {
+                meta.visibleRectCandidates.add(
+                    ScannedNodeBounds(
                         node = node,
                         bounds = rect,
                         text = rawText.orEmpty(),
@@ -2164,34 +2260,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                         viewId = rawId.orEmpty(),
                         className = rawClass
                     )
-                    if (isClose && meta.closeButtonBounds == null) {
-                        meta.closeButtonBounds = rect
-                        meta.closeButtonNode = node
-                    }
-                    if (isArrow && meta.quickOfferArrowNode == null) {
-                        meta.quickOfferArrowNode = item
-                    }
-                    if (isQuickChip) {
-                        meta.quickOfferChips.add(item)
-                    } else if (isCompactIconLike) {
-                        meta.clickableIconCandidates.add(item)
-                    }
-                }
-            } else if (!isAcceptKeywordNode(rawText, rawDesc) && !isCounterInputNode(node, rawId)) {
-                val rect = Rect()
-                node.getBoundsInScreen(rect)
-                if (!rect.isEmpty && rect.width() in 16..380 && rect.height() in 16..380) {
-                    meta.visibleRectCandidates.add(
-                        ScannedNodeBounds(
-                            node = node,
-                            bounds = rect,
-                            text = rawText.orEmpty(),
-                            desc = rawDesc.orEmpty(),
-                            viewId = rawId.orEmpty(),
-                            className = rawClass
-                        )
-                    )
-                }
+                )
             }
         }
 
@@ -2270,7 +2339,9 @@ class InDriverAccessibilityService : AccessibilityService() {
         val scopedCandidates = meta.clickableIconCandidates.filter { cand ->
             cand.bounds.bottom <= maxBottomAllowed &&
                 (scopeBounds == null || (cand.bounds.centerX() in (scopeBounds.left - 12)..(scopeBounds.right + 12) &&
-                    cand.bounds.centerY() in (scopeBounds.top - 12)..(scopeBounds.bottom + 12)))
+                    cand.bounds.centerY() in (scopeBounds.top - 12)..(scopeBounds.bottom + 12))) &&
+                meta.excludedTargetBounds.none { excl -> cand.bounds.contains(excl) } &&
+                meta.quickOfferChips.none { chip -> Rect.intersects(cand.bounds, chip.bounds) }
         }
 
         // 1. Buscar ícono relativo a la derecha de la fila de botones de oferta rápida y encima de "Cerrar"
@@ -2369,7 +2440,9 @@ class InDriverAccessibilityService : AccessibilityService() {
                 cand.bounds.top >= (minTop - 32) &&
                 !QUICK_FARE_TEXT_REGEX.containsMatchIn(cand.text) &&
                 !isAcceptKeywordNode(cand.text, cand.desc) &&
-                !isCloseKeywordNode(cand.text, cand.desc)
+                !isCloseKeywordNode(cand.text, cand.desc) &&
+                meta.excludedTargetBounds.none { excl -> cand.bounds.contains(excl) } &&
+                meta.quickOfferChips.none { chip -> Rect.intersects(cand.bounds, chip.bounds) }
         }
 
         val bestChipRow = selectBestQuickOfferRow(scopedChips, closeBounds)
@@ -2625,89 +2698,183 @@ class InDriverAccessibilityService : AccessibilityService() {
         meta: InDriverTreeScanMeta,
         preferPencil: Boolean,
         attemptIndex: Int = 0,
-    ): Pair<AccessibilityNodeInfo?, Pair<Float, Float>> {
+    ): Pair<AccessibilityNodeInfo?, Pair<Float, Float>?> {
         val pointerBounds = OverlayPointerBounds(rect.left, rect.top, rect.right, rect.bottom)
 
-        fun intersectionCenterIfInside(nodeRect: Rect): Pair<Float, Float>? {
+        val excludedBounds = ArrayList<OverlayPointerBounds>(
+            meta.excludedTargetBounds.size + meta.quickOfferChips.size + 4
+        )
+        for (r in meta.excludedTargetBounds) {
+            if (!r.isEmpty) excludedBounds.add(OverlayPointerBounds(r.left, r.top, r.right, r.bottom))
+        }
+        meta.acceptButtonBounds?.takeIf { !it.isEmpty }?.let {
+            excludedBounds.add(OverlayPointerBounds(it.left, it.top, it.right, it.bottom))
+        }
+        meta.closeButtonBounds?.takeIf { !it.isEmpty }?.let {
+            excludedBounds.add(OverlayPointerBounds(it.left, it.top, it.right, it.bottom))
+        }
+        for (chip in meta.quickOfferChips) {
+            if (!chip.bounds.isEmpty) {
+                excludedBounds.add(
+                    OverlayPointerBounds(chip.bounds.left, chip.bounds.top, chip.bounds.right, chip.bounds.bottom)
+                )
+            }
+        }
+
+        val closeBounds = meta.closeButtonBounds
+        val maxBottomBand = closeBounds?.let { it.top + 8 } ?: Int.MAX_VALUE
+        val minTopBand = maxOf(
+            meta.offerFareLabelBounds?.bottom ?: 0,
+            meta.acceptButtonBounds?.bottom ?: 0
+        )
+        val bestChipRow = selectBestQuickOfferRow(
+            meta.quickOfferChips.filter { it.bounds.bottom <= maxBottomBand },
+            closeBounds
+        )
+        val rowHintY = bestChipRow
+            .takeIf { it.isNotEmpty() }
+            ?.map { it.bounds.centerY() }
+            ?.average()
+            ?.toFloat()
+            ?.takeIf { it >= rect.top && it <= rect.bottom }
+        val chipsRight = bestChipRow.maxOfOrNull { it.bounds.right } ?: 0
+
+        fun safePointInsideIntersection(
+            nodeRect: Rect,
+            allowNearExcluded: Boolean,
+        ): Pair<Float, Float>? {
             if (nodeRect.isEmpty) return null
             val interLeft = maxOf(rect.left, nodeRect.left)
             val interTop = maxOf(rect.top, nodeRect.top)
             val interRight = minOf(rect.right, nodeRect.right)
             val interBottom = minOf(rect.bottom, nodeRect.bottom)
             if (interRight <= interLeft || interBottom <= interTop) return null
+
+            if (!allowNearExcluded && meta.excludedTargetBounds.any { excl -> nodeRect.contains(excl) }) {
+                return null
+            }
+
             val cx = (interLeft + interRight) / 2f
             val cy = (interTop + interBottom) / 2f
-            return pointerBounds.clampPoint(cx, cy, insetPx = 3)
+            val (clampedX, clampedY) = pointerBounds.clampPoint(cx, cy, insetPx = 3)
+            if (pointerBounds.isPointSafe(clampedX, clampedY, excludedBounds, marginPx = 8)) {
+                return clampedX to clampedY
+            }
+
+            val interBounds = OverlayPointerBounds(interLeft, interTop, interRight, interBottom)
+            val shifted = interBounds.sampleSafePoint(
+                attemptIndex = 0,
+                hintY = rowHintY,
+                excludedRects = excludedBounds,
+                marginPx = 8,
+                insetPx = 2
+            )
+            if (shifted != null && pointerBounds.isPointSafe(shifted.first, shifted.second, excludedBounds, marginPx = 8)) {
+                return pointerBounds.clampPoint(shifted.first, shifted.second, insetPx = 2)
+            }
+            return null
         }
 
-        fun checkNode(node: AccessibilityNodeInfo?): Pair<AccessibilityNodeInfo?, Pair<Float, Float>>? {
+        fun checkExplicitNode(node: AccessibilityNodeInfo?): Pair<AccessibilityNodeInfo?, Pair<Float, Float>?>? {
             if (node == null) return null
             val r = Rect()
             node.getBoundsInScreen(r)
-            val pt = intersectionCenterIfInside(r) ?: return null
+            val pt = safePointInsideIntersection(r, allowNearExcluded = true) ?: return null
             return node to pt
         }
 
+        // 1. Prioridad exclusiva al objetivo explícito (flechita en Toque 1 / lápiz en Toque 2)
         if (preferPencil) {
-            checkNode(meta.pencilButtonNode)?.let { return it }
-            checkNode(findRelativePencilNode(null, meta))?.let { return it }
+            checkExplicitNode(meta.pencilButtonNode)?.let { return it }
+            checkExplicitNode(findRelativePencilNode(null, meta))?.let { return it }
             meta.quickOfferArrowNode?.let { arrow ->
-                intersectionCenterIfInside(arrow.bounds)?.let { return arrow.node to it }
+                safePointInsideIntersection(arrow.bounds, allowNearExcluded = true)?.let { return arrow.node to it }
+            }
+            findQuickOfferArrowNode(meta)?.let { arrow ->
+                safePointInsideIntersection(arrow.bounds, allowNearExcluded = true)?.let { return arrow.node to it }
             }
         } else {
             meta.quickOfferArrowNode?.let { arrow ->
-                intersectionCenterIfInside(arrow.bounds)?.let { return arrow.node to it }
+                safePointInsideIntersection(arrow.bounds, allowNearExcluded = true)?.let { return arrow.node to it }
             }
             findQuickOfferArrowNode(meta)?.let { arrow ->
-                intersectionCenterIfInside(arrow.bounds)?.let { return arrow.node to it }
+                safePointInsideIntersection(arrow.bounds, allowNearExcluded = true)?.let { return arrow.node to it }
             }
-            checkNode(meta.pencilButtonNode)?.let { return it }
+            checkExplicitNode(meta.pencilButtonNode)?.let { return it }
         }
 
+        fun isStrictCleanIconCandidate(cand: ScannedNodeBounds): Boolean {
+            if (cand.bounds.width() !in 16..220 || cand.bounds.height() !in 16..200) return false
+            if (cand.text.isNotEmpty() && !isQuickOfferArrowNode(cand.text, cand.desc, cand.viewId)) return false
+            if (cand.desc.isNotEmpty() &&
+                !isQuickOfferArrowNode(cand.text, cand.desc, cand.viewId) &&
+                !isPencilCounterNode(cand.node, cand.text, cand.desc, cand.viewId)
+            ) {
+                return false
+            }
+            if (QUICK_FARE_TEXT_REGEX.containsMatchIn(cand.text) ||
+                isAcceptKeywordNode(cand.text, cand.desc) ||
+                isCloseKeywordNode(cand.text, cand.desc) ||
+                isCounterSubmitNode(cand.node, cand.text, cand.desc, cand.viewId) ||
+                isCounterInputNode(cand.node, cand.viewId)
+            ) {
+                return false
+            }
+            if (meta.excludedTargetBounds.any { excl -> cand.bounds.contains(excl) }) return false
+            if (meta.quickOfferChips.any { chip -> Rect.intersects(cand.bounds, chip.bounds) }) return false
+            if (minTopBand > 0 && cand.bounds.centerY() < minTopBand - 12) return false
+            if (closeBounds != null && cand.bounds.centerY() > closeBounds.top - 6) return false
+            return true
+        }
+
+        fun candidateScore(cand: ScannedNodeBounds): Int {
+            var score = 0
+            if (rowHintY != null && abs(cand.bounds.centerY() - rowHintY) <= 72f) score += 20_000
+            if (chipsRight > 0 && cand.bounds.centerX() >= chipsRight - 8) score += 15_000
+            if (cand.text.isEmpty() || cand.className.contains("Image", ignoreCase = true)) score += 5_000
+            score += cand.bounds.centerX()
+            score -= (cand.bounds.width() * cand.bounds.height()) / 120
+            return score
+        }
+
+        // 2. Íconos clicables limpios dentro del rectángulo (ignorando por completo precios, Aceptar, Cerrar y contenedores con texto)
         val iconInRect = meta.clickableIconCandidates
             .asSequence()
             .filter { cand ->
-                !QUICK_FARE_TEXT_REGEX.containsMatchIn(cand.text) &&
-                    !isAcceptKeywordNode(cand.text, cand.desc) &&
-                    !isCloseKeywordNode(cand.text, cand.desc) &&
-                    intersectionCenterIfInside(cand.bounds) != null
+                isStrictCleanIconCandidate(cand) &&
+                    safePointInsideIntersection(cand.bounds, allowNearExcluded = false) != null
             }
-            .sortedWith(
-                compareByDescending<ScannedNodeBounds> {
-                    if (it.text.isEmpty() || it.className.contains("Image", ignoreCase = true)) 1 else 0
-                }.thenBy { it.bounds.width() * it.bounds.height() }
-            )
-            .firstOrNull()
+            .maxByOrNull { candidateScore(it) }
         if (iconInRect != null) {
-            intersectionCenterIfInside(iconInRect.bounds)?.let { return iconInRect.node to it }
+            safePointInsideIntersection(iconInRect.bounds, allowNearExcluded = false)?.let {
+                return iconInRect.node to it
+            }
         }
 
+        // 3. Íconos visibles sin texto dentro de la banda segura (si no hay nodo clicable directo)
         val visibleInRect = meta.visibleRectCandidates
             .asSequence()
             .filter { cand ->
-                !QUICK_FARE_TEXT_REGEX.containsMatchIn(cand.text) &&
-                    !isAcceptKeywordNode(cand.text, cand.desc) &&
-                    !isCloseKeywordNode(cand.text, cand.desc) &&
-                    intersectionCenterIfInside(cand.bounds) != null
+                isStrictCleanIconCandidate(cand) &&
+                    cand.bounds.width() <= 180 &&
+                    cand.bounds.height() <= 180 &&
+                    safePointInsideIntersection(cand.bounds, allowNearExcluded = false) != null
             }
-            .sortedWith(
-                compareByDescending<ScannedNodeBounds> {
-                    if (it.className.contains("Image", ignoreCase = true)) 1 else 0
-                }.thenBy { it.bounds.width() * it.bounds.height() }
-            )
-            .firstOrNull()
+            .maxByOrNull { candidateScore(it) }
         if (visibleInRect != null) {
-            intersectionCenterIfInside(visibleInRect.bounds)?.let { return visibleInRect.node to it }
+            safePointInsideIntersection(visibleInRect.bounds, allowNearExcluded = false)?.let {
+                return visibleInRect.node to it
+            }
         }
 
-        // Sin nodo específico: ajustar altura a la fila de chips/tarifa si cae dentro del rectángulo o muestrear dentro del marco
-        val rowHintY = selectBestQuickOfferRow(meta.quickOfferChips, meta.closeButtonBounds)
-            .takeIf { it.isNotEmpty() }
-            ?.map { it.bounds.centerY() }
-            ?.average()
-            ?.toFloat()
-            ?.takeIf { it >= rect.top && it <= rect.bottom }
-        val sampled = pointerBounds.samplePoint(attemptIndex = attemptIndex, hintY = rowHintY, insetPx = 4)
+        // 4. Muestreo seguro dentro del rectángulo: esquiva estrictamente todos los controles vecinos excluidos
+        val sampled = pointerBounds.sampleSafePoint(
+            attemptIndex = attemptIndex,
+            hintY = rowHintY,
+            excludedRects = excludedBounds,
+            marginPx = 8,
+            insetPx = 4
+        )
         return null to sampled
     }
 
@@ -2810,15 +2977,26 @@ class InDriverAccessibilityService : AccessibilityService() {
         viewId: String?,
     ): Boolean {
         if (!node.isEnabled || !node.isVisibleToUser) return false
+        if (isAcceptKeywordNode(text, desc) || isCloseKeywordNode(text, desc)) return false
+        if (!text.isNullOrEmpty() && QUICK_FARE_TEXT_REGEX.containsMatchIn(text)) return false
+        val isActionable = node.isClickable ||
+            node.parent?.isClickable == true ||
+            node.parent?.parent?.isClickable == true
         val matchesText = PENCIL_KEYWORDS.any { kw ->
             (!text.isNullOrEmpty() && text.contains(kw, ignoreCase = true)) ||
                 (!desc.isNullOrEmpty() && desc.contains(kw, ignoreCase = true))
         }
-        if (matchesText) return true
+        if (matchesText) {
+            val isGenericOfferLabel = OFFER_FARE_LABEL_KEYWORDS.any { kw ->
+                (!text.isNullOrEmpty() && text.equals(kw, ignoreCase = true)) ||
+                    (!desc.isNullOrEmpty() && desc.equals(kw, ignoreCase = true))
+            }
+            if (!isGenericOfferLabel || isActionable) return true
+        }
         if (!viewId.isNullOrEmpty()) {
             val excludedId = COUNTER_EXCLUDED_KEYWORDS.any { viewId.contains(it, ignoreCase = true) }
             if (!excludedId && PENCIL_VIEW_ID_KEYWORDS.any { viewId.contains(it, ignoreCase = true) }) {
-                return node.isClickable || node.parent?.isClickable == true
+                return isActionable
             }
         }
         return false
@@ -3366,11 +3544,22 @@ class InDriverAccessibilityService : AccessibilityService() {
         profileLabel: String,
         onResult: (Boolean) -> Unit,
     ): Boolean {
-        val meta = rescanWindowMeta()
         val pointerBounds = OverlayPointerBounds(rect.left, rect.top, rect.right, rect.bottom)
-        val targetCoords = if (meta != null) {
-            val (foundNode, nodePt) = findTargetPointInsideRect(rect, meta, preferPencil = false, attemptIndex = 0)
-            if (foundNode != null) nodePt else pointerBounds.clampPoint(preferX, preferY)
+        val activePkg = rootInActiveWindow?.packageName?.toString()
+        val isInDriverTarget = profileLabel.equals("inDriver", ignoreCase = true) || activePkg in TARGET_PACKAGES
+        val targetCoords = if (isInDriverTarget) {
+            val meta = rescanWindowMeta()
+            if (meta != null) {
+                val (_, nodePt) = findTargetPointInsideRect(rect, meta, preferPencil = false, attemptIndex = 0)
+                if (nodePt == null) {
+                    showQuickManualToast("ZONA_EXCLUIDA (solo flecha/lápiz)")
+                    mainHandler.post { onResult(false) }
+                    return false
+                }
+                nodePt
+            } else {
+                pointerBounds.clampPoint(preferX, preferY)
+            }
         } else {
             pointerBounds.clampPoint(preferX, preferY)
         }
@@ -3449,6 +3638,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         val quickOfferChips: MutableList<ScannedNodeBounds> = ArrayList(8),
         val clickableIconCandidates: MutableList<ScannedNodeBounds> = ArrayList(16),
         val visibleRectCandidates: MutableList<ScannedNodeBounds> = ArrayList(24),
+        val excludedTargetBounds: MutableList<Rect> = ArrayList(24),
         var hasUnavailableText: Boolean = false,
     )
 

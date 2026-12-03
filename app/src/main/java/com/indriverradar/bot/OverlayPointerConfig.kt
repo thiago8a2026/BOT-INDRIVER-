@@ -64,6 +64,28 @@ data class OverlayPointerBounds(
         return px.coerceIn(minX, maxX) to py.coerceIn(minY, maxY)
     }
 
+    fun isPointSafe(
+        px: Float,
+        py: Float,
+        excludedRects: List<OverlayPointerBounds>,
+        marginPx: Int = 8,
+    ): Boolean {
+        if (!px.isFinite() || !py.isFinite()) return false
+        if (px < left.toFloat() || px > right.toFloat() || py < top.toFloat() || py > bottom.toFloat()) {
+            return false
+        }
+        for (excl in excludedRects) {
+            if (px >= (excl.left - marginPx) &&
+                px <= (excl.right + marginPx) &&
+                py >= (excl.top - marginPx) &&
+                py <= (excl.bottom + marginPx)
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
     fun samplePoint(attemptIndex: Int = 0, hintY: Float? = null, insetPx: Int = 4): Pair<Float, Float> {
         val clampedHintY = hintY
             ?.takeIf { it.isFinite() && it >= top.toFloat() && it <= bottom.toFloat() }
@@ -81,6 +103,64 @@ data class OverlayPointerBounds(
             else -> top + height * 0.50f
         }
         return clampPoint(rawX, rawY, insetPx)
+    }
+
+    fun sampleSafePoint(
+        attemptIndex: Int = 0,
+        hintY: Float? = null,
+        excludedRects: List<OverlayPointerBounds> = emptyList(),
+        marginPx: Int = 8,
+        insetPx: Int = 4,
+    ): Pair<Float, Float>? {
+        if (excludedRects.isEmpty()) {
+            return samplePoint(attemptIndex = attemptIndex, hintY = hintY, insetPx = insetPx)
+        }
+        val safeInsetX = insetPx.coerceAtMost((width / 4).coerceAtLeast(0))
+        val safeInsetY = insetPx.coerceAtMost((height / 4).coerceAtLeast(0))
+        val minX = (left + safeInsetX).toFloat()
+        val maxX = (right - safeInsetX).toFloat().coerceAtLeast(minX)
+        val minY = (top + safeInsetY).toFloat()
+        val maxY = (bottom - safeInsetY).toFloat().coerceAtLeast(minY)
+
+        val candidates = ArrayList<Pair<Float, Float>>(64)
+        for (idx in 0..4) {
+            candidates.add(samplePoint(attemptIndex = idx, hintY = hintY, insetPx = insetPx))
+        }
+        val clampedHintY = hintY?.takeIf { it.isFinite() && it in minY..maxY }
+        if (clampedHintY != null) {
+            for (rx in floatArrayOf(0.65f, 0.80f, 0.35f, 0.88f, 0.20f)) {
+                candidates.add(clampPoint(left + width * rx, clampedHintY, insetPx))
+            }
+        }
+
+        val steps = 6
+        val anchorY = clampedHintY ?: ((minY + maxY) / 2f)
+        val anchorX = left + width * 0.62f
+        val grid = ArrayList<Pair<Float, Float>>((steps + 1) * (steps + 1))
+        for (gx in 0..steps) {
+            val x = minX + (maxX - minX) * (gx / steps.toFloat())
+            for (gy in 0..steps) {
+                val y = minY + (maxY - minY) * (gy / steps.toFloat())
+                grid.add(x to y)
+            }
+        }
+        grid.sortBy { (x, y) ->
+            kotlin.math.abs(y - anchorY) * 2.0f + kotlin.math.abs(x - anchorX)
+        }
+        candidates.addAll(grid)
+
+        val safePoints = ArrayList<Pair<Float, Float>>(candidates.size)
+        for ((px, py) in candidates) {
+            if (!isPointSafe(px, py, excludedRects, marginPx)) continue
+            val duplicate = safePoints.any { (sx, sy) ->
+                kotlin.math.abs(sx - px) < 6f && kotlin.math.abs(sy - py) < 6f
+            }
+            if (!duplicate) {
+                safePoints.add(px to py)
+            }
+        }
+        if (safePoints.isEmpty()) return null
+        return safePoints[attemptIndex.coerceAtLeast(0) % safePoints.size]
     }
 }
 

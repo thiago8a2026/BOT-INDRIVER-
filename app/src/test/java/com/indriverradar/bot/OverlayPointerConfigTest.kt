@@ -64,4 +64,37 @@ class OverlayPointerConfigTest {
             assertTrue(py in 1608f..1752f)
         }
     }
+
+    @Test
+    fun `sampleSafePoint ignora botones cercanos excluidos aunque el rectangulo los roce o cubra parcialmente`() {
+        val rect = OverlayPointerBounds(left = 700, top = 1600, right = 1040, bottom = 1920)
+        val acceptBtn = OverlayPointerBounds(left = 40, top = 1520, right = 1030, bottom = 1660)
+        val priceChip = OverlayPointerBounds(left = 560, top = 1680, right = 840, bottom = 1810)
+        val closeBtn = OverlayPointerBounds(left = 40, top = 1840, right = 1030, bottom = 1960)
+        val excluded = listOf(acceptBtn, priceChip, closeBtn)
+
+        for (attempt in 0..5) {
+            val pt = rect.sampleSafePoint(
+                attemptIndex = attempt,
+                hintY = 1745f,
+                excludedRects = excluded,
+                marginPx = 8,
+                insetPx = 4
+            )
+            assertTrue(pt != null)
+            val (px, py) = pt!!
+            assertTrue(rect.isPointSafe(px, py, excluded, marginPx = 8))
+            assertTrue(px > 848f)
+            assertTrue(py in 1669f..1831f)
+        }
+
+        val fullyCovered = rect.sampleSafePoint(
+            attemptIndex = 0,
+            hintY = 1745f,
+            excludedRects = listOf(rect),
+            marginPx = 8,
+            insetPx = 4
+        )
+        assertEquals(null, fullyCovered)
+    }
 }

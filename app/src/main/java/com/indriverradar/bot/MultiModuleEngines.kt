@@ -82,7 +82,7 @@ object MovilEngine {
 
     private val cashRegex = Regex("""\befectivo\b|\bcash\b""", RegexOption.IGNORE_CASE)
     private val cardRegex = Regex(
-        """\btarjeta(?:\s+de\s+cr[eé]dito)?\b|\bcr[eé]dito\b|\bdat[aá]fono\b|\bcard\b""",
+        """\btarjeta(?:\s+de\s+cr[eé]dito|\s+de\s+d[eé]bito)?\b|\bt\.?\s*cr[eé]dito\b|\bcr[eé]dito\b|\bd[eé]bito\b|\bdat[aá]fono\b|\bcard\b""",
         RegexOption.IGNORE_CASE
     )
     private val nequiRegex = Regex("""\bnequi\b""", RegexOption.IGNORE_CASE)
@@ -100,15 +100,23 @@ object MovilEngine {
         RegexOption.IGNORE_CASE
     )
     private val acceptKeywordRegex = Regex(
-        """\b(?:aceptar|tomar(?:\s+servicio)?|accept)\b""",
+        """\b(?:aceptar(?:\s+servicio)?|tomar(?:\s+servicio)?|accept(?:\s+service)?)\b""",
         RegexOption.IGNORE_CASE
     )
     private val excludedButtonRegex = Regex(
         """\b(?:cerrar|cancelar|rechazar|omitir|no\s+gracias|close|cancel|reject)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val incomingServiceCueRegex = Regex(
+        """\b(?:nuevo\s+servicio|servicio\s+disponible|solicitud\s+de\s+(?:viaje|servicio)|aceptar\s+servicio|tomar\s+servicio|recogida)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val postAcceptScreenRegex = Regex(
+        """\b(?:servicio\s+(?:asignado|aceptado|tomado|en\s+curso)|en\s+camino|llegu[eé]|finalizar\s+servicio|iniciar\s+viaje|cancelar\s+servicio|cliente\s+a\s+bordo)\b""",
+        RegexOption.IGNORE_CASE
+    )
     private val timeOptionRegex = Regex(
-        """^\s*(2|3|4|5|6|8)(?:\s*(?:min(?:utos?)?|m))?\s*$""",
+        """^\s*(2|3|4|5|6|8)(?:\s*min(?:utos?)?\.?)?\s*$""",
         RegexOption.IGNORE_CASE
     )
     private val timePromptContextRegex = Regex(
@@ -136,18 +144,48 @@ object MovilEngine {
     fun extractFirstPickupKm(texts: List<String>): Double? {
         for (raw in texts) {
             val match = distanceRegex.find(raw) ?: continue
-            val value = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: continue
+            val value = OfferParser.parseLocalizedNumber(match.groupValues[1]) ?: continue
             val unit = match.groupValues[2].lowercase()
-            val km = if (unit.startsWith("m") && !unit.startsWith("mi")) value / 1000.0 else value
-            if (km.isFinite() && km >= 0.0) return km
+            val km = if (unit.startsWith("k")) value else value / 1000.0
+            if (km.isFinite() && km >= 0.0 && km <= 200.0) return km
         }
         return null
+    }
+
+    fun hasIncomingServiceContext(texts: List<String>, config: MovilModuleConfig): Boolean {
+        if (texts.isEmpty() || isPostAcceptScreen(texts) || hasTimeSelectionScreenContext(texts)) {
+            return false
+        }
+        if (extractFirstPickupKm(texts) != null) return true
+        if (detectPaymentModalities(texts).isNotEmpty()) return true
+        if (hasM39OrPorteria(texts)) return true
+        return texts.any { it.isNotBlank() && incomingServiceCueRegex.containsMatchIn(it) }
+    }
+
+    fun isPostAcceptScreen(texts: List<String>): Boolean {
+        if (hasTimeSelectionScreenContext(texts)) return true
+        return texts.any { it.isNotBlank() && postAcceptScreenRegex.containsMatchIn(it) }
     }
 
     fun evaluateService(texts: List<String>, config: MovilModuleConfig): MovilEvaluation {
         val modalities = detectPaymentModalities(texts)
         val hasM39 = hasM39OrPorteria(texts)
         val pickupKm = extractFirstPickupKm(texts)
+
+        val anyModalityEnabled = config.allowCash ||
+            config.allowCard ||
+            config.allowNequi ||
+            config.allowDaviplata ||
+            config.allowPlataformaAzul
+        if (!anyModalityEnabled) {
+            return MovilEvaluation(
+                shouldAccept = false,
+                reason = "SKIP_MODALIDAD (ninguna habilitada)",
+                detectedModalities = modalities,
+                hasM39Porteria = hasM39,
+                detectedPickupKm = pickupKm
+            )
+        }
 
         if (pickupKm != null && config.maxPickupKm.isFinite() && pickupKm > config.maxPickupKm + 1e-6) {
             return MovilEvaluation(

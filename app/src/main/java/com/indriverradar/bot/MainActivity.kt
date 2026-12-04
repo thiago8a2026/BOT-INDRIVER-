@@ -120,6 +120,7 @@ class MainActivity : AppCompatActivity() {
     private var updatingSwitchProgrammatically = false
     private var updatingProfileProgrammatically = false
     private var updatingRateFieldProgrammatically = false
+    private var updatingMovilFieldsProgrammatically = false
     private var lastRenderedProfileId: String = ""
     private var pendingOpenTargetPicker = false
     private var testShotJob: Job? = null
@@ -288,6 +289,7 @@ class MainActivity : AppCompatActivity() {
         switchCounterOfferEnabled.isChecked = settings.counterOfferEnabled
 
         val movil = settings.movilConfig
+        updatingMovilFieldsProgrammatically = true
         etMovilTargetPackage.setText(movil.targetPackage)
         etMovilMaxPickupKm.setText(formatRate(movil.maxPickupKm))
         switchMovilCash.isChecked = movil.allowCash
@@ -300,6 +302,7 @@ class MainActivity : AppCompatActivity() {
         if (toggleMovilTimeGroup.checkedButtonId != timeBtnId) {
             toggleMovilTimeGroup.check(timeBtnId)
         }
+        updatingMovilFieldsProgrammatically = false
 
         val pemil = settings.pemilConfig
         etPemilTargetPackage.setText(pemil.targetPackage)
@@ -470,6 +473,49 @@ class MainActivity : AppCompatActivity() {
 
         btnSaveConfig.setOnClickListener {
             saveFormConfiguration()
+        }
+
+        etMovilTargetPackage.doAfterTextChanged { editable ->
+            if (updatingMovilFieldsProgrammatically) return@doAfterTextChanged
+            val pkg = editable?.toString()?.trim().orEmpty()
+            BotConfig.updateLiveMovilConfig(this@MainActivity) { it.copy(targetPackage = pkg) }
+        }
+
+        etMovilMaxPickupKm.doAfterTextChanged { editable ->
+            if (updatingMovilFieldsProgrammatically) return@doAfterTextChanged
+            val raw = editable?.toString()?.trim().orEmpty()
+            if (raw.isEmpty()) return@doAfterTextChanged
+            val parsedKm = OfferParser.parseLocalizedNumber(raw)
+            if (parsedKm != null && parsedKm.isFinite() && parsedKm >= 0.0) {
+                BotConfig.updateLiveMovilConfig(this@MainActivity) { it.copy(maxPickupKm = parsedKm) }
+            }
+        }
+
+        val syncMovilSwitches = {
+            if (!updatingMovilFieldsProgrammatically) {
+                BotConfig.updateLiveMovilConfig(this@MainActivity) {
+                    it.copy(
+                        allowCash = switchMovilCash.isChecked,
+                        allowCard = switchMovilCard.isChecked,
+                        allowNequi = switchMovilNequi.isChecked,
+                        allowDaviplata = switchMovilDaviplata.isChecked,
+                        allowPlataformaAzul = switchMovilPlataformaAzul.isChecked,
+                        requireM39Porteria = switchMovilRequireM39.isChecked,
+                    )
+                }
+            }
+        }
+        switchMovilCash.setOnCheckedChangeListener { _, _ -> syncMovilSwitches() }
+        switchMovilCard.setOnCheckedChangeListener { _, _ -> syncMovilSwitches() }
+        switchMovilNequi.setOnCheckedChangeListener { _, _ -> syncMovilSwitches() }
+        switchMovilDaviplata.setOnCheckedChangeListener { _, _ -> syncMovilSwitches() }
+        switchMovilPlataformaAzul.setOnCheckedChangeListener { _, _ -> syncMovilSwitches() }
+        switchMovilRequireM39.setOnCheckedChangeListener { _, _ -> syncMovilSwitches() }
+
+        toggleMovilTimeGroup.addOnButtonCheckedListener { _, _, isChecked ->
+            if (!isChecked || updatingMovilFieldsProgrammatically) return@addOnButtonCheckedListener
+            val minutes = selectedArrivalMinutes()
+            BotConfig.updateLiveMovilConfig(this@MainActivity) { it.copy(arrivalMinutes = minutes) }
         }
 
         btnSaveMovilConfig.setOnClickListener {

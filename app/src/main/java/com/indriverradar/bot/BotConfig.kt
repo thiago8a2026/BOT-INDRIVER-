@@ -421,6 +421,16 @@ object BotConfig {
         saveSettings(context, current.copy(maxPickupKm = maxPickupKm))
     }
 
+    fun updateLiveMovilConfig(
+        context: Context,
+        transform: (MovilModuleConfig) -> MovilModuleConfig,
+    ) {
+        val current = getSettings(context)
+        val nextMovil = normalizeMovilConfig(transform(current.movilConfig))
+        if (current.movilConfig == nextMovil) return
+        saveSettings(context, current.copy(movilConfig = nextMovil))
+    }
+
     fun setRapidDirectCoordinateMode(context: Context, enabled: Boolean) {
         val current = getSettings(context)
         if (current.rapidDirectCoordinateMode == enabled) return

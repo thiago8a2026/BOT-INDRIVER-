@@ -56,6 +56,32 @@ class MultiModuleEnginesTest {
         )
         assertTrue(withM39.shouldAccept)
         assertTrue(withM39.hasM39Porteria)
+
+        val exact1500m = MovilEngine.evaluateService(
+            texts = listOf("1.500 m", "Efectivo", "Aceptar servicio"),
+            config = config
+        )
+        assertTrue(exact1500m.shouldAccept)
+        assertEquals(1.5, exact1500m.detectedPickupKm ?: 0.0, 0.01)
+
+        val over1500m = MovilEngine.evaluateService(
+            texts = listOf("1.800 m", "Efectivo", "Aceptar servicio"),
+            config = config
+        )
+        assertFalse(over1500m.shouldAccept)
+        assertTrue(over1500m.reason.startsWith("SKIP_PICKUP"))
+
+        val allDisabled = config.copy(
+            allowCash = false,
+            allowCard = false,
+            allowNequi = false,
+            allowDaviplata = false,
+            allowPlataformaAzul = false
+        )
+        assertFalse(MovilEngine.evaluateService(listOf("1.0 km", "Aceptar"), allDisabled).shouldAccept)
+        assertTrue(MovilEngine.hasIncomingServiceContext(listOf("1.2 km", "Nequi"), config))
+        assertFalse(MovilEngine.hasIncomingServiceContext(listOf("En línea", "Buscando servicios"), config))
+        assertTrue(MovilEngine.isPostAcceptScreen(listOf("Servicio asignado", "En camino")))
     }
 
     @Test
@@ -65,6 +91,7 @@ class MultiModuleEnginesTest {
         assertTrue(MovilEngine.isArrivalTimeOptionMatch("4", null, targetMinutes = 4))
         assertTrue(MovilEngine.isArrivalTimeOptionMatch("6", null, targetMinutes = 6))
         assertTrue(MovilEngine.isArrivalTimeOptionMatch("6 min", null, targetMinutes = 6))
+        assertFalse(MovilEngine.isArrivalTimeOptionMatch("4 m", null, targetMinutes = 4))
         assertFalse(MovilEngine.isArrivalTimeOptionMatch("4 km", null, targetMinutes = 4))
         assertFalse(MovilEngine.isArrivalTimeOptionMatch("$4.000", null, targetMinutes = 4))
         assertFalse(MovilEngine.isArrivalTimeOptionMatch("5 min", null, targetMinutes = 4))

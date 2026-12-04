@@ -329,10 +329,18 @@ class FloatingBubbleService : Service() {
 
         btnSecondary?.setOnClickListener {
             val current = BotConfig.getSettings(this)
-            if (current.activeProfile == BotProfile.RAPID_FIRE) {
-                BotConfig.setRapidDirectCoordinateMode(this, !current.rapidDirectCoordinateMode)
-            } else {
-                BotConfig.setActiveProfile(this, BotProfile.RAPID_FIRE)
+            when (current.activeProfileId) {
+                BotConfig.PROFILE_INDRIVER -> BotConfig.setActiveProfileId(this, BotConfig.PROFILE_MOVIL)
+                BotConfig.PROFILE_MOVIL -> BotConfig.setActiveProfileId(this, BotConfig.PROFILE_PEMIL)
+                BotConfig.PROFILE_PEMIL -> BotConfig.setActiveProfileId(this, BotConfig.PROFILE_INDRIVER)
+                else -> {
+                    val cfg = current.rapidConfigFor(current.activeProfileId)
+                    BotConfig.saveRapidProfileConfig(
+                        this,
+                        current.activeProfileId,
+                        cfg.copy(directCoordinateMode = !cfg.directCoordinateMode)
+                    )
+                }
             }
         }
 
@@ -654,31 +662,6 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun defaultPointerCenter(
-        kind: OverlayPointerKind,
-        profileId: String,
-        screenWidth: Int,
-        screenHeight: Int,
-    ): Pair<Int, Int> {
-        return when (kind) {
-            OverlayPointerKind.HORIZONTAL -> (screenWidth * 0.86f).toInt() to (screenHeight * 0.84f).toInt()
-            OverlayPointerKind.VERTICAL -> (screenWidth * 0.78f).toInt() to (screenHeight * 0.54f).toInt()
-            OverlayPointerKind.TAP -> if (profileId == "indriver") {
-                (screenWidth * 0.86f).toInt() to (screenHeight * 0.84f).toInt()
-            } else {
-                (screenWidth * 0.50f).toInt() to (screenHeight * 0.77f).toInt()
-            }
-        }
-    }
-
-    private fun defaultPointerFrameSize(kind: OverlayPointerKind, density: Float): Pair<Int, Int> {
-        return when (kind) {
-            OverlayPointerKind.HORIZONTAL -> (84f * density).toInt().coerceAtLeast(48) to (52f * density).toInt().coerceAtLeast(48)
-            OverlayPointerKind.VERTICAL -> (54f * density).toInt().coerceAtLeast(48) to (84f * density).toInt().coerceAtLeast(48)
-            OverlayPointerKind.TAP -> (88f * density).toInt().coerceAtLeast(48) to (64f * density).toInt().coerceAtLeast(48)
-        }
-    }
-
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun ensureOrUpdatePointerWindow(
         kind: OverlayPointerKind,
@@ -695,16 +678,13 @@ class FloatingBubbleService : Service() {
         val screenHeight = dm.heightPixels.coerceAtLeast(1280)
         val density = dm.density
         val minSizePx = (48f * density).toInt().coerceAtLeast(48)
-        val maxFrameW = (screenWidth * 0.90f).toInt().coerceAtLeast(minSizePx)
-        val maxFrameH = (screenHeight * 0.55f).toInt().coerceAtLeast(minSizePx)
+        val maxFrameW = (screenWidth * 0.92f).toInt().coerceAtLeast(minSizePx)
+        val maxFrameH = (screenHeight * 0.65f).toInt().coerceAtLeast(minSizePx)
 
-        val (defW, defH) = defaultPointerFrameSize(kind, density)
-        val (defX, defY) = defaultPointerCenter(kind, profile.id, screenWidth, screenHeight)
-        val bounds = state.resolvedBounds(
-            defaultWidth = defW,
-            defaultHeight = defH,
-            defaultCenterX = defX,
-            defaultCenterY = defY,
+        val bounds = OverlayPointerConfig.resolveProfilePointerBounds(
+            profile = profile,
+            kind = kind,
+            density = density,
             screenWidth = screenWidth,
             screenHeight = screenHeight
         )
@@ -1060,16 +1040,17 @@ class FloatingBubbleService : Service() {
         }
 
         val currentSettings = BotConfig.getSettings(this)
-        val isInDriver = currentSettings.activeProfile == BotProfile.INDRIVER
+        val isInDriver = currentSettings.activeProfileId == BotConfig.PROFILE_INDRIVER
+        val rapidCfg = currentSettings.rapidConfigFor(currentSettings.activeProfileId)
         val baseX = if (isInDriver) {
             if (currentSettings.inDriverAcceptX > 0) currentSettings.inDriverAcceptX else 540
         } else {
-            currentSettings.rapidTapX
+            rapidCfg.tapX
         }
         val baseY = if (isInDriver) {
             if (currentSettings.inDriverAcceptY > 0) currentSettings.inDriverAcceptY else 1800
         } else {
-            currentSettings.rapidTapY
+            rapidCfg.tapY
         }
         val density = resources.displayMetrics.density
         val halfCrosshairPx = (28f * density).toInt()
@@ -1151,25 +1132,30 @@ class FloatingBubbleService : Service() {
         btnConfirm.setOnClickListener {
             val (cx, cy) = readCrosshairCenter()
             val latest = BotConfig.getSettings(this)
-            if (latest.activeProfile == BotProfile.INDRIVER) {
-                BotConfig.saveSettings(
-                    this,
-                    latest.copy(
-                        inDriverAcceptX = cx,
-                        inDriverAcceptY = cy
+            when (latest.activeProfileId) {
+                BotConfig.PROFILE_INDRIVER -> {
+                    BotConfig.saveSettings(
+                        this,
+                        latest.copy(
+                            inDriverAcceptX = cx,
+                            inDriverAcceptY = cy
+                        )
                     )
-                )
-                showShortToast("Respaldo Aceptar inDriver fijado: ($cx, $cy).")
-            } else {
-                BotConfig.saveSettings(
-                    this,
-                    latest.copy(
-                        rapidTapX = cx,
-                        rapidTapY = cy,
-                        rapidDirectCoordinateMode = true
+                    showShortToast("Respaldo Aceptar inDriver fijado: ($cx, $cy).")
+                }
+                BotConfig.PROFILE_PEMIL, BotConfig.PROFILE_MOVIL -> {
+                    OverlayPointerConfig.savePointerCoords(this, OverlayPointerKind.TAP, cx, cy)
+                    showShortToast("Área TAP ${latest.activeProfileId} centrada en ($cx, $cy).")
+                }
+                else -> {
+                    val cfg = latest.rapidConfigFor(latest.activeProfileId)
+                    BotConfig.saveRapidProfileConfig(
+                        this,
+                        latest.activeProfileId,
+                        cfg.copy(tapX = cx, tapY = cy, directCoordinateMode = true)
                     )
-                )
-                showShortToast("Punto capturado: ($cx, $cy). Modo coordenada activado.")
+                    showShortToast("Punto ${latest.activeProfileId} fijado: ($cx, $cy).")
+                }
             }
             removeTargetPicker()
         }
@@ -1215,17 +1201,23 @@ class FloatingBubbleService : Service() {
         val title = tvTitle
         val counter = tvCounter ?: return
 
-        val isRapid = settings.activeProfile == BotProfile.RAPID_FIRE
+        val profileId = settings.activeProfileId
+        val isInDriver = profileId == BotConfig.PROFILE_INDRIVER
+        val isMovil = profileId == BotConfig.PROFILE_MOVIL
+        val isPemil = profileId == BotConfig.PROFILE_PEMIL
+        val isRapid = !isInDriver
         val enabled = settings.botEnabled
 
-        title?.text = if (isRapid) {
-            if (settings.rapidDirectCoordinateMode) {
-                "${getString(R.string.bubble_title_rapid)} (${settings.rapidTapX},${settings.rapidTapY})"
-            } else {
-                getString(R.string.bubble_title_rapid)
+        val activeOverlayName = pointerBundle.profiles.firstOrNull { it.id == profileId }?.name
+        val rapidCfg = settings.rapidConfigFor(profileId)
+        title?.text = when {
+            isInDriver -> getString(R.string.bubble_title_indriver)
+            isMovil -> "Móvil (${settings.movilConfig.arrivalMinutes}m)"
+            isPemil -> "Pemil (${settings.pemilConfig.burstTapCount}x)"
+            else -> {
+                val baseName = activeOverlayName ?: getString(R.string.bubble_title_rapid)
+                if (rapidCfg.directCoordinateMode) "$baseName (${rapidCfg.tapX},${rapidCfg.tapY})" else baseName
             }
-        } else {
-            getString(R.string.bubble_title_indriver)
         }
 
         if (enabled) {
@@ -1239,27 +1231,44 @@ class FloatingBubbleService : Service() {
         }
 
         if (secondary != null) {
-            if (isRapid) {
-                val coordActive = settings.rapidDirectCoordinateMode
-                secondary.text = getString(
-                    if (coordActive) R.string.bubble_coord_on else R.string.bubble_coord_off
-                )
-                val bgColor = ContextCompat.getColor(
-                    this,
-                    if (coordActive) R.color.radar_cyan else R.color.radar_surface_elevated
-                )
-                val textColor = ContextCompat.getColor(
-                    this,
-                    if (coordActive) R.color.radar_bg else R.color.text_secondary
-                )
-                secondary.backgroundTintList = ColorStateList.valueOf(bgColor)
-                secondary.setTextColor(textColor)
-            } else {
-                secondary.text = getString(R.string.bubble_profile_switch_indriver)
-                secondary.backgroundTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this, R.color.radar_surface_elevated)
-                )
-                secondary.setTextColor(ContextCompat.getColor(this, R.color.radar_lime))
+            when {
+                isInDriver -> {
+                    secondary.text = "MODO: INDRIVER"
+                    secondary.backgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(this, R.color.radar_surface_elevated)
+                    )
+                    secondary.setTextColor(ContextCompat.getColor(this, R.color.radar_lime))
+                }
+                isMovil -> {
+                    secondary.text = "MÓVIL: ${settings.movilConfig.arrivalMinutes}m"
+                    secondary.backgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(this, R.color.radar_surface_elevated)
+                    )
+                    secondary.setTextColor(ContextCompat.getColor(this, R.color.radar_cyan))
+                }
+                isPemil -> {
+                    secondary.text = "PEMIL: ${settings.pemilConfig.burstTapCount}x"
+                    secondary.backgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(this, R.color.radar_lime)
+                    )
+                    secondary.setTextColor(ContextCompat.getColor(this, R.color.radar_bg))
+                }
+                else -> {
+                    val coordActive = rapidCfg.directCoordinateMode
+                    secondary.text = getString(
+                        if (coordActive) R.string.bubble_coord_on else R.string.bubble_coord_off
+                    )
+                    val bgColor = ContextCompat.getColor(
+                        this,
+                        if (coordActive) R.color.radar_cyan else R.color.radar_surface_elevated
+                    )
+                    val textColor = ContextCompat.getColor(
+                        this,
+                        if (coordActive) R.color.radar_bg else R.color.text_secondary
+                    )
+                    secondary.backgroundTintList = ColorStateList.valueOf(bgColor)
+                    secondary.setTextColor(textColor)
+                }
             }
         }
 

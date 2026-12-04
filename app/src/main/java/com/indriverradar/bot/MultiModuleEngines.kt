@@ -1,0 +1,273 @@
+package com.indriverradar.bot
+
+import kotlin.math.roundToInt
+
+enum class MovilPaymentModality(val label: String) {
+    CASH("Efectivo"),
+    CARD("Tarjeta de crédito"),
+    NEQUI("Nequi"),
+    DAVIPLATA("Daviplata"),
+    PLATAFORMA_AZUL("Plataforma / Azul")
+}
+
+data class MovilModuleConfig(
+    val maxPickupKm: Double = 1.5,
+    val allowCash: Boolean = true,
+    val allowCard: Boolean = true,
+    val allowNequi: Boolean = true,
+    val allowDaviplata: Boolean = true,
+    val allowPlataformaAzul: Boolean = true,
+    val requireM39Porteria: Boolean = false,
+    val arrivalMinutes: Int = DEFAULT_ARRIVAL_MINUTES,
+    val targetPackage: String = "",
+    val gestureDurationMs: Long = BotConfig.DEFAULT_RAPID_GESTURE_DURATION_MS,
+) {
+    fun isModalityAllowed(modality: MovilPaymentModality): Boolean = when (modality) {
+        MovilPaymentModality.CASH -> allowCash
+        MovilPaymentModality.CARD -> allowCard
+        MovilPaymentModality.NEQUI -> allowNequi
+        MovilPaymentModality.DAVIPLATA -> allowDaviplata
+        MovilPaymentModality.PLATAFORMA_AZUL -> allowPlataformaAzul
+    }
+
+    companion object {
+        const val DEFAULT_ARRIVAL_MINUTES = 4
+        val ALLOWED_ARRIVAL_MINUTES = listOf(2, 3, 4, 5, 8)
+    }
+}
+
+data class PemilModuleConfig(
+    val targetPackage: String = "",
+    val triggerText: String = DEFAULT_TRIGGER_TEXT,
+    val burstTapCount: Int = DEFAULT_BURST_TAP_COUNT,
+    val burstIntervalMs: Long = DEFAULT_BURST_INTERVAL_MS,
+    val gestureDurationMs: Long = BotConfig.DEFAULT_RAPID_GESTURE_DURATION_MS,
+    val cooldownMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
+    val lockoutCooldownMs: Long = BotConfig.DEFAULT_RAPID_LOCKOUT_MS,
+    val stopOnScreenChange: Boolean = true,
+) {
+    companion object {
+        const val DEFAULT_TRIGGER_TEXT = "DRIVER TU TAXI BGA,SERVICIO DISPONIBLE,NUEVO SERVICIO,Aceptar,Tomar"
+        const val MIN_BURST_TAP_COUNT = 1
+        const val MAX_BURST_TAP_COUNT = 3
+        const val DEFAULT_BURST_TAP_COUNT = 2
+        const val MIN_BURST_INTERVAL_MS = 15L
+        const val MAX_BURST_INTERVAL_MS = 200L
+        const val DEFAULT_BURST_INTERVAL_MS = 35L
+    }
+}
+
+data class RapidProfileConfig(
+    val targetPackage: String = "",
+    val triggerText: String = "Aceptar,Tomar,SERVICIO DISPONIBLE",
+    val triggerViewId: String = "",
+    val directCoordinateMode: Boolean = false,
+    val tapX: Int = 540,
+    val tapY: Int = 1800,
+    val gestureDurationMs: Long = BotConfig.DEFAULT_RAPID_GESTURE_DURATION_MS,
+    val cooldownMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
+    val lockoutCooldownMs: Long = BotConfig.DEFAULT_RAPID_LOCKOUT_MS,
+    val enableOptionalFilters: Boolean = false,
+)
+
+data class MovilEvaluation(
+    val shouldAccept: Boolean,
+    val reason: String,
+    val detectedModalities: Set<MovilPaymentModality>,
+    val hasM39Porteria: Boolean,
+    val detectedPickupKm: Double?,
+)
+
+object MovilEngine {
+
+    private val cashRegex = Regex("""\befectivo\b|\bcash\b""", RegexOption.IGNORE_CASE)
+    private val cardRegex = Regex(
+        """\btarjeta(?:\s+de\s+cr[eé]dito)?\b|\bcr[eé]dito\b|\bdat[aá]fono\b|\bcard\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val nequiRegex = Regex("""\bnequi\b""", RegexOption.IGNORE_CASE)
+    private val daviplataRegex = Regex("""\bdaviplata\b|\bdavi\b""", RegexOption.IGNORE_CASE)
+    private val plataformaAzulRegex = Regex(
+        """\bplataforma\b|\bazul\b|\bcorporativ[oa]\b|\bvale\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val m39PorteriaRegex = Regex(
+        """\bm\s*-?\s*39\b|\bporter[ií]a\b|\bporteria\b|(?:recargo|m39|porter[ií]a).*?1[.,]?000""",
+        RegexOption.IGNORE_CASE
+    )
+    private val distanceRegex = Regex(
+        """~?\s*(\d+(?:[.,]\d+)?)\s*(kms?|mts?|metros?|meters?|m)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val acceptKeywordRegex = Regex(
+        """\b(?:aceptar|tomar(?:\s+servicio)?|accept)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val excludedButtonRegex = Regex(
+        """\b(?:cerrar|cancelar|rechazar|omitir|no\s+gracias|close|cancel|reject)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val timeOptionRegex = Regex(
+        """^\s*(2|3|4|5|8)(?:\s*(?:min(?:utos?)?|m))?\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val timePromptContextRegex = Regex(
+        """\b(?:tiempo|llegada|minutos?|demora|en\s+cu[aá]nto)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun detectPaymentModalities(texts: List<String>): Set<MovilPaymentModality> {
+        val detected = LinkedHashSet<MovilPaymentModality>()
+        for (raw in texts) {
+            if (raw.isBlank()) continue
+            if (cashRegex.containsMatchIn(raw)) detected.add(MovilPaymentModality.CASH)
+            if (cardRegex.containsMatchIn(raw)) detected.add(MovilPaymentModality.CARD)
+            if (nequiRegex.containsMatchIn(raw)) detected.add(MovilPaymentModality.NEQUI)
+            if (daviplataRegex.containsMatchIn(raw)) detected.add(MovilPaymentModality.DAVIPLATA)
+            if (plataformaAzulRegex.containsMatchIn(raw)) detected.add(MovilPaymentModality.PLATAFORMA_AZUL)
+        }
+        return detected
+    }
+
+    fun hasM39OrPorteria(texts: List<String>): Boolean {
+        return texts.any { it.isNotBlank() && m39PorteriaRegex.containsMatchIn(it) }
+    }
+
+    fun extractFirstPickupKm(texts: List<String>): Double? {
+        for (raw in texts) {
+            val match = distanceRegex.find(raw) ?: continue
+            val value = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: continue
+            val unit = match.groupValues[2].lowercase()
+            val km = if (unit.startsWith("m") && !unit.startsWith("mi")) value / 1000.0 else value
+            if (km.isFinite() && km >= 0.0) return km
+        }
+        return null
+    }
+
+    fun evaluateService(texts: List<String>, config: MovilModuleConfig): MovilEvaluation {
+        val modalities = detectPaymentModalities(texts)
+        val hasM39 = hasM39OrPorteria(texts)
+        val pickupKm = extractFirstPickupKm(texts)
+
+        if (pickupKm != null && config.maxPickupKm.isFinite() && pickupKm > config.maxPickupKm + 1e-6) {
+            return MovilEvaluation(
+                shouldAccept = false,
+                reason = "SKIP_PICKUP (${(pickupKm * 100.0).roundToInt() / 100.0}km > ${config.maxPickupKm}km)",
+                detectedModalities = modalities,
+                hasM39Porteria = hasM39,
+                detectedPickupKm = pickupKm
+            )
+        }
+
+        if (modalities.isNotEmpty() && modalities.none { config.isModalityAllowed(it) }) {
+            val blocked = modalities.joinToString("/") { it.label }
+            return MovilEvaluation(
+                shouldAccept = false,
+                reason = "SKIP_MODALIDAD ($blocked)",
+                detectedModalities = modalities,
+                hasM39Porteria = hasM39,
+                detectedPickupKm = pickupKm
+            )
+        }
+
+        if (config.requireM39Porteria && !hasM39) {
+            return MovilEvaluation(
+                shouldAccept = false,
+                reason = "SKIP_M39 (sin M39/portería)",
+                detectedModalities = modalities,
+                hasM39Porteria = false,
+                detectedPickupKm = pickupKm
+            )
+        }
+
+        return MovilEvaluation(
+            shouldAccept = true,
+            reason = "MOVIL_OK",
+            detectedModalities = modalities,
+            hasM39Porteria = hasM39,
+            detectedPickupKm = pickupKm
+        )
+    }
+
+    fun isAcceptButtonText(text: String?, desc: String?): Boolean {
+        val combined = "${text.orEmpty()} ${desc.orEmpty()}".trim()
+        if (combined.isEmpty() || excludedButtonRegex.containsMatchIn(combined)) return false
+        return acceptKeywordRegex.containsMatchIn(combined)
+    }
+
+    fun isArrivalTimeOptionMatch(text: String?, desc: String?, targetMinutes: Int): Boolean {
+        if (targetMinutes !in MovilModuleConfig.ALLOWED_ARRIVAL_MINUTES) return false
+        val raw = text?.trim().orEmpty().ifEmpty { desc?.trim().orEmpty() }
+        if (raw.isEmpty()) return false
+        if (raw.contains("km", ignoreCase = true) || raw.contains("$") || raw.contains("col", ignoreCase = true)) {
+            return false
+        }
+        val match = timeOptionRegex.matchEntire(raw) ?: return false
+        return match.groupValues[1].toIntOrNull() == targetMinutes
+    }
+
+    fun hasTimeSelectionScreenContext(texts: List<String>): Boolean {
+        var matchedAllowedCount = 0
+        var hasPrompt = false
+        for (t in texts) {
+            if (timePromptContextRegex.containsMatchIn(t)) {
+                hasPrompt = true
+            }
+            val m = timeOptionRegex.matchEntire(t.trim())
+            if (m != null) {
+                matchedAllowedCount++
+            }
+        }
+        return hasPrompt || matchedAllowedCount >= 3
+    }
+}
+
+object PemilEngine {
+
+    private val radioOptionRegex = Regex("""^\s*(?:3|5|7)\s*km\s*$|\b(?:3|5|7)\s*km\b""", RegexOption.IGNORE_CASE)
+    private val messageControlRegex = Regex("""\bmensaje\b|\bchat\b|\bmessage\b""", RegexOption.IGNORE_CASE)
+    private val negativeActionRegex = Regex("""\bcancelar\b|\bcerrar\b|\brechazar\b|\bno\s+disponible\b""", RegexOption.IGNORE_CASE)
+    private val postCaptureScreenRegex = Regex(
+        """\b(?:confirmar\s+servicio|servicio\s+(?:asignado|tomado|aceptado)|en\s+camino|llegu[eé]|finalizar\s+servicio|tiempo\s+de\s+llegada|cancelar\s+servicio|iniciar\s+viaje)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val serviceBoxHintRegex = Regex(
+        """\b(?:driver\s+tu\s+taxi\s+bga|servicio\s+disponible|nuevo\s+servicio|tomar\s+servicio|aceptar\s+servicio)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isExcludedPemilControl(text: String?, desc: String?, viewId: String?): Boolean {
+        val t = text?.trim().orEmpty()
+        val d = desc?.trim().orEmpty()
+        val id = viewId?.trim().orEmpty()
+        if (radioOptionRegex.containsMatchIn(t) || radioOptionRegex.containsMatchIn(d)) return true
+        if (messageControlRegex.containsMatchIn(t) || messageControlRegex.containsMatchIn(d)) return true
+        if (negativeActionRegex.containsMatchIn(t) || negativeActionRegex.containsMatchIn(d)) return true
+        if (id.contains("mensaje", ignoreCase = true) ||
+            id.contains("message", ignoreCase = true) ||
+            id.contains("chat", ignoreCase = true) ||
+            id.contains("radio", ignoreCase = true) ||
+            id.contains("cancel", ignoreCase = true)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    fun isPostCaptureScreen(texts: List<String>): Boolean {
+        return texts.any { it.isNotBlank() && postCaptureScreenRegex.containsMatchIn(it) }
+    }
+
+    fun isPemilServiceActiveInWindow(texts: List<String>, keywords: List<String>): Boolean {
+        if (texts.isEmpty()) return false
+        if (RapidFireEngine.containsUnavailableState(texts) || isPostCaptureScreen(texts)) return false
+        for (raw in texts) {
+            if (raw.isBlank()) continue
+            if (serviceBoxHintRegex.containsMatchIn(raw)) return true
+            if (keywords.any { kw -> kw.isNotBlank() && raw.contains(kw, ignoreCase = true) }) {
+                return true
+            }
+        }
+        return false
+    }
+}

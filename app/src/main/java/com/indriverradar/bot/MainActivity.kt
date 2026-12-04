@@ -50,6 +50,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var toggleProfileGroup: MaterialButtonToggleGroup
     private lateinit var cardInDriverParams: MaterialCardView
+    private lateinit var cardMovilParams: MaterialCardView
+    private lateinit var cardPemilParams: MaterialCardView
     private lateinit var cardRapidFireParams: MaterialCardView
 
     private lateinit var etMaxPickupKm: TextInputEditText
@@ -60,6 +62,26 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etMinDelayMs: TextInputEditText
     private lateinit var etMaxDelayMs: TextInputEditText
     private lateinit var switchCounterOfferEnabled: MaterialSwitch
+
+    private lateinit var etMovilTargetPackage: TextInputEditText
+    private lateinit var etMovilMaxPickupKm: TextInputEditText
+    private lateinit var switchMovilCash: MaterialSwitch
+    private lateinit var switchMovilCard: MaterialSwitch
+    private lateinit var switchMovilNequi: MaterialSwitch
+    private lateinit var switchMovilDaviplata: MaterialSwitch
+    private lateinit var switchMovilPlataformaAzul: MaterialSwitch
+    private lateinit var switchMovilRequireM39: MaterialSwitch
+    private lateinit var toggleMovilTimeGroup: MaterialButtonToggleGroup
+    private lateinit var btnSaveMovilConfig: MaterialButton
+
+    private lateinit var etPemilTargetPackage: TextInputEditText
+    private lateinit var etPemilTriggerText: TextInputEditText
+    private lateinit var etPemilBurstCount: TextInputEditText
+    private lateinit var etPemilBurstIntervalMs: TextInputEditText
+    private lateinit var etPemilGestureDurationMs: TextInputEditText
+    private lateinit var etPemilLockoutMs: TextInputEditText
+    private lateinit var switchPemilStopOnScreenChange: MaterialSwitch
+    private lateinit var btnSavePemilConfig: MaterialButton
 
     private lateinit var etRapidTargetPackage: TextInputEditText
     private lateinit var etRapidTriggerText: TextInputEditText
@@ -98,6 +120,7 @@ class MainActivity : AppCompatActivity() {
     private var updatingSwitchProgrammatically = false
     private var updatingProfileProgrammatically = false
     private var updatingRateFieldProgrammatically = false
+    private var lastRenderedProfileId: String = ""
     private var pendingOpenTargetPicker = false
     private var testShotJob: Job? = null
 
@@ -174,6 +197,8 @@ class MainActivity : AppCompatActivity() {
 
         toggleProfileGroup = findViewById(R.id.toggleProfileGroup)
         cardInDriverParams = findViewById(R.id.cardInDriverParams)
+        cardMovilParams = findViewById(R.id.cardMovilParams)
+        cardPemilParams = findViewById(R.id.cardPemilParams)
         cardRapidFireParams = findViewById(R.id.cardRapidFireParams)
 
         etMaxPickupKm = findViewById(R.id.etMaxPickupKm)
@@ -184,6 +209,26 @@ class MainActivity : AppCompatActivity() {
         etMinDelayMs = findViewById(R.id.etMinDelayMs)
         etMaxDelayMs = findViewById(R.id.etMaxDelayMs)
         switchCounterOfferEnabled = findViewById(R.id.switchCounterOfferEnabled)
+
+        etMovilTargetPackage = findViewById(R.id.etMovilTargetPackage)
+        etMovilMaxPickupKm = findViewById(R.id.etMovilMaxPickupKm)
+        switchMovilCash = findViewById(R.id.switchMovilCash)
+        switchMovilCard = findViewById(R.id.switchMovilCard)
+        switchMovilNequi = findViewById(R.id.switchMovilNequi)
+        switchMovilDaviplata = findViewById(R.id.switchMovilDaviplata)
+        switchMovilPlataformaAzul = findViewById(R.id.switchMovilPlataformaAzul)
+        switchMovilRequireM39 = findViewById(R.id.switchMovilRequireM39)
+        toggleMovilTimeGroup = findViewById(R.id.toggleMovilTimeGroup)
+        btnSaveMovilConfig = findViewById(R.id.btnSaveMovilConfig)
+
+        etPemilTargetPackage = findViewById(R.id.etPemilTargetPackage)
+        etPemilTriggerText = findViewById(R.id.etPemilTriggerText)
+        etPemilBurstCount = findViewById(R.id.etPemilBurstCount)
+        etPemilBurstIntervalMs = findViewById(R.id.etPemilBurstIntervalMs)
+        etPemilGestureDurationMs = findViewById(R.id.etPemilGestureDurationMs)
+        etPemilLockoutMs = findViewById(R.id.etPemilLockoutMs)
+        switchPemilStopOnScreenChange = findViewById(R.id.switchPemilStopOnScreenChange)
+        btnSavePemilConfig = findViewById(R.id.btnSavePemilConfig)
 
         etRapidTargetPackage = findViewById(R.id.etRapidTargetPackage)
         etRapidTriggerText = findViewById(R.id.etRapidTriggerText)
@@ -221,6 +266,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadFieldsFromConfig(settings: BotSettings) {
+        loadProfileSpecificFields(settings)
+
+        updatingSwitchProgrammatically = true
+        switchBotEnabled.isChecked = settings.botEnabled
+        updatingSwitchProgrammatically = false
+
+        applyProfileUi(settings.activeProfileId)
+    }
+
+    private fun loadProfileSpecificFields(settings: BotSettings) {
         updatingRateFieldProgrammatically = true
         etMaxPickupKm.setText(formatRate(settings.maxPickupKm))
         etRatePer1Km.setText(if (settings.ratePer1Km > 0.0) formatRate(settings.ratePer1Km) else "")
@@ -232,39 +287,98 @@ class MainActivity : AppCompatActivity() {
         etMaxDelayMs.setText(settings.maxDelayMs.toString())
         switchCounterOfferEnabled.isChecked = settings.counterOfferEnabled
 
-        etRapidTargetPackage.setText(settings.rapidTargetPackage)
-        etRapidTriggerText.setText(settings.rapidTriggerText)
-        etRapidTriggerViewId.setText(settings.rapidTriggerViewId)
-        switchRapidDirectMode.isChecked = settings.rapidDirectCoordinateMode
-        switchRapidOptionalFilters.isChecked = settings.rapidEnableOptionalFilters
-        etRapidTapX.setText(settings.rapidTapX.toString())
-        etRapidTapY.setText(settings.rapidTapY.toString())
-        etRapidGestureDurationMs.setText(settings.rapidGestureDurationMs.toString())
-        etRapidCooldownMs.setText(settings.rapidCooldownMs.toString())
-        etRapidLockoutCooldownMs.setText(settings.rapidLockoutCooldownMs.toString())
+        val movil = settings.movilConfig
+        etMovilTargetPackage.setText(movil.targetPackage)
+        etMovilMaxPickupKm.setText(formatRate(movil.maxPickupKm))
+        switchMovilCash.isChecked = movil.allowCash
+        switchMovilCard.isChecked = movil.allowCard
+        switchMovilNequi.isChecked = movil.allowNequi
+        switchMovilDaviplata.isChecked = movil.allowDaviplata
+        switchMovilPlataformaAzul.isChecked = movil.allowPlataformaAzul
+        switchMovilRequireM39.isChecked = movil.requireM39Porteria
+        val timeBtnId = arrivalTimeButtonId(movil.arrivalMinutes)
+        if (toggleMovilTimeGroup.checkedButtonId != timeBtnId) {
+            toggleMovilTimeGroup.check(timeBtnId)
+        }
 
-        updatingSwitchProgrammatically = true
-        switchBotEnabled.isChecked = settings.botEnabled
-        updatingSwitchProgrammatically = false
+        val pemil = settings.pemilConfig
+        etPemilTargetPackage.setText(pemil.targetPackage)
+        etPemilTriggerText.setText(pemil.triggerText)
+        etPemilBurstCount.setText(pemil.burstTapCount.toString())
+        etPemilBurstIntervalMs.setText(pemil.burstIntervalMs.toString())
+        etPemilGestureDurationMs.setText(pemil.gestureDurationMs.toString())
+        etPemilLockoutMs.setText(pemil.lockoutCooldownMs.toString())
+        switchPemilStopOnScreenChange.isChecked = pemil.stopOnScreenChange
 
-        applyProfileUi(settings.activeProfile)
+        val rapid = settings.rapidConfigFor(settings.activeProfileId)
+        etRapidTargetPackage.setText(rapid.targetPackage)
+        etRapidTriggerText.setText(rapid.triggerText)
+        etRapidTriggerViewId.setText(rapid.triggerViewId)
+        switchRapidDirectMode.isChecked = rapid.directCoordinateMode
+        switchRapidOptionalFilters.isChecked = rapid.enableOptionalFilters
+        etRapidTapX.setText(rapid.tapX.toString())
+        etRapidTapY.setText(rapid.tapY.toString())
+        etRapidGestureDurationMs.setText(rapid.gestureDurationMs.toString())
+        etRapidCooldownMs.setText(rapid.cooldownMs.toString())
+        etRapidLockoutCooldownMs.setText(rapid.lockoutCooldownMs.toString())
     }
 
-    private fun applyProfileUi(profile: BotProfile) {
+    private fun profileIdForButtonId(buttonId: Int): String = when (buttonId) {
+        R.id.btnProfileMovil -> BotConfig.PROFILE_MOVIL
+        R.id.btnProfileTaxsur -> BotConfig.PROFILE_TAXSUR
+        R.id.btnProfileSivo -> BotConfig.PROFILE_SIVO
+        R.id.btnProfilePemil -> BotConfig.PROFILE_PEMIL
+        R.id.btnProfileRapidFire -> BotConfig.PROFILE_RAPID_FIRE
+        else -> BotConfig.PROFILE_INDRIVER
+    }
+
+    private fun buttonIdForProfileId(profileId: String): Int = when (profileId) {
+        BotConfig.PROFILE_MOVIL -> R.id.btnProfileMovil
+        BotConfig.PROFILE_TAXSUR -> R.id.btnProfileTaxsur
+        BotConfig.PROFILE_SIVO -> R.id.btnProfileSivo
+        BotConfig.PROFILE_PEMIL -> R.id.btnProfilePemil
+        BotConfig.PROFILE_RAPID_FIRE -> R.id.btnProfileRapidFire
+        BotConfig.PROFILE_INDRIVER -> R.id.btnProfileInDriver
+        else -> R.id.btnProfileRapidFire
+    }
+
+    private fun arrivalTimeButtonId(minutes: Int): Int = when (minutes) {
+        2 -> R.id.btnMovilTime2
+        3 -> R.id.btnMovilTime3
+        5 -> R.id.btnMovilTime5
+        8 -> R.id.btnMovilTime8
+        else -> R.id.btnMovilTime4
+    }
+
+    private fun selectedArrivalMinutes(): Int = when (toggleMovilTimeGroup.checkedButtonId) {
+        R.id.btnMovilTime2 -> 2
+        R.id.btnMovilTime3 -> 3
+        R.id.btnMovilTime5 -> 5
+        R.id.btnMovilTime8 -> 8
+        else -> 4
+    }
+
+    private fun applyProfileUi(profileId: String) {
+        lastRenderedProfileId = profileId
         updatingProfileProgrammatically = true
-        val targetButtonId = if (profile == BotProfile.RAPID_FIRE) {
-            R.id.btnProfileRapidFire
-        } else {
-            R.id.btnProfileInDriver
-        }
+        val targetButtonId = buttonIdForProfileId(profileId)
         if (toggleProfileGroup.checkedButtonId != targetButtonId) {
             toggleProfileGroup.check(targetButtonId)
         }
         updatingProfileProgrammatically = false
 
-        val isRapid = profile == BotProfile.RAPID_FIRE
-        cardInDriverParams.visibility = if (isRapid) View.GONE else View.VISIBLE
-        cardRapidFireParams.visibility = if (isRapid) View.VISIBLE else View.GONE
+        cardInDriverParams.visibility = if (profileId == BotConfig.PROFILE_INDRIVER) View.VISIBLE else View.GONE
+        cardMovilParams.visibility = if (profileId == BotConfig.PROFILE_MOVIL) View.VISIBLE else View.GONE
+        cardPemilParams.visibility = if (profileId == BotConfig.PROFILE_PEMIL) View.VISIBLE else View.GONE
+        cardRapidFireParams.visibility = if (
+            profileId != BotConfig.PROFILE_INDRIVER &&
+            profileId != BotConfig.PROFILE_MOVIL &&
+            profileId != BotConfig.PROFILE_PEMIL
+        ) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
     }
 
     private fun setupListeners() {
@@ -329,13 +443,11 @@ class MainActivity : AppCompatActivity() {
 
         toggleProfileGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked || updatingProfileProgrammatically) return@addOnButtonCheckedListener
-            val selectedProfile = if (checkedId == R.id.btnProfileRapidFire) {
-                BotProfile.RAPID_FIRE
-            } else {
-                BotProfile.INDRIVER
-            }
-            applyProfileUi(selectedProfile)
-            BotConfig.setActiveProfile(this, selectedProfile)
+            val selectedProfileId = profileIdForButtonId(checkedId)
+            BotConfig.setActiveProfileId(this, selectedProfileId, syncOverlay = true)
+            val refreshed = BotConfig.getSettings(this)
+            applyProfileUi(selectedProfileId)
+            loadProfileSpecificFields(refreshed)
         }
 
         etRatePer1Km.doAfterTextChanged { editable ->
@@ -355,6 +467,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnSaveConfig.setOnClickListener {
+            saveFormConfiguration()
+        }
+
+        btnSaveMovilConfig.setOnClickListener {
+            saveFormConfiguration()
+        }
+
+        btnSavePemilConfig.setOnClickListener {
             saveFormConfiguration()
         }
 
@@ -403,24 +523,24 @@ class MainActivity : AppCompatActivity() {
                             switchBotEnabled.isChecked = settings.botEnabled
                             updatingSwitchProgrammatically = false
                         }
-                        val expectedProfileBtn = if (settings.activeProfile == BotProfile.RAPID_FIRE) {
-                            R.id.btnProfileRapidFire
+                        if (lastRenderedProfileId != settings.activeProfileId ||
+                            toggleProfileGroup.checkedButtonId != buttonIdForProfileId(settings.activeProfileId)
+                        ) {
+                            applyProfileUi(settings.activeProfileId)
+                            loadProfileSpecificFields(settings)
                         } else {
-                            R.id.btnProfileInDriver
-                        }
-                        if (toggleProfileGroup.checkedButtonId != expectedProfileBtn) {
-                            applyProfileUi(settings.activeProfile)
-                        }
-                        if (switchRapidDirectMode.isChecked != settings.rapidDirectCoordinateMode) {
-                            switchRapidDirectMode.isChecked = settings.rapidDirectCoordinateMode
-                        }
-                        val xText = settings.rapidTapX.toString()
-                        if (!etRapidTapX.hasFocus() && etRapidTapX.text?.toString() != xText) {
-                            etRapidTapX.setText(xText)
-                        }
-                        val yText = settings.rapidTapY.toString()
-                        if (!etRapidTapY.hasFocus() && etRapidTapY.text?.toString() != yText) {
-                            etRapidTapY.setText(yText)
+                            val activeRapid = settings.rapidConfigFor(settings.activeProfileId)
+                            if (switchRapidDirectMode.isChecked != activeRapid.directCoordinateMode) {
+                                switchRapidDirectMode.isChecked = activeRapid.directCoordinateMode
+                            }
+                            val xText = activeRapid.tapX.toString()
+                            if (!etRapidTapX.hasFocus() && etRapidTapX.text?.toString() != xText) {
+                                etRapidTapX.setText(xText)
+                            }
+                            val yText = activeRapid.tapY.toString()
+                            if (!etRapidTapY.hasFocus() && etRapidTapY.text?.toString() != yText) {
+                                etRapidTapY.setText(yText)
+                            }
                         }
                         val rateText = if (settings.ratePer1Km > 0.0) formatRate(settings.ratePer1Km) else ""
                         if (!etRatePer1Km.hasFocus() && etRatePer1Km.text?.toString() != rateText) {
@@ -477,13 +597,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveFormConfiguration() {
         val current = BotConfig.getSettings(this)
-        val activeProfile = if (toggleProfileGroup.checkedButtonId == R.id.btnProfileRapidFire) {
-            BotProfile.RAPID_FIRE
+        val buttonProfileId = profileIdForButtonId(toggleProfileGroup.checkedButtonId)
+        val activeProfileId = if (current.activeProfileId.startsWith("custom_") &&
+            buttonProfileId == BotConfig.PROFILE_RAPID_FIRE
+        ) {
+            current.activeProfileId
         } else {
-            BotProfile.INDRIVER
+            buttonProfileId
         }
 
-        if (activeProfile == BotProfile.INDRIVER) {
+        if (activeProfileId == BotConfig.PROFILE_INDRIVER) {
             val maxPickupKm = OfferParser.parseLocalizedNumber(etMaxPickupKm.text?.toString()?.trim().orEmpty())
             val ratePer1Km = OfferParser.parsePositiveRateInput(etRatePer1Km.text?.toString())
             val rawFloor = etServiceFloorFare.text?.toString()?.trim().orEmpty()
@@ -529,6 +652,7 @@ class MainActivity : AppCompatActivity() {
 
             val updated = current.copy(
                 activeProfile = BotProfile.INDRIVER,
+                activeProfileId = BotConfig.PROFILE_INDRIVER,
                 maxPickupKm = maxPickupKm,
                 ratePer1Km = ratePer1Km,
                 serviceFloorFare = serviceFloorFare,
@@ -552,7 +676,77 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // Guardar únicamente el perfil Disparo Rápido sin alterar los parámetros de inDriver
+        if (activeProfileId == BotConfig.PROFILE_MOVIL) {
+            val maxPickup = OfferParser.parseLocalizedNumber(etMovilMaxPickupKm.text?.toString()?.trim().orEmpty())
+            if (maxPickup == null || !maxPickup.isFinite() || maxPickup < 0.0) {
+                Toast.makeText(this, "Ingresa una recogida máxima válida (>= 0 km) para Móvil.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val movilCfg = current.movilConfig.copy(
+                targetPackage = etMovilTargetPackage.text?.toString()?.trim().orEmpty(),
+                maxPickupKm = maxPickup,
+                allowCash = switchMovilCash.isChecked,
+                allowCard = switchMovilCard.isChecked,
+                allowNequi = switchMovilNequi.isChecked,
+                allowDaviplata = switchMovilDaviplata.isChecked,
+                allowPlataformaAzul = switchMovilPlataformaAzul.isChecked,
+                requireM39Porteria = switchMovilRequireM39.isChecked,
+                arrivalMinutes = selectedArrivalMinutes(),
+            )
+            val updated = current.copy(
+                activeProfile = BotProfile.RAPID_FIRE,
+                activeProfileId = BotConfig.PROFILE_MOVIL,
+                botEnabled = switchBotEnabled.isChecked,
+                movilConfig = movilCfg,
+            )
+            BotConfig.saveSettings(this, updated)
+            notifySaveOutcome(updated.botEnabled)
+            return
+        }
+
+        if (activeProfileId == BotConfig.PROFILE_PEMIL) {
+            val targetPackage = etPemilTargetPackage.text?.toString()?.trim().orEmpty()
+            val triggerText = etPemilTriggerText.text?.toString()?.trim()
+                ?.ifEmpty { PemilModuleConfig.DEFAULT_TRIGGER_TEXT }
+                ?: PemilModuleConfig.DEFAULT_TRIGGER_TEXT
+            val burstCount = etPemilBurstCount.text?.toString()?.trim()?.toIntOrNull()
+            val burstInterval = etPemilBurstIntervalMs.text?.toString()?.trim()?.toLongOrNull()
+            val gestureDur = etPemilGestureDurationMs.text?.toString()?.trim()?.toLongOrNull()
+            val lockoutMs = etPemilLockoutMs.text?.toString()?.trim()?.toLongOrNull()
+            if (burstCount == null || burstInterval == null || gestureDur == null || lockoutMs == null ||
+                burstCount !in PemilModuleConfig.MIN_BURST_TAP_COUNT..PemilModuleConfig.MAX_BURST_TAP_COUNT ||
+                burstInterval !in PemilModuleConfig.MIN_BURST_INTERVAL_MS..PemilModuleConfig.MAX_BURST_INTERVAL_MS ||
+                gestureDur !in BotConfig.MIN_RAPID_GESTURE_DURATION_MS..BotConfig.MAX_RAPID_GESTURE_DURATION_MS ||
+                lockoutMs < BotConfig.MIN_RAPID_LOCKOUT_MS
+            ) {
+                Toast.makeText(
+                    this,
+                    "Pemil: ráfaga ${PemilModuleConfig.MIN_BURST_TAP_COUNT}-${PemilModuleConfig.MAX_BURST_TAP_COUNT}, intervalo ${PemilModuleConfig.MIN_BURST_INTERVAL_MS}-${PemilModuleConfig.MAX_BURST_INTERVAL_MS} ms, toque ${BotConfig.MIN_RAPID_GESTURE_DURATION_MS}-${BotConfig.MAX_RAPID_GESTURE_DURATION_MS} ms y bloqueo >= ${BotConfig.MIN_RAPID_LOCKOUT_MS} ms.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            val pemilCfg = current.pemilConfig.copy(
+                targetPackage = targetPackage,
+                triggerText = triggerText,
+                burstTapCount = burstCount,
+                burstIntervalMs = burstInterval,
+                gestureDurationMs = gestureDur,
+                lockoutCooldownMs = lockoutMs,
+                stopOnScreenChange = switchPemilStopOnScreenChange.isChecked,
+            )
+            val updated = current.copy(
+                activeProfile = BotProfile.RAPID_FIRE,
+                activeProfileId = BotConfig.PROFILE_PEMIL,
+                botEnabled = switchBotEnabled.isChecked,
+                pemilConfig = pemilCfg,
+            )
+            BotConfig.saveSettings(this, updated)
+            notifySaveOutcome(updated.botEnabled)
+            return
+        }
+
+        // Guardar únicamente el perfil rápido activo (Taxsur, Sivo, Disparo Rápido o personalizado) sin alterar los demás
         val targetPackage = etRapidTargetPackage.text?.toString()?.trim().orEmpty()
         val triggerText = etRapidTriggerText.text?.toString()?.trim().orEmpty()
         val triggerViewId = etRapidTriggerViewId.text?.toString()?.trim().orEmpty()
@@ -564,7 +758,7 @@ class MainActivity : AppCompatActivity() {
         val cooldownMs = etRapidCooldownMs.text?.toString()?.trim()?.toLongOrNull()
         val lockoutCooldownMs = etRapidLockoutCooldownMs.text?.toString()?.trim()?.toLongOrNull()
 
-        if (targetPackage.isEmpty()) {
+        if (activeProfileId == BotConfig.PROFILE_RAPID_FIRE && targetPackage.isEmpty()) {
             Toast.makeText(this, "Ingresa el package name de la app objetivo.", Toast.LENGTH_SHORT).show()
             return
         }
@@ -583,22 +777,28 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val updated = current.copy(
-            activeProfile = BotProfile.RAPID_FIRE,
-            botEnabled = switchBotEnabled.isChecked,
-            rapidTargetPackage = targetPackage,
-            rapidTriggerText = triggerText,
-            rapidTriggerViewId = triggerViewId,
-            rapidDirectCoordinateMode = directMode,
-            rapidTapX = tapX,
-            rapidTapY = tapY,
-            rapidGestureDurationMs = durationMs,
-            rapidCooldownMs = cooldownMs,
-            rapidLockoutCooldownMs = lockoutCooldownMs,
-            rapidEnableOptionalFilters = enableOptionalFilters,
+        val rapidCfg = RapidProfileConfig(
+            targetPackage = targetPackage,
+            triggerText = triggerText,
+            triggerViewId = triggerViewId,
+            directCoordinateMode = directMode,
+            tapX = tapX,
+            tapY = tapY,
+            gestureDurationMs = durationMs,
+            cooldownMs = cooldownMs,
+            lockoutCooldownMs = lockoutCooldownMs,
+            enableOptionalFilters = enableOptionalFilters,
         )
-        BotConfig.saveSettings(this, updated)
-        notifySaveOutcome(updated.botEnabled)
+        BotConfig.saveSettings(
+            this,
+            current.copy(
+                activeProfile = BotProfile.RAPID_FIRE,
+                activeProfileId = activeProfileId,
+                botEnabled = switchBotEnabled.isChecked,
+            )
+        )
+        BotConfig.saveRapidProfileConfig(this, activeProfileId, rapidCfg)
+        notifySaveOutcome(switchBotEnabled.isChecked)
     }
 
     private fun notifySaveOutcome(botEnabled: Boolean) {

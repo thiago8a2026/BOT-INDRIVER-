@@ -323,6 +323,26 @@ class OfferParserTest {
             "Rec:0.3km | A->B:1.7km | Rate:2200 | Cnt:0 | SKIP_PRICE",
             OfferParser.formatDebugSummary(shortOffer, shortEval)
         )
+
+        // Multiplicador en 1.0 no altera A->B * valor por km, y piso $8.000 aplica después del multiplicador
+        val unitMultiplierSettings = multiplierSettings.copy(
+            intermediateStopMultiplier = 1.0,
+            serviceFloorFare = 8000.0,
+        )
+        val unitMultEval = OfferParser.evaluate(stopOffer, unitMultiplierSettings)
+        assertEquals(9900.0, unitMultEval.requiredFare, 0.01)
+        assertEquals(OfferAction.ACCEPT, unitMultEval.action)
+
+        val shortStopOffer = OfferParser.extractAndNormalize(
+            listOf("400 m", "2.0 km", "1 parada intermedia", "$6.000")
+        )!!
+        val postMultFloorEval = OfferParser.evaluate(
+            shortStopOffer,
+            multiplierSettings.copy(ratePer1Km = 2500.0, serviceFloorFare = 8000.0)
+        )
+        // 2.0 * 2500 * 1.25 = 6250 < piso 8000 -> piso 8000 aplica DESPUÉS del multiplicador
+        assertEquals(8000.0, postMultFloorEval.requiredFare, 0.01)
+        assertEquals(8000, postMultFloorEval.counterOfferAmount)
     }
 
     @Test

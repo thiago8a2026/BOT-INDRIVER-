@@ -274,11 +274,73 @@ object OverlayPointerConfig {
         return if (initialized) _bundleFlow.value else init(context)
     }
 
-    fun selectProfile(context: Context, profileId: String) {
+    fun selectProfile(
+        context: Context,
+        profileId: String,
+        syncBotConfig: Boolean = true,
+    ) {
         val current = getBundle(context)
         if (current.profiles.none { it.id == profileId }) return
-        if (current.activeProfileId == profileId) return
-        saveBundle(context, current.copy(activeProfileId = profileId))
+        if (current.activeProfileId != profileId) {
+            saveBundle(context, current.copy(activeProfileId = profileId))
+        }
+        if (syncBotConfig) {
+            BotConfig.setActiveProfileId(context, profileId, syncOverlay = false)
+        }
+    }
+
+    fun defaultPointerCenter(
+        kind: OverlayPointerKind,
+        profileId: String,
+        screenWidth: Int,
+        screenHeight: Int,
+    ): Pair<Int, Int> {
+        return when (kind) {
+            OverlayPointerKind.HORIZONTAL -> (screenWidth * 0.86f).toInt() to (screenHeight * 0.84f).toInt()
+            OverlayPointerKind.VERTICAL -> (screenWidth * 0.78f).toInt() to (screenHeight * 0.54f).toInt()
+            OverlayPointerKind.TAP -> when (profileId) {
+                BotConfig.PROFILE_INDRIVER -> (screenWidth * 0.86f).toInt() to (screenHeight * 0.84f).toInt()
+                BotConfig.PROFILE_PEMIL -> (screenWidth * 0.50f).toInt() to (screenHeight * 0.56f).toInt()
+                else -> (screenWidth * 0.50f).toInt() to (screenHeight * 0.77f).toInt()
+            }
+        }
+    }
+
+    fun defaultPointerFrameSize(
+        kind: OverlayPointerKind,
+        profileId: String,
+        density: Float,
+        screenWidth: Int,
+        screenHeight: Int,
+    ): Pair<Int, Int> {
+        return when (kind) {
+            OverlayPointerKind.HORIZONTAL -> (84f * density).toInt().coerceAtLeast(48) to (52f * density).toInt().coerceAtLeast(48)
+            OverlayPointerKind.VERTICAL -> (54f * density).toInt().coerceAtLeast(48) to (84f * density).toInt().coerceAtLeast(48)
+            OverlayPointerKind.TAP -> if (profileId == BotConfig.PROFILE_PEMIL) {
+                (screenWidth * 0.74f).toInt().coerceAtLeast(180) to (screenHeight * 0.32f).toInt().coerceAtLeast(180)
+            } else {
+                (88f * density).toInt().coerceAtLeast(48) to (64f * density).toInt().coerceAtLeast(48)
+            }
+        }
+    }
+
+    fun resolveProfilePointerBounds(
+        profile: OverlayProfilePointers,
+        kind: OverlayPointerKind,
+        density: Float,
+        screenWidth: Int,
+        screenHeight: Int,
+    ): OverlayPointerBounds {
+        val (defW, defH) = defaultPointerFrameSize(kind, profile.id, density, screenWidth, screenHeight)
+        val (defX, defY) = defaultPointerCenter(kind, profile.id, screenWidth, screenHeight)
+        return profile.pointerFor(kind).resolvedBounds(
+            defaultWidth = defW,
+            defaultHeight = defH,
+            defaultCenterX = defX,
+            defaultCenterY = defY,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
+        )
     }
 
     fun toggleLocked(context: Context): Boolean {

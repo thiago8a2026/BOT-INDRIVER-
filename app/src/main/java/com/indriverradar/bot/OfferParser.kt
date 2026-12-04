@@ -280,8 +280,22 @@ object OfferParser {
 
         val tripKm = offer.tripKm
         val tripMeters = (tripKm * 1000.0).roundToInt()
-        val baseRequired = tripKm * settings.ratePer1Km
-        val stopMultiplier = if (offer.hasIntermediateStop &&
+        val minRequired = calculateRequiredFare(
+            tripKm = tripKm,
+            hasIntermediateStop = offer.hasIntermediateStop,
+            settings = settings,
+        )
+        val ratePerKm = if (tripKm > 0.0) offer.fare / tripKm else 0.0
+        return ProfitabilityMetrics(
+            totalMeters = tripMeters,
+            totalKm = tripKm,
+            minRequired = minRequired,
+            ratePerKm = ratePerKm,
+        )
+    }
+
+    fun effectiveStopMultiplier(hasIntermediateStop: Boolean, settings: BotSettings): Double {
+        return if (hasIntermediateStop &&
             !settings.rejectIntermediateStops &&
             settings.intermediateStopMultiplier.isFinite() &&
             settings.intermediateStopMultiplier > 1.0
@@ -290,19 +304,20 @@ object OfferParser {
         } else {
             1.0
         }
-        val adjustedRequired = baseRequired * stopMultiplier
-        val minRequired = if (settings.serviceFloorFare.isFinite() && settings.serviceFloorFare > 0.0) {
+    }
+
+    fun calculateRequiredFare(
+        tripKm: Double,
+        hasIntermediateStop: Boolean,
+        settings: BotSettings,
+    ): Double {
+        val baseRequired = tripKm * settings.ratePer1Km
+        val adjustedRequired = baseRequired * effectiveStopMultiplier(hasIntermediateStop, settings)
+        return if (settings.serviceFloorFare.isFinite() && settings.serviceFloorFare > 0.0) {
             max(settings.serviceFloorFare, adjustedRequired)
         } else {
             adjustedRequired
         }
-        val ratePerKm = if (tripKm > 0.0) offer.fare / tripKm else 0.0
-        return ProfitabilityMetrics(
-            totalMeters = tripMeters,
-            totalKm = tripKm,
-            minRequired = minRequired,
-            ratePerKm = ratePerKm,
-        )
     }
 
     /**

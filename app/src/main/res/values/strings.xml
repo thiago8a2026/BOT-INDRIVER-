@@ -53,7 +53,34 @@
 
     <string name="section_profile_title">Perfil de Automatización</string>
     <string name="profile_indriver">inDriver</string>
+    <string name="profile_movil">Móvil</string>
+    <string name="profile_taxsur">Taxsur</string>
+    <string name="profile_sivo">Sivo</string>
+    <string name="profile_pemil">Pemil</string>
     <string name="profile_rapid_fire">Disparo Rápido</string>
+
+    <string name="section_movil_title">Parámetros Módulo Móvil (Pregrabado)</string>
+    <string name="movil_modalities_label">Modalidades de pago permitidas</string>
+    <string name="switch_movil_cash">Efectivo</string>
+    <string name="switch_movil_card">Tarjeta de crédito</string>
+    <string name="switch_movil_nequi">Nequi</string>
+    <string name="switch_movil_daviplata">Daviplata</string>
+    <string name="switch_movil_plataforma_azul">Plataforma / Azul</string>
+    <string name="switch_movil_m39">Filtrar solo con M39 / portería ($1.000)</string>
+    <string name="hint_movil_max_pickup">Recogida máxima Móvil (km)</string>
+    <string name="hint_movil_target_package">Package app Móvil (opcional)</string>
+    <string name="movil_arrival_time_label">Tiempo de llegada automático tras aceptar (min)</string>
+
+    <string name="section_pemil_title">Módulo Pemil (DRIVER TU TAXI BGA)</string>
+    <string name="pemil_rules_note">Se activa en el aviso superior o caja grande. Usa el rectángulo grande TAP del overlay, ignora 3 km, 5 km, 7 km y Mensaje, y frena al tomar el servicio.</string>
+    <string name="hint_pemil_package">Package app Pemil (opcional)</string>
+    <string name="hint_pemil_trigger_text">Texto aviso / caja (ej. DRIVER TU TAXI BGA,SERVICIO DISPONIBLE)</string>
+    <string name="hint_pemil_burst_count">Ráfaga toques (1-3)</string>
+    <string name="hint_pemil_burst_interval">Intervalo ráfaga (ms)</string>
+    <string name="hint_pemil_gesture_duration">Duración toque (5-10 ms)</string>
+    <string name="hint_pemil_lockout">Bloqueo tras NO DISPONIBLE (ms)</string>
+    <string name="switch_pemil_stop_on_change">Frenar ráfaga al cambiar de pantalla tras tomar</string>
+
     <string name="section_rapid_title">Parámetros de Disparo Rápido / Aviso Superior</string>
     <string name="hint_rapid_package">Package name app objetivo (ej. P1000 / Driver Tu Taxi BGA)</string>
     <string name="hint_rapid_trigger_text">Texto del aviso o botón (ej. SERVICIO DISPONIBLE, Aceptar)</string>

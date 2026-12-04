@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
@@ -122,6 +123,9 @@ class InDriverAccessibilityService : AccessibilityService() {
     private var pendingCounterMinRequired: Double = 0.0
 
     @Volatile
+    private var pendingCounterHasIntermediateStop: Boolean = false
+
+    @Volatile
     private var pendingCounterOriginalOffer: Int = 0
 
     @Volatile
@@ -190,11 +194,46 @@ class InDriverAccessibilityService : AccessibilityService() {
     @Volatile
     private var unavailableLockUntilMs: Long = 0L
 
+    @Volatile
+    private var lastActiveProfileIdObserved: String? = null
+
+    // Estado temporal aislado para perfil Móvil
+    @Volatile
+    private var movilAwaitingTimeUntilMs: Long = 0L
+
+    @Volatile
+    private var movilLastHandledSignature: String? = null
+
+    @Volatile
+    private var movilLastShotMs: Long = 0L
+
+    // Estado temporal aislado para perfil Pemil (DRIVER TU TAXI BGA)
+    private var pemilBurstJob: Job? = null
+
+    @Volatile
+    private var pemilBurstInFlight: Boolean = false
+
+    @Volatile
+    private var pemilHighPriorityArmedUntilMs: Long = 0L
+
+    @Volatile
+    private var pemilPostCaptureHoldUntilMs: Long = 0L
+
+    @Volatile
+    private var pemilLastSignature: String? = null
+
+    @Volatile
+    private var pemilLastShotMs: Long = 0L
+
+    @Volatile
+    private var pemilLockoutUntilMs: Long = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         serviceActive = true
         activeInstance = WeakReference(this)
         BotConfig.init(this)
+        OverlayPointerConfig.init(this)
         LicenseSessionGuard.ensureStarted(this)
         LicenseSessionGuard.revalidateAsync(this)
         Log.i(TAG, "InDriverAccessibilityService conectado")
@@ -203,7 +242,7 @@ class InDriverAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         serviceActive = false
         activeInstance = null
-        pendingClickJob?.cancel()
+        resetActiveModuleRuntimeState()
         return super.onUnbind(intent)
     }
 
@@ -212,16 +251,22 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         LicenseSessionGuard.ensureStarted(this)
         if (!LicenseSessionGuard.isOperationAuthorized()) {
-            pendingClickJob?.cancel()
+            resetActiveModuleRuntimeState()
             BotConfig.setBotEnabled(this, false)
             return
         }
 
         val settings = BotConfig.getSettings(this)
+        val activeId = settings.activeProfileId
+        if (lastActiveProfileIdObserved != null && lastActiveProfileIdObserved != activeId) {
+            resetActiveModuleRuntimeState()
+        }
+        lastActiveProfileIdObserved = activeId
+
         if (!settings.botEnabled) return
 
-        when (settings.activeProfile) {
-            BotProfile.INDRIVER -> {
+        when (activeId) {
+            BotConfig.PROFILE_INDRIVER -> {
                 val type = event.eventType
                 if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                     type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
@@ -230,8 +275,53 @@ class InDriverAccessibilityService : AccessibilityService() {
                     handleInDriverEvent(event, settings)
                 }
             }
-            BotProfile.RAPID_FIRE -> handleRapidFireEvent(event, settings)
+            BotConfig.PROFILE_MOVIL -> handleMovilEvent(event, settings)
+            BotConfig.PROFILE_PEMIL -> handlePemilEvent(event, settings)
+            else -> handleRapidFireEvent(event, settings.effectiveRapidSettings(activeId))
         }
+    }
+
+    private fun resetActiveModuleRuntimeState() {
+        pendingClickJob?.cancel()
+        pendingClickJob = null
+        inDriverStabilizeJob?.cancel()
+        inDriverStabilizeJob = null
+        pemilBurstJob?.cancel()
+        pemilBurstJob = null
+        clearPendingCounterOffer(cancelJob = true)
+
+        armedInDriverDetailUntilMs = 0L
+        armedInDriverOffer = null
+        inDriverStabilizeUntilMs = 0L
+        inDriverUnavailableLockUntilMs = 0L
+        openedCardKey = null
+        openedCardAliasKey = null
+        openedCardAtMs = 0L
+        lastStep1ScreenHash = 0
+        lastScreenHash = 0
+        lastAuditScreenHash = 0
+        lastSeenToastScreenHash = 0
+        awaitingPostCounterCloseCheck = false
+
+        rapidDispatchInFlight = false
+        rapidDispatchStartedAtMs = 0L
+        highPriorityArmedUntilMs = 0L
+        postCaptureHoldUntilMs = 0L
+        unavailableLockUntilMs = 0L
+        lastRapidSignature = null
+        lastAlertFingerprint = null
+
+        movilAwaitingTimeUntilMs = 0L
+        movilLastHandledSignature = null
+        movilLastShotMs = 0L
+
+        pemilBurstInFlight = false
+        pemilHighPriorityArmedUntilMs = 0L
+        pemilPostCaptureHoldUntilMs = 0L
+        pemilLastSignature = null
+        pemilLastShotMs = 0L
+        pemilLockoutUntilMs = 0L
+        FloatingBubbleService.setAutomationPassThrough(false)
     }
 
     private fun handleInDriverEvent(event: AccessibilityEvent, settings: BotSettings) {
@@ -984,6 +1074,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                 pendingCounterTripKm = verifiedOffer.tripKm
                 pendingCounterRatePerKm = settings.ratePer1Km
                 pendingCounterMinRequired = minRequired
+                pendingCounterHasIntermediateStop = verifiedOffer.hasIntermediateStop
                 pendingCounterOriginalOffer = verifiedOffer.fare.roundToInt()
                 pendingCounterMaxQuickChipAmount = maxOf(
                     pendingCounterMaxQuickChipAmount,
@@ -1170,8 +1261,16 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         val floorFare = settings.serviceFloorFare.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val fallbackKm = settings.inDriverFallbackTripKm.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-        val fallbackByKm = fallbackKm * settings.ratePer1Km
-        val configuredFallbackMin = maxOf(floorFare, fallbackByKm)
+        val hasStop = candidateOffer?.hasIntermediateStop == true
+        val configuredFallbackMin = if (fallbackKm > 0.0) {
+            OfferParser.calculateRequiredFare(
+                tripKm = fallbackKm,
+                hasIntermediateStop = hasStop,
+                settings = settings
+            )
+        } else {
+            floorFare
+        }
         val maxQuickChip = extractMaxQuickChipAmount(scanMeta)
 
         val targetAmount = when {
@@ -1197,6 +1296,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         pendingCounterTripKm = 0.0
         pendingCounterRatePerKm = settings.ratePer1Km
         pendingCounterMinRequired = maxOf(configuredFallbackMin, targetAmount.toDouble())
+        pendingCounterHasIntermediateStop = hasStop
         pendingCounterOriginalOffer = fare.roundToInt()
         pendingCounterMaxQuickChipAmount = maxOf(pendingCounterMaxQuickChipAmount, maxQuickChip)
         pendingCounterLastValidAmount = 0
@@ -1229,6 +1329,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         pendingCounterTripKm = 0.0
         pendingCounterRatePerKm = 0.0
         pendingCounterMinRequired = 0.0
+        pendingCounterHasIntermediateStop = false
         pendingCounterOriginalOffer = 0
         pendingCounterMaxQuickChipAmount = 0
         pendingCounterLastValidAmount = 0
@@ -1604,10 +1705,17 @@ class InDriverAccessibilityService : AccessibilityService() {
         pendingCounterRatePerKm = liveSettings.ratePer1Km
         val liveOffer = OfferParser.extractAndNormalize(texts)
         if (liveOffer != null && !liveOffer.isPickupOnlyPreview && liveOffer.tripKm > 0.0) {
-            val eval = OfferParser.evaluate(liveOffer, liveSettings)
-            pendingCounterPickupKm = liveOffer.pickupKm
-            pendingCounterTripKm = liveOffer.tripKm
-            pendingCounterOriginalOffer = liveOffer.fare.roundToInt()
+            val effectiveHasStop = pendingCounterHasIntermediateStop || liveOffer.hasIntermediateStop
+            pendingCounterHasIntermediateStop = effectiveHasStop
+            val normalizedLiveOffer = if (effectiveHasStop && !liveOffer.hasIntermediateStop) {
+                liveOffer.copy(hasIntermediateStop = true)
+            } else {
+                liveOffer
+            }
+            val eval = OfferParser.evaluate(normalizedLiveOffer, liveSettings)
+            pendingCounterPickupKm = normalizedLiveOffer.pickupKm
+            pendingCounterTripKm = normalizedLiveOffer.tripKm
+            pendingCounterOriginalOffer = normalizedLiveOffer.fare.roundToInt()
 
             if (eval.action == OfferAction.REJECT) {
                 closeDetailCardFromSequence(OfferParser.formatDebugSummary(eval.offer, eval), tapDurationMs)
@@ -1632,12 +1740,11 @@ class InDriverAccessibilityService : AccessibilityService() {
                 pendingCounterOfferAmount = recalculated
             }
         } else if (pendingCounterTripKm > 0.0) {
-            val baseRequired = pendingCounterTripKm * liveSettings.ratePer1Km
-            val minReq = if (liveSettings.serviceFloorFare.isFinite() && liveSettings.serviceFloorFare > 0.0) {
-                maxOf(liveSettings.serviceFloorFare, baseRequired)
-            } else {
-                baseRequired
-            }
+            val minReq = OfferParser.calculateRequiredFare(
+                tripKm = pendingCounterTripKm,
+                hasIntermediateStop = pendingCounterHasIntermediateStop,
+                settings = liveSettings
+            )
             pendingCounterMinRequired = minReq
             val recalculated = OfferParser.roundUpToHundred(minReq)
             if (recalculated > 0) {
@@ -2236,6 +2343,9 @@ class InDriverAccessibilityService : AccessibilityService() {
             if (stepped in floorAllowed until targetAmount) {
                 ordered.add(stepped)
             }
+        }
+        if (floorAllowed in (originalOffer + 1) until targetAmount) {
+            ordered.add(floorAllowed)
         }
         return ordered.toList()
     }
@@ -3383,6 +3493,377 @@ class InDriverAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun handleMovilEvent(event: AccessibilityEvent, settings: BotSettings) {
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            return
+        }
+        val root = rootInActiveWindow ?: return
+        val rootPkg = root.packageName?.toString().orEmpty()
+        if (rootPkg == packageName || rootPkg in TARGET_PACKAGES || rootPkg == SYSTEM_UI_PACKAGE) return
+
+        val cfg = settings.movilConfig
+        if (cfg.targetPackage.isNotEmpty() && rootPkg != cfg.targetPackage && event.packageName?.toString() != cfg.targetPackage) {
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if ((now - movilLastShotMs) < 120L) return
+
+        val texts = ArrayList<String>(48)
+        var acceptNode: AccessibilityNodeInfo? = null
+        var timeOptionNode: AccessibilityNodeInfo? = null
+        val queue = ArrayDeque<AccessibilityNodeInfo>(32)
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 180) {
+            val node = queue.removeFirst()
+            visited++
+            val t = node.text?.toString()?.trim()
+            val d = node.contentDescription?.toString()?.trim()
+            if (!t.isNullOrEmpty()) texts.add(t)
+            if (!d.isNullOrEmpty() && d != t) texts.add(d)
+
+            if (timeOptionNode == null &&
+                node.isEnabled &&
+                MovilEngine.isArrivalTimeOptionMatch(t, d, cfg.arrivalMinutes)
+            ) {
+                timeOptionNode = node
+            }
+            if (acceptNode == null &&
+                node.isEnabled &&
+                MovilEngine.isAcceptButtonText(t, d)
+            ) {
+                acceptNode = node
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.addLast(it) }
+            }
+        }
+        if (texts.isEmpty()) return
+        val screenSig = "${rootPkg}_${texts.hashCode()}"
+
+        // 1) Selección automática de tiempo (2, 3, 4, 5, 8; por defecto 4) tras aceptar
+        if (timeOptionNode != null &&
+            (now < movilAwaitingTimeUntilMs || MovilEngine.hasTimeSelectionScreenContext(texts))
+        ) {
+            if (screenSig == movilLastHandledSignature) return
+            movilLastShotMs = now
+            movilLastHandledSignature = screenSig
+            movilAwaitingTimeUntilMs = 0L
+            if (clickNodeOrBounds(timeOptionNode, cfg.gestureDurationMs)) {
+                val msg = "Móvil • Tiempo ${cfg.arrivalMinutes} min seleccionado"
+                Log.i(TAG, msg)
+                showQuickManualToast("Móvil: ${cfg.arrivalMinutes} min")
+                reportAsync { BotConfig.updateLastOfferSummary(msg) }
+            }
+            return
+        }
+
+        // 2) Evaluar servicio por modalidad, filtro M39/portería opcional y recogida máxima
+        if (acceptNode == null) return
+        if (screenSig == movilLastHandledSignature) return
+
+        val eval = MovilEngine.evaluateService(texts, cfg)
+        if (!eval.shouldAccept) {
+            movilLastHandledSignature = screenSig
+            Log.i(TAG, "Móvil ${eval.reason}")
+            reportAsync { BotConfig.updateLastOfferSummary("Móvil • ${eval.reason}") }
+            return
+        }
+
+        movilLastShotMs = now
+        movilLastHandledSignature = screenSig
+        if (clickNodeOrBounds(acceptNode, cfg.gestureDurationMs)) {
+            movilAwaitingTimeUntilMs = now + 5000L
+            val modSummary = eval.detectedModalities.joinToString(",") { it.label }.ifEmpty { "General" }
+            val m39Tag = if (eval.hasM39Porteria) " • M39" else ""
+            reportAsync {
+                val count = BotConfig.incrementAcceptedCount()
+                BotConfig.updateLastOfferSummary("Móvil ACEPTADO ($modSummary$m39Tag) • Total: $count")
+            }
+        }
+    }
+
+    private fun handlePemilEvent(event: AccessibilityEvent, settings: BotSettings) {
+        val type = event.eventType
+        val now = System.currentTimeMillis()
+        val cfg = settings.pemilConfig
+        val keywords = RapidFireEngine.parseTriggerKeywords(cfg.triggerText)
+
+        // 1) Aviso superior / notificación de DRIVER TU TAXI BGA / SERVICIO DISPONIBLE
+        if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+            val notifTexts = extractNotificationTexts(event)
+            if (notifTexts.isEmpty()) return
+            if (RapidFireEngine.containsUnavailableState(notifTexts)) {
+                pemilBurstJob?.cancel()
+                pemilBurstInFlight = false
+                pemilLockoutUntilMs = now + cfg.lockoutCooldownMs
+                pemilHighPriorityArmedUntilMs = 0L
+                reportAsync { BotConfig.updateLastOfferSummary("Pemil NO DISPONIBLE • Bloqueo") }
+                return
+            }
+            val eventPkg = event.packageName?.toString()
+            if (RapidFireEngine.isTopServiceAlert(notifTexts, eventPkg, cfg.targetPackage, keywords)) {
+                pemilPostCaptureHoldUntilMs = 0L
+                pemilLastSignature = null
+                pemilHighPriorityArmedUntilMs = now + HIGH_PRIORITY_WINDOW_MS
+                reportAsync { BotConfig.updateLastOfferSummary("Pemil ARMADO • Aviso DRIVER TU TAXI BGA") }
+            }
+            return
+        }
+
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            return
+        }
+        if (now < pemilLockoutUntilMs) {
+            pemilBurstJob?.cancel()
+            pemilBurstInFlight = false
+            return
+        }
+
+        val root = rootInActiveWindow ?: return
+        val eventPkg = event.packageName?.toString()
+        val rootPkg = root.packageName?.toString().orEmpty()
+        if (rootPkg == packageName || rootPkg in TARGET_PACKAGES) return
+
+        // Recolectar textos, zonas aisladas (3 km, 5 km, 7 km, Mensaje) y nodo útil
+        val texts = ArrayList<String>(48)
+        val excludedBounds = ArrayList<OverlayPointerBounds>(16)
+        var headBannerNode: AccessibilityNodeInfo? = null
+        val queue = ArrayDeque<AccessibilityNodeInfo>(32)
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 160) {
+            val node = queue.removeFirst()
+            visited++
+            val t = node.text?.toString()?.trim()
+            val d = node.contentDescription?.toString()?.trim()
+            val vid = node.viewIdResourceName?.trim()
+            if (!t.isNullOrEmpty()) texts.add(t)
+            if (!d.isNullOrEmpty() && d != t) texts.add(d)
+
+            if (PemilEngine.isExcludedPemilControl(t, d, vid)) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (!r.isEmpty) {
+                    excludedBounds.add(OverlayPointerBounds(r.left, r.top, r.right, r.bottom))
+                }
+                val parent = node.parent
+                if (parent != null && parent.isClickable) {
+                    val pr = Rect()
+                    parent.getBoundsInScreen(pr)
+                    if (!pr.isEmpty && pr.width() <= 520 && pr.height() <= 240) {
+                        excludedBounds.add(OverlayPointerBounds(pr.left, pr.top, pr.right, pr.bottom))
+                    }
+                }
+            } else if (headBannerNode == null &&
+                node.isEnabled &&
+                RapidFireEngine.matchesNodeCriteria(t, d, vid, "", keywords)
+            ) {
+                headBannerNode = node
+            }
+
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.addLast(it) }
+            }
+        }
+        if (texts.isEmpty()) return
+
+        if (RapidFireEngine.containsUnavailableState(texts)) {
+            pemilBurstJob?.cancel()
+            pemilBurstInFlight = false
+            pemilLockoutUntilMs = now + cfg.lockoutCooldownMs
+            pemilHighPriorityArmedUntilMs = 0L
+            return
+        }
+
+        // Detención inmediata si ya avanzó a pantalla posterior ("Confirmar Servicio", etc.)
+        if (PemilEngine.isPostCaptureScreen(texts)) {
+            if (pemilBurstInFlight || pemilBurstJob?.isActive == true) {
+                pemilBurstJob?.cancel()
+                pemilBurstInFlight = false
+                Log.i(TAG, "PEMIL_FRENO_PANTALLA • Servicio tomado")
+                reportAsync { BotConfig.updateLastOfferSummary("Pemil detenido: servicio tomado") }
+            }
+            pemilHighPriorityArmedUntilMs = 0L
+            pemilPostCaptureHoldUntilMs = now + POST_CAPTURE_HOLD_MS
+            return
+        }
+
+        // 2) Banner heads-up en SystemUI ("DRIVER TU TAXI BGA" / "SERVICIO DISPONIBLE")
+        if (eventPkg == SYSTEM_UI_PACKAGE && rootPkg == SYSTEM_UI_PACKAGE) {
+            if (now < pemilPostCaptureHoldUntilMs) return
+            val isAlert = RapidFireEngine.isTopServiceAlert(texts, eventPkg, cfg.targetPackage, keywords)
+            if (!isAlert && now >= pemilHighPriorityArmedUntilMs) return
+            if ((now - pemilLastShotMs) < cfg.cooldownMs) return
+            pemilHighPriorityArmedUntilMs = now + HIGH_PRIORITY_WINDOW_MS
+            val bannerSig = "sysui_${texts.hashCode()}"
+            if (bannerSig == pemilLastSignature) return
+            pemilLastSignature = bannerSig
+            pemilLastShotMs = now
+            headBannerNode?.let { clickNodeOrBounds(it, cfg.gestureDurationMs) }
+            return
+        }
+
+        // 3) Cuadro grande del servicio en DRIVER TU TAXI BGA / Pemil
+        val pkgMatched = cfg.targetPackage.isEmpty() || RapidFireEngine.isTargetPackageMatch(cfg.targetPackage, eventPkg, rootPkg)
+        if (!pkgMatched) return
+
+        val serviceBoxOpen = PemilEngine.isPemilServiceActiveInWindow(texts, keywords) ||
+            (cfg.targetPackage.isNotEmpty() && now < pemilHighPriorityArmedUntilMs)
+        if (!serviceBoxOpen) return
+        if (pemilBurstInFlight || pemilBurstJob?.isActive == true) return
+        if (now < pemilPostCaptureHoldUntilMs) return
+        if ((now - pemilLastShotMs) < cfg.cooldownMs) return
+
+        val screenSig = "${rootPkg}_${texts.hashCode()}"
+        if (screenSig == pemilLastSignature) return
+
+        pemilLastSignature = screenSig
+        pemilLastShotMs = now
+        pemilHighPriorityArmedUntilMs = 0L
+        pemilPostCaptureHoldUntilMs = now + POST_CAPTURE_HOLD_MS
+
+        launchPemilBurstInLargeRect(
+            cfg = cfg,
+            initialExcluded = excludedBounds,
+            initialScreenHash = texts.hashCode(),
+            initialPackage = rootPkg,
+            keywords = keywords
+        )
+    }
+
+    private fun launchPemilBurstInLargeRect(
+        cfg: PemilModuleConfig,
+        initialExcluded: List<OverlayPointerBounds>,
+        initialScreenHash: Int,
+        initialPackage: String,
+        keywords: List<String>,
+    ) {
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+        val bundle = OverlayPointerConfig.getBundle(this)
+        val pemilProfile = bundle.profiles.firstOrNull { it.id == BotConfig.PROFILE_PEMIL } ?: bundle.activeProfile
+        val largeRect = OverlayPointerConfig.resolveProfilePointerBounds(
+            profile = pemilProfile,
+            kind = OverlayPointerKind.TAP,
+            density = dm.density,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
+        )
+
+        pemilBurstJob?.cancel()
+        pemilBurstInFlight = true
+        pemilBurstJob = serviceScope.launch {
+            var completedTaps = 0
+            try {
+                FloatingBubbleService.setAutomationPassThrough(true)
+                delay(24L)
+                for (attempt in 0 until cfg.burstTapCount) {
+                    if (!isActive || !serviceActive) break
+                    val liveSettings = BotConfig.getSettings(this@InDriverAccessibilityService)
+                    if (!liveSettings.botEnabled || liveSettings.activeProfileId != BotConfig.PROFILE_PEMIL) break
+
+                    var excludedNow = initialExcluded
+                    if (attempt > 0) {
+                        val liveRoot = rootInActiveWindow
+                        val livePkg = liveRoot?.packageName?.toString().orEmpty()
+                        if (liveRoot != null) {
+                            val liveTexts = ArrayList<String>(40)
+                            val liveExcl = ArrayList<OverlayPointerBounds>(12)
+                            collectPemilLiveTextsAndExclusions(liveRoot, liveTexts, liveExcl)
+                            if (RapidFireEngine.containsUnavailableState(liveTexts)) {
+                                pemilLockoutUntilMs = System.currentTimeMillis() + cfg.lockoutCooldownMs
+                                break
+                            }
+                            if (PemilEngine.isPostCaptureScreen(liveTexts) ||
+                                (cfg.stopOnScreenChange &&
+                                    (livePkg != initialPackage ||
+                                        (liveTexts.hashCode() != initialScreenHash &&
+                                            !PemilEngine.isPemilServiceActiveInWindow(liveTexts, keywords))))
+                            ) {
+                                Log.i(TAG, "PEMIL_FRENO_PANTALLA • Ráfaga detenida en toque ${attempt + 1}")
+                                reportAsync {
+                                    BotConfig.updateLastOfferSummary("Pemil tomado • freno inmediato (${completedTaps} toque/s)")
+                                }
+                                break
+                            }
+                            if (liveExcl.isNotEmpty()) excludedNow = liveExcl
+                        } else if (cfg.stopOnScreenChange) {
+                            break
+                        }
+                    }
+
+                    val targetPt = largeRect.sampleSafePoint(
+                        attemptIndex = attempt,
+                        hintY = largeRect.centerY.toFloat(),
+                        excludedRects = excludedNow,
+                        marginPx = 12,
+                        insetPx = 8
+                    ) ?: largeRect.samplePoint(attemptIndex = attempt, insetPx = 8)
+
+                    val tapOk = RapidFireEngine.dispatchUltraFastTap(
+                        service = this@InDriverAccessibilityService,
+                        x = targetPt.first,
+                        y = targetPt.second,
+                        durationMs = cfg.gestureDurationMs
+                    )
+                    if (tapOk) {
+                        completedTaps++
+                    }
+                    if (attempt + 1 < cfg.burstTapCount) {
+                        delay(cfg.burstIntervalMs)
+                    }
+                }
+                if (completedTaps > 0) {
+                    reportAsync {
+                        val count = BotConfig.incrementAcceptedCount()
+                        BotConfig.updateLastOfferSummary("Pemil Ráfaga ${completedTaps}/${cfg.burstTapCount} • Total: $count")
+                    }
+                }
+            } finally {
+                pemilBurstInFlight = false
+                delay(35L)
+                FloatingBubbleService.setAutomationPassThrough(false)
+            }
+        }
+    }
+
+    private fun collectPemilLiveTextsAndExclusions(
+        root: AccessibilityNodeInfo,
+        textsOut: MutableList<String>,
+        excludedOut: MutableList<OverlayPointerBounds>,
+    ) {
+        val queue = ArrayDeque<AccessibilityNodeInfo>(24)
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 120) {
+            val node = queue.removeFirst()
+            visited++
+            val t = node.text?.toString()?.trim()
+            val d = node.contentDescription?.toString()?.trim()
+            val vid = node.viewIdResourceName?.trim()
+            if (!t.isNullOrEmpty()) textsOut.add(t)
+            if (!d.isNullOrEmpty() && d != t) textsOut.add(d)
+            if (PemilEngine.isExcludedPemilControl(t, d, vid)) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (!r.isEmpty) {
+                    excludedOut.add(OverlayPointerBounds(r.left, r.top, r.right, r.bottom))
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.addLast(it) }
+            }
+        }
+    }
+
     private fun handleRapidFireEvent(event: AccessibilityEvent, settings: BotSettings) {
         val type = event.eventType
         val now = System.currentTimeMillis()
@@ -3945,15 +4426,14 @@ class InDriverAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        pendingClickJob?.cancel()
+        resetActiveModuleRuntimeState()
         Log.w(TAG, "InDriverAccessibilityService interrumpido")
     }
 
     override fun onDestroy() {
         serviceActive = false
         activeInstance = null
-        inDriverStabilizeJob?.cancel()
-        pendingClickJob?.cancel()
+        resetActiveModuleRuntimeState()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -4022,6 +4502,13 @@ class InDriverAccessibilityService : AccessibilityService() {
         private var activeInstance: WeakReference<InDriverAccessibilityService>? = null
 
         fun isConnected(): Boolean = activeInstance?.get()?.serviceActive == true
+
+        fun onActiveProfileChanged(newProfileId: String) {
+            activeInstance?.get()?.let { svc ->
+                svc.lastActiveProfileIdObserved = newProfileId
+                svc.resetActiveModuleRuntimeState()
+            }
+        }
 
         fun triggerTestTap(
             x: Int,

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ANTHI — Descarga APK, Consulta de Tokens y Panel Admin</title>
-  <meta name="description" content="Portal oficial de ANTHI: descarga de APK, validación de tokens por código y panel administrador con Google." />
+  <title>BOT DRIVER — Descarga APK, Consulta de Tokens y Panel Admin</title>
+  <meta name="description" content="Portal oficial de BOT DRIVER: tu asistente de conducción para ganar servicios al instante, validación de tokens y panel admin." />
   <style>
     :root {
       --bg: #0a0e14;
@@ -56,21 +56,19 @@
 
     .brand { display: flex; align-items: center; gap: 12px; }
 
-    .brand-badge {
-      width: 44px;
-      height: 44px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, var(--lime), var(--cyan));
-      color: var(--lime-dark);
+    .brand-shield {
+      width: 48px;
+      height: 48px;
+      flex-shrink: 0;
       display: grid;
       place-items: center;
-      font-weight: 900;
-      font-size: 20px;
-      box-shadow: 0 0 24px rgba(163, 255, 18, 0.25);
+      filter: drop-shadow(0 0 12px rgba(57, 255, 20, 0.28));
     }
 
-    .brand-title { font-size: 1.35rem; font-weight: 800; letter-spacing: -0.02em; }
-    .brand-sub { font-size: 0.88rem; color: var(--text-muted); }
+    .brand-wordmark { display: flex; flex-direction: column; line-height: 1.02; }
+    .brand-bot { font-size: 1.45rem; font-weight: 900; letter-spacing: 0.04em; color: var(--text); }
+    .brand-driver { font-size: 0.8rem; font-weight: 800; letter-spacing: 0.22em; color: var(--lime); }
+    .brand-sub { font-size: 0.86rem; color: var(--text-muted); margin-top: 3px; }
 
     .status-pill {
       display: inline-flex;
@@ -318,6 +316,22 @@
       .admin-form-grid { grid-template-columns: 1fr; }
     }
 
+    .admin-portal-box {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      margin-bottom: 16px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .admin-portal-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+    }
+
     .generated-banner {
       display: flex;
       flex-wrap: wrap;
@@ -389,10 +403,20 @@
   <main class="container">
     <header class="header">
       <div class="brand">
-        <div class="brand-badge" aria-hidden="true">AN</div>
+        <div class="brand-shield" aria-hidden="true">
+          <svg width="46" height="46" viewBox="0 0 48 48" fill="none">
+            <path d="M24 3.5L41 10.2V23.5C41 33.6 33.8 41.6 24 45C14.2 41.6 7 33.6 7 23.5V10.2L24 3.5Z" fill="#0B0E13" stroke="#39FF14" stroke-width="2.4" stroke-linejoin="round"/>
+            <path d="M24 7.5L37.2 12.8V23.3C37.2 31.2 31.6 37.7 24 40.7C16.4 37.7 10.8 31.2 10.8 23.3V12.8L24 7.5Z" fill="#1A222C" stroke="#2F3B4A" stroke-width="1.2" stroke-linejoin="round"/>
+            <path d="M24 7.5L37.2 12.8V23.3C37.2 31.2 31.6 37.7 24 40.7V7.5Z" fill="#121820"/>
+            <path d="M26.8 12.5L17.6 25.2H23.4L20.8 35.6L30.8 22.2H24.8L26.8 12.5Z" fill="#A3FF12" stroke="#39FF14" stroke-width="0.9" stroke-linejoin="round"/>
+          </svg>
+        </div>
         <div>
-          <div class="brand-title">ANTHI — InDriverRadarBot</div>
-          <div class="brand-sub">Activación directa por Token en APK • Administración Web con Google</div>
+          <div class="brand-wordmark">
+            <span class="brand-bot">BOT</span>
+            <span class="brand-driver">DRIVER</span>
+          </div>
+          <div class="brand-sub">Tu asistente de conducción para ganar servicios al instante.</div>
         </div>
       </div>
       <div id="authStatusPill" class="status-pill">
@@ -403,9 +427,9 @@
 
     <section class="hero-grid">
       <article class="card">
-        <h1>Filtra y acepta viajes rentables <span class="highlight">en milisegundos</span>.</h1>
+        <h1>Gana servicios rentables <span class="highlight">al instante</span> con BOT DRIVER.</h1>
         <p class="lead">
-          La aplicación Android funciona con activación directa mediante <strong>Código / Token</strong>
+          Asistente de conducción multiperfil con activación directa mediante <strong>Código de Acceso</strong>
           vinculado a un único dispositivo, sin requerir Google Sign-In dentro de la APK.
         </p>
 
@@ -413,24 +437,32 @@
           <div class="feature-item">
             <div class="feature-icon" aria-hidden="true">1</div>
             <div>
-              <strong>Modo inDriver en 2 pasos (100% metros)</strong>
-              <span>Escanea tarjetas, calcula $/km real y selecciona y confirma la mejor oferta al instante.</span>
+              <strong>Modo inDriver (Contraoferta inteligente)</strong>
+              <span>Evalúa recogida y trayecto A→B según tu tarifa/km, piso mínimo y secuencia automática de lápiz.</span>
             </div>
           </div>
 
           <div class="feature-item">
             <div class="feature-icon" aria-hidden="true">2</div>
             <div>
-              <strong>Modo P1000 / Disparo Rápido</strong>
-              <span>Gatillo inmediato sobre aviso o coordenada (X, Y) calibrada en milisegundos.</span>
+              <strong>Modo Móvil (Filtros de pago y tiempo)</strong>
+              <span>Filtra Efectivo, Tarjeta, Nequi, Daviplata, Plataforma y M39, seleccionando tiempo automático (2–8 min).</span>
             </div>
           </div>
 
           <div class="feature-item">
             <div class="feature-icon" aria-hidden="true">3</div>
             <div>
+              <strong>Modos Pemil y Taxsur (Ráfaga y Toque Rápido)</strong>
+              <span>Captura veloz en rectángulo grande (DRIVER TU TAXI BGA), aislamiento de botones y perfiles independientes.</span>
+            </div>
+          </div>
+
+          <div class="feature-item">
+            <div class="feature-icon" aria-hidden="true">4</div>
+            <div>
               <strong>Token único por celular</strong>
-              <span>Cada código se amarra automáticamente al Android ID del primer dispositivo que lo active.</span>
+              <span>Cada código de ingreso se vincula automáticamente al primer dispositivo Android que lo active.</span>
             </div>
           </div>
         </div>
@@ -473,20 +505,41 @@
       </aside>
     </section>
 
-    <!-- Sección visible de Contacto (WhatsApp directo) y Pago (Nequi) -->
+    <!-- Sección visible de Pago Nequi y Contacto Directo WhatsApp -->
     <section class="card" aria-label="Contacto y pago">
-      <h2 class="panel-title">Contacto y Pago — Código de Ingreso</h2>
+      <h2 class="panel-title">Activación y Pago Nequi — BOT DRIVER</h2>
       <p class="panel-desc" style="margin-bottom:0;">
-        Solicita o confirma el pago por Nequi y envía el voucher por WhatsApp para recibir tu código de ingreso.
+        Paga directamente a Nequi y envía tu voucher por WhatsApp para recibir tu código de ingreso.
       </p>
 
       <div class="contact-grid">
-        <div class="pay-box">
-          <strong>WhatsApp Directo</strong>
+        <div class="pay-box nequi-highlight">
+          <strong>Datos de Pago Nequi</strong>
+          <div class="nequi-row">
+            <div>
+              <div class="code-meta">Número Nequi:</div>
+              <div id="publicNequiDisplay" class="code-mono" style="font-size:1.15rem;">320 9217138</div>
+            </div>
+            <button id="btnCopyNequi" type="button" class="btn btn-lime btn-inline">
+              Copiar 3209217138
+            </button>
+          </div>
           <div class="code-meta">
-            Toca el enlace o botón para abrir WhatsApp con el mensaje prellenado hacia
+            <strong>Titular:</strong> <span id="publicNequiHolder" style="color:var(--text);">Andrez Lesmes</span> &bull;
+            <strong>Valor:</strong> <span id="publicNequiAmount" class="highlight" style="font-weight:800;">$5.000</span>
+          </div>
+          <div class="code-meta">
+            El código de ingreso se entrega por WhatsApp (<span id="publicWhatsappInline" style="color:var(--text);">313 4303727</span>) tras enviar el voucher.
+          </div>
+        </div>
+
+        <div class="pay-box">
+          <strong>Contacto Directo WhatsApp</strong>
+          <div class="code-meta">
+            Toca el número o botón para abrir WhatsApp con mensaje prellenado:
             <a
-              href="https://wa.me/573134303727?text=Hola%2C%20quiero%20confirmar%20el%20pago%20por%20Nequi%20(%245.000)%20y%20enviar%20el%20voucher%20para%20recibir%20mi%20c%C3%B3digo%20de%20ingreso."
+              id="publicWhatsappLink"
+              href="https://wa.me/573134303727?text=Hola%2C%20quiero%20informaci%C3%B3n%20y%20enviar%20el%20voucher%20del%20pago%20Nequi%20(%245.000)%20para%20recibir%20mi%20c%C3%B3digo%20de%20ingreso%20de%20BOT%20DRIVER."
               target="_blank"
               rel="noopener noreferrer"
               style="color:var(--lime); font-weight:700; text-decoration:underline;"
@@ -494,32 +547,13 @@
           </div>
           <a
             id="btnWhatsAppContact"
-            href="https://wa.me/573134303727?text=Hola%2C%20quiero%20confirmar%20el%20pago%20por%20Nequi%20(%245.000)%20y%20enviar%20el%20voucher%20para%20recibir%20mi%20c%C3%B3digo%20de%20ingreso."
+            href="https://wa.me/573134303727?text=Hola%2C%20quiero%20informaci%C3%B3n%20y%20enviar%20el%20voucher%20del%20pago%20Nequi%20(%245.000)%20para%20recibir%20mi%20c%C3%B3digo%20de%20ingreso%20de%20BOT%20DRIVER."
             class="btn btn-whatsapp"
             target="_blank"
             rel="noopener noreferrer"
           >
-            Abrir WhatsApp • 313 4303727
+            Enviar voucher por WhatsApp • 313 4303727
           </a>
-        </div>
-
-        <div class="pay-box nequi-highlight">
-          <strong>Datos de Pago Nequi</strong>
-          <div class="nequi-row">
-            <div>
-              <div class="code-meta">Número Nequi:</div>
-              <div class="code-mono" style="font-size:1.15rem;">320 9217138</div>
-            </div>
-            <button id="btnCopyNequi" type="button" class="btn btn-lime btn-inline">
-              Copiar 3209217138
-            </button>
-          </div>
-          <div class="code-meta">
-            <strong>Titular:</strong> Andrez Lesmes &bull; <strong>Valor por defecto:</strong> <span class="highlight" style="font-weight:800;">$5.000</span>
-          </div>
-          <div class="code-meta">
-            El código de ingreso se entrega por WhatsApp (<span style="color:var(--text);">313 4303727</span>) tras enviar el voucher.
-          </div>
         </div>
       </div>
     </section>
@@ -604,12 +638,42 @@
           </div>
         </div>
 
+        <div class="admin-portal-box">
+          <div class="admin-toolbar" style="margin-bottom:0;">
+            <strong>Configuración de Pago y WhatsApp visible en la web</strong>
+            <span id="portalConfigStatus" class="code-meta">Sincronizado</span>
+          </div>
+          <div class="admin-portal-grid">
+            <div>
+              <label for="adminWhatsappInput" class="code-meta">WhatsApp destino (10 dígitos)</label>
+              <input id="adminWhatsappInput" type="text" class="input-field" value="3134303727" maxlength="15" />
+            </div>
+            <div>
+              <label for="adminNequiNumberInput" class="code-meta">Número Nequi</label>
+              <input id="adminNequiNumberInput" type="text" class="input-field" value="3209217138" maxlength="15" />
+            </div>
+            <div>
+              <label for="adminNequiHolderInput" class="code-meta">Titular Nequi</label>
+              <input id="adminNequiHolderInput" type="text" class="input-field" value="Andrez Lesmes" maxlength="80" />
+            </div>
+            <div>
+              <label for="adminNequiAmountInput" class="code-meta">Valor por defecto ($)</label>
+              <input id="adminNequiAmountInput" type="number" class="input-field" value="5000" min="0" step="500" />
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end;">
+            <button id="btnSavePortalConfig" type="button" class="btn btn-cyan btn-inline">
+              Guardar Pago / WhatsApp
+            </button>
+          </div>
+        </div>
+
         <div id="adminCodesList" class="codes-list"></div>
       </div>
     </section>
 
     <footer class="footer">
-      ANTHI • Colección Firestore <code>tokens/{codigo}</code> • Google Auth exclusivo de Administrador Web
+      BOT DRIVER • Colección Firestore <code>tokens/{codigo}</code> • Google Auth exclusivo de Administrador Web
     </footer>
   </main>
 
@@ -681,9 +745,102 @@
     const adminFilterSelect = document.getElementById("adminFilterSelect");
     const adminCodesList = document.getElementById("adminCodesList");
 
+    const publicNequiDisplay = document.getElementById("publicNequiDisplay");
+    const publicNequiHolder = document.getElementById("publicNequiHolder");
+    const publicNequiAmount = document.getElementById("publicNequiAmount");
+    const publicWhatsappInline = document.getElementById("publicWhatsappInline");
+    const publicWhatsappLink = document.getElementById("publicWhatsappLink");
+    const btnWhatsAppContact = document.getElementById("btnWhatsAppContact");
+    const btnCopyNequi = document.getElementById("btnCopyNequi");
+
+    const adminWhatsappInput = document.getElementById("adminWhatsappInput");
+    const adminNequiNumberInput = document.getElementById("adminNequiNumberInput");
+    const adminNequiHolderInput = document.getElementById("adminNequiHolderInput");
+    const adminNequiAmountInput = document.getElementById("adminNequiAmountInput");
+    const btnSavePortalConfig = document.getElementById("btnSavePortalConfig");
+    const portalConfigStatus = document.getElementById("portalConfigStatus");
+
+    const PORTAL_STORAGE_KEY = "bot_driver_portal_config_v1";
+    const DEFAULT_PORTAL_CONFIG = {
+      whatsappNumber: "3134303727",
+      nequiNumber: "3209217138",
+      nequiHolder: "Andrez Lesmes",
+      defaultAmount: 5000
+    };
+
+    let currentPortalConfig = { ...DEFAULT_PORTAL_CONFIG };
     let adminUnsubscribe = null;
     let cachedTokens = [];
     let lastGeneratedCode = "";
+
+    function cleanDigits(raw, fallback) {
+      const digits = String(raw || "").replace(/\D+/g, "");
+      return digits.length >= 7 ? digits.slice(-10) : fallback;
+    }
+
+    function formatDisplay10(digits) {
+      return digits.length === 10
+        ? `${digits.slice(0, 3)} ${digits.slice(3)}`
+        : digits;
+    }
+
+    function formatGroupedCol(digits) {
+      return digits.length === 10
+        ? `+57 ${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`
+        : `+57 ${digits}`;
+    }
+
+    function formatCop(amount) {
+      const n = Math.max(0, Number(amount) || 0);
+      return `$${n.toLocaleString("es-CO")}`;
+    }
+
+    function applyPortalConfig(rawCfg) {
+      const cfg = {
+        whatsappNumber: cleanDigits(rawCfg?.whatsappNumber, DEFAULT_PORTAL_CONFIG.whatsappNumber),
+        nequiNumber: cleanDigits(rawCfg?.nequiNumber, DEFAULT_PORTAL_CONFIG.nequiNumber),
+        nequiHolder: String(rawCfg?.nequiHolder || DEFAULT_PORTAL_CONFIG.nequiHolder).trim() || DEFAULT_PORTAL_CONFIG.nequiHolder,
+        defaultAmount: Number.isFinite(Number(rawCfg?.defaultAmount)) && Number(rawCfg.defaultAmount) >= 0
+          ? Math.round(Number(rawCfg.defaultAmount))
+          : DEFAULT_PORTAL_CONFIG.defaultAmount
+      };
+      currentPortalConfig = cfg;
+
+      const waPretty = formatDisplay10(cfg.whatsappNumber);
+      const waIntl = formatGroupedCol(cfg.whatsappNumber);
+      const nequiPretty = formatDisplay10(cfg.nequiNumber);
+      const copPretty = formatCop(cfg.defaultAmount);
+      const waMsg = encodeURIComponent(
+        `Hola, quiero información y enviar el voucher del pago Nequi (${copPretty} a ${nequiPretty} - ${cfg.nequiHolder}) para recibir mi código de ingreso de BOT DRIVER.`
+      );
+      const waHref = `https://wa.me/57${cfg.whatsappNumber}?text=${waMsg}`;
+
+      if (publicNequiDisplay) publicNequiDisplay.textContent = nequiPretty;
+      if (publicNequiHolder) publicNequiHolder.textContent = cfg.nequiHolder;
+      if (publicNequiAmount) publicNequiAmount.textContent = copPretty;
+      if (publicWhatsappInline) publicWhatsappInline.textContent = waPretty;
+      if (btnCopyNequi) btnCopyNequi.textContent = `Copiar ${cfg.nequiNumber}`;
+      if (publicWhatsappLink) {
+        publicWhatsappLink.href = waHref;
+        publicWhatsappLink.textContent = `${waPretty} (${waIntl})`;
+      }
+      if (btnWhatsAppContact) {
+        btnWhatsAppContact.href = waHref;
+        btnWhatsAppContact.textContent = `Enviar voucher por WhatsApp • ${waPretty}`;
+      }
+
+      if (adminWhatsappInput && document.activeElement !== adminWhatsappInput) adminWhatsappInput.value = cfg.whatsappNumber;
+      if (adminNequiNumberInput && document.activeElement !== adminNequiNumberInput) adminNequiNumberInput.value = cfg.nequiNumber;
+      if (adminNequiHolderInput && document.activeElement !== adminNequiHolderInput) adminNequiHolderInput.value = cfg.nequiHolder;
+      if (adminNequiAmountInput && document.activeElement !== adminNequiAmountInput) adminNequiAmountInput.value = String(cfg.defaultAmount);
+    }
+
+    try {
+      const savedLocal = localStorage.getItem(PORTAL_STORAGE_KEY);
+      applyPortalConfig(savedLocal ? JSON.parse(savedLocal) : DEFAULT_PORTAL_CONFIG);
+    } catch (_) {
+      applyPortalConfig(DEFAULT_PORTAL_CONFIG);
+    }
 
     btnDownloadApk.href = APK_DOWNLOAD_URL;
 
@@ -768,13 +925,12 @@
       }
     }
 
-    const btnCopyNequi = document.getElementById("btnCopyNequi");
     btnCopyNequi?.addEventListener("click", async () => {
-      await copyText("3209217138");
-      const original = btnCopyNequi.textContent;
+      await copyText(currentPortalConfig.nequiNumber);
+      const resetLabel = `Copiar ${currentPortalConfig.nequiNumber}`;
       btnCopyNequi.textContent = "¡Copiado!";
       setTimeout(() => {
-        btnCopyNequi.textContent = original;
+        btnCopyNequi.textContent = resetLabel;
       }, 1800);
     });
 
@@ -782,6 +938,45 @@
     const auth = getAuth(app);
     const db = getFirestore(app, FIRESTORE_DATABASE_ID);
     auth.languageCode = "es";
+
+    onSnapshot(
+      doc(db, "config", "public_portal"),
+      (snap) => {
+        if (snap.exists()) {
+          const remoteCfg = snap.data();
+          applyPortalConfig(remoteCfg);
+          try {
+            localStorage.setItem(PORTAL_STORAGE_KEY, JSON.stringify(currentPortalConfig));
+          } catch (_) {}
+        }
+      },
+      () => {}
+    );
+
+    btnSavePortalConfig?.addEventListener("click", async () => {
+      if (!isAdminUser(auth.currentUser)) return;
+      const nextCfg = {
+        whatsappNumber: cleanDigits(adminWhatsappInput.value, DEFAULT_PORTAL_CONFIG.whatsappNumber),
+        nequiNumber: cleanDigits(adminNequiNumberInput.value, DEFAULT_PORTAL_CONFIG.nequiNumber),
+        nequiHolder: adminNequiHolderInput.value.trim() || DEFAULT_PORTAL_CONFIG.nequiHolder,
+        defaultAmount: Math.max(0, Math.round(Number(adminNequiAmountInput.value) || 0))
+      };
+      applyPortalConfig(nextCfg);
+      try {
+        localStorage.setItem(PORTAL_STORAGE_KEY, JSON.stringify(currentPortalConfig));
+      } catch (_) {}
+
+      btnSavePortalConfig.disabled = true;
+      portalConfigStatus.textContent = "Guardando...";
+      try {
+        await setDoc(doc(db, "config", "public_portal"), currentPortalConfig);
+        portalConfigStatus.textContent = "Guardado en Firebase y en la web";
+      } catch (err) {
+        portalConfigStatus.textContent = "Guardado local (publica firestore.rules para nube)";
+      } finally {
+        btnSavePortalConfig.disabled = false;
+      }
+    });
 
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });

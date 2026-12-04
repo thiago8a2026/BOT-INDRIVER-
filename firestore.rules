@@ -83,6 +83,27 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    match /config/public_portal {
+      allow get: if true;
+      allow create, update: if isAdmin()
+        && incoming().keys().hasOnly([
+          'whatsappNumber', 'nequiNumber', 'nequiHolder', 'defaultAmount'
+        ])
+        && incoming().keys().hasAll([
+          'whatsappNumber', 'nequiNumber', 'nequiHolder', 'defaultAmount'
+        ])
+        && incoming().whatsappNumber is string
+        && incoming().whatsappNumber.matches('^[0-9]{7,15}$')
+        && incoming().nequiNumber is string
+        && incoming().nequiNumber.matches('^[0-9]{7,15}$')
+        && incoming().nequiHolder is string
+        && incoming().nequiHolder.size() >= 2
+        && incoming().nequiHolder.size() <= 80
+        && (incoming().defaultAmount is int || incoming().defaultAmount is float)
+        && incoming().defaultAmount >= 0;
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

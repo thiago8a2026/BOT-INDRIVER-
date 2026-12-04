@@ -32,7 +32,7 @@ data class MovilModuleConfig(
 
     companion object {
         const val DEFAULT_ARRIVAL_MINUTES = 4
-        val ALLOWED_ARRIVAL_MINUTES = listOf(2, 3, 4, 5, 8)
+        val ALLOWED_ARRIVAL_MINUTES = listOf(2, 3, 4, 5, 6, 8)
     }
 }
 
@@ -108,7 +108,7 @@ object MovilEngine {
         RegexOption.IGNORE_CASE
     )
     private val timeOptionRegex = Regex(
-        """^\s*(2|3|4|5|8)(?:\s*(?:min(?:utos?)?|m))?\s*$""",
+        """^\s*(2|3|4|5|6|8)(?:\s*(?:min(?:utos?)?|m))?\s*$""",
         RegexOption.IGNORE_CASE
     )
     private val timePromptContextRegex = Regex(

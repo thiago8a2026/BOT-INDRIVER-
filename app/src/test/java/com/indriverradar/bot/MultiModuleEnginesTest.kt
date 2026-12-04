@@ -59,13 +59,16 @@ class MultiModuleEnginesTest {
     }
 
     @Test
-    fun `movil selecciona tiempo de llegada permitido 2 3 4 5 8 sin confundir km o pesos`() {
+    fun `movil selecciona tiempo de llegada permitido 2 3 4 5 6 8 sin confundir km o pesos`() {
+        assertEquals(4, MovilModuleConfig().arrivalMinutes)
+        assertEquals(listOf(2, 3, 4, 5, 6, 8), MovilModuleConfig.ALLOWED_ARRIVAL_MINUTES)
         assertTrue(MovilEngine.isArrivalTimeOptionMatch("4", null, targetMinutes = 4))
-        assertTrue(MovilEngine.isArrivalTimeOptionMatch("4 min", null, targetMinutes = 4))
+        assertTrue(MovilEngine.isArrivalTimeOptionMatch("6", null, targetMinutes = 6))
+        assertTrue(MovilEngine.isArrivalTimeOptionMatch("6 min", null, targetMinutes = 6))
         assertFalse(MovilEngine.isArrivalTimeOptionMatch("4 km", null, targetMinutes = 4))
         assertFalse(MovilEngine.isArrivalTimeOptionMatch("$4.000", null, targetMinutes = 4))
         assertFalse(MovilEngine.isArrivalTimeOptionMatch("5 min", null, targetMinutes = 4))
-        assertTrue(MovilEngine.hasTimeSelectionScreenContext(listOf("2", "3", "4", "5", "8")))
+        assertTrue(MovilEngine.hasTimeSelectionScreenContext(listOf("2", "3", "4", "5", "6", "8")))
     }
 
     @Test

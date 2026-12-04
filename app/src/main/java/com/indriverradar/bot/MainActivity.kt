@@ -346,6 +346,7 @@ class MainActivity : AppCompatActivity() {
         2 -> R.id.btnMovilTime2
         3 -> R.id.btnMovilTime3
         5 -> R.id.btnMovilTime5
+        6 -> R.id.btnMovilTime6
         8 -> R.id.btnMovilTime8
         else -> R.id.btnMovilTime4
     }
@@ -354,6 +355,7 @@ class MainActivity : AppCompatActivity() {
         R.id.btnMovilTime2 -> 2
         R.id.btnMovilTime3 -> 3
         R.id.btnMovilTime5 -> 5
+        R.id.btnMovilTime6 -> 6
         R.id.btnMovilTime8 -> 8
         else -> 4
     }

@@ -40,6 +40,9 @@ data class BotSettings(
     // Coordenada (X, Y) opcional de respaldo para el ícono del lápiz de contraoferta en inDriver
     val inDriverPencilX: Int = 0,
     val inDriverPencilY: Int = 0,
+    // Coordenada (X, Y) opcional de respaldo para el botón Ofertar/Enviar de contraoferta en inDriver
+    val inDriverSubmitX: Int = 0,
+    val inDriverSubmitY: Int = 0,
     // Puntero flotante manual para deslizar tarifas sugeridas en inDriver
     val swipePointerEnabled: Boolean = true,
     val swipePointerX: Int = 0,
@@ -108,6 +111,8 @@ object BotConfig {
     private const val KEY_INDRIVER_ACCEPT_Y = "indriver_accept_y"
     private const val KEY_INDRIVER_PENCIL_X = "indriver_pencil_x"
     private const val KEY_INDRIVER_PENCIL_Y = "indriver_pencil_y"
+    private const val KEY_INDRIVER_SUBMIT_X = "indriver_submit_x"
+    private const val KEY_INDRIVER_SUBMIT_Y = "indriver_submit_y"
     private const val KEY_SWIPE_POINTER_ENABLED = "swipe_pointer_enabled"
     private const val KEY_SWIPE_POINTER_X = "swipe_pointer_x"
     private const val KEY_SWIPE_POINTER_Y = "swipe_pointer_y"
@@ -187,6 +192,8 @@ object BotConfig {
             inDriverAcceptY = settings.inDriverAcceptY.coerceAtLeast(0),
             inDriverPencilX = settings.inDriverPencilX.coerceAtLeast(0),
             inDriverPencilY = settings.inDriverPencilY.coerceAtLeast(0),
+            inDriverSubmitX = settings.inDriverSubmitX.coerceAtLeast(0),
+            inDriverSubmitY = settings.inDriverSubmitY.coerceAtLeast(0),
             swipePointerX = settings.swipePointerX.coerceAtLeast(0),
             swipePointerY = settings.swipePointerY.coerceAtLeast(0),
             counterOfferMaxMarginPercent = settings.counterOfferMaxMarginPercent.coerceIn(
@@ -224,6 +231,8 @@ object BotConfig {
             .putInt(KEY_INDRIVER_ACCEPT_Y, normalized.inDriverAcceptY)
             .putInt(KEY_INDRIVER_PENCIL_X, normalized.inDriverPencilX)
             .putInt(KEY_INDRIVER_PENCIL_Y, normalized.inDriverPencilY)
+            .putInt(KEY_INDRIVER_SUBMIT_X, normalized.inDriverSubmitX)
+            .putInt(KEY_INDRIVER_SUBMIT_Y, normalized.inDriverSubmitY)
             .putBoolean(KEY_SWIPE_POINTER_ENABLED, normalized.swipePointerEnabled)
             .putInt(KEY_SWIPE_POINTER_X, normalized.swipePointerX)
             .putInt(KEY_SWIPE_POINTER_Y, normalized.swipePointerY)
@@ -388,6 +397,8 @@ object BotConfig {
             inDriverAcceptY = sp.getInt(KEY_INDRIVER_ACCEPT_Y, defaults.inDriverAcceptY),
             inDriverPencilX = sp.getInt(KEY_INDRIVER_PENCIL_X, defaults.inDriverPencilX),
             inDriverPencilY = sp.getInt(KEY_INDRIVER_PENCIL_Y, defaults.inDriverPencilY),
+            inDriverSubmitX = sp.getInt(KEY_INDRIVER_SUBMIT_X, defaults.inDriverSubmitX),
+            inDriverSubmitY = sp.getInt(KEY_INDRIVER_SUBMIT_Y, defaults.inDriverSubmitY),
             swipePointerEnabled = sp.getBoolean(KEY_SWIPE_POINTER_ENABLED, defaults.swipePointerEnabled),
             swipePointerX = sp.getInt(KEY_SWIPE_POINTER_X, defaults.swipePointerX),
             swipePointerY = sp.getInt(KEY_SWIPE_POINTER_Y, defaults.swipePointerY),

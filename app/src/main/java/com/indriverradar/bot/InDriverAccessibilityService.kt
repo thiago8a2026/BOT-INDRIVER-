@@ -9,6 +9,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1655,13 +1656,14 @@ class InDriverAccessibilityService : AccessibilityService() {
         if (targetAmount <= 0) return
         val inputNode = initialMeta.counterInputNode ?: return
 
-        val liveFloorFare = BotConfig.getSettings(this).serviceFloorFare
+        val liveSettings = BotConfig.getSettings(this)
+        val liveFloorFare = liveSettings.serviceFloorFare
             .takeIf { it.isFinite() && it > 0.0 }
             ?.let { OfferParser.roundUpToHundred(it) } ?: 0
         val minAllowedAmount = maxOf(pendingCounterOriginalOffer + 1, liveFloorFare)
 
         val preExisting = extractDigitsInt(inputNode.text?.toString())
-        val initialSubmit = initialMeta.counterSubmitNode ?: initialMeta.acceptButtonNode
+        val initialSubmit = resolveBestCounterSubmitNode(initialMeta)
         if (preExisting >= minAllowedAmount &&
             preExisting < targetAmount &&
             !hasCounterInputErrorOrRedState(
@@ -1679,27 +1681,31 @@ class InDriverAccessibilityService : AccessibilityService() {
         lastCounterTextSetAtMs = System.currentTimeMillis()
         pendingCounterOfferUntilMs = lastCounterTextSetAtMs + COUNTER_OFFER_WINDOW_MS
 
-        // Pausa corta (~250-400 ms) para fijar el monto y pulsar de inmediato el botón Enviar/Ofertar
+        // 1) Esperar ~350-500 ms para que el campo valide el número y ocultar teclado si cubre el botón Ofertar
         delay(COUNTER_SUBMIT_VERIFY_DELAY_MS)
         if (pendingCounterOfferAmount <= 0) return
 
-        var (verifyMeta, verifyTexts) = rescanWindowMetaWithTexts() ?: (initialMeta to initialTexts)
+        var (verifyMeta, verifyTexts) = ensureCounterSubmitReadyAfterWrite(
+            fallbackMeta = initialMeta,
+            fallbackTexts = initialTexts
+        )
         var verifyInput = verifyMeta.counterInputNode
-        var verifySubmit = verifyMeta.counterSubmitNode ?: verifyMeta.acceptButtonNode
+        var verifySubmit = resolveBestCounterSubmitNode(verifyMeta)
         var actualDigits = extractDigitsInt(verifyInput?.text?.toString())
         if (actualDigits == 0 && verifyInput != null) {
             writeCounterAmountToInput(verifyInput, targetAmount.toString())
             lastCounterTextSetAtMs = System.currentTimeMillis()
             delay(COUNTER_SUBMIT_VERIFY_DELAY_MS)
             if (pendingCounterOfferAmount <= 0) return
-            val retryRescan = rescanWindowMetaWithTexts()
-            if (retryRescan != null) {
-                verifyMeta = retryRescan.first
-                verifyTexts = retryRescan.second
-                verifyInput = verifyMeta.counterInputNode
-                verifySubmit = verifyMeta.counterSubmitNode ?: verifyMeta.acceptButtonNode
-                actualDigits = extractDigitsInt(verifyInput?.text?.toString())
-            }
+            val retryReady = ensureCounterSubmitReadyAfterWrite(
+                fallbackMeta = verifyMeta,
+                fallbackTexts = verifyTexts
+            )
+            verifyMeta = retryReady.first
+            verifyTexts = retryReady.second
+            verifyInput = verifyMeta.counterInputNode
+            verifySubmit = resolveBestCounterSubmitNode(verifyMeta)
+            actualDigits = extractDigitsInt(verifyInput?.text?.toString())
         }
         val hasRedOrError = hasCounterInputErrorOrRedState(
             inputNode = verifyInput,
@@ -1713,9 +1719,9 @@ class InDriverAccessibilityService : AccessibilityService() {
             pendingCounterLastValidAmount = actualDigits
         }
 
-        // 1) Valor exacto admitido (sin error/rojo y botón enviar habilitado)
-        if (actualDigits == targetAmount && !hasRedOrError && verifySubmit != null && verifySubmit.isEnabled) {
-            if (dispatchCounterSubmit(verifySubmit, usedAmount = targetAmount, tapDurationMs = tapDurationMs)) {
+        // 1) Valor exacto admitido (sin error/rojo y botón ofertar habilitado o con respaldo de modal)
+        if (actualDigits == targetAmount && !hasRedOrError && (verifySubmit == null || verifySubmit.isEnabled)) {
+            if (submitCounterWithVerifyAndRetry(verifyMeta, verifyTexts, liveSettings, usedAmount = targetAmount, tapDurationMs = tapDurationMs)) {
                 return
             }
         }
@@ -1723,11 +1729,10 @@ class InDriverAccessibilityService : AccessibilityService() {
         // 2) Si inDriver recortó/ajustó automáticamente al último valor admitido sin marcar rojo
         if (actualDigits in minAllowedAmount until targetAmount &&
             !hasRedOrError &&
-            verifySubmit != null &&
-            verifySubmit.isEnabled
+            (verifySubmit == null || verifySubmit.isEnabled)
         ) {
             pendingCounterLastValidAmount = actualDigits
-            if (dispatchCounterSubmit(verifySubmit, usedAmount = actualDigits, tapDurationMs = tapDurationMs)) {
+            if (submitCounterWithVerifyAndRetry(verifyMeta, verifyTexts, liveSettings, usedAmount = actualDigits, tapDurationMs = tapDurationMs)) {
                 return
             }
         }
@@ -1747,9 +1752,12 @@ class InDriverAccessibilityService : AccessibilityService() {
             delay(COUNTER_CAP_RETRY_DELAY_MS)
             if (pendingCounterOfferAmount <= 0) return
 
-            val (capMeta, capTexts) = rescanWindowMetaWithTexts() ?: continue
+            val (capMeta, capTexts) = ensureCounterSubmitReadyAfterWrite(
+                fallbackMeta = verifyMeta,
+                fallbackTexts = verifyTexts
+            )
             val capInput = capMeta.counterInputNode
-            val capSubmit = capMeta.counterSubmitNode ?: capMeta.acceptButtonNode
+            val capSubmit = resolveBestCounterSubmitNode(capMeta)
             val capDigits = extractDigitsInt(capInput?.text?.toString())
 
             val effectiveAmount = if (capDigits > 0) capDigits else candidate
@@ -1760,9 +1768,9 @@ class InDriverAccessibilityService : AccessibilityService() {
                 targetAmount = effectiveAmount,
                 originalOffer = pendingCounterOriginalOffer
             )
-            if (!capRedOrError && capSubmit != null && capSubmit.isEnabled && effectiveAmount >= minAllowedAmount) {
+            if (!capRedOrError && (capSubmit == null || capSubmit.isEnabled) && effectiveAmount >= minAllowedAmount) {
                 pendingCounterLastValidAmount = effectiveAmount
-                if (dispatchCounterSubmit(capSubmit, usedAmount = effectiveAmount, tapDurationMs = tapDurationMs)) {
+                if (submitCounterWithVerifyAndRetry(capMeta, capTexts, liveSettings, usedAmount = effectiveAmount, tapDurationMs = tapDurationMs)) {
                     return
                 }
             }
@@ -1770,28 +1778,31 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         // 4) Respaldo final: aplicar el último valor admitido válido conocido o chip rápido más alto (>= piso)
         val finalMeta = rescanWindowMeta() ?: verifyMeta
-        val finalSubmit = finalMeta.counterSubmitNode ?: finalMeta.acceptButtonNode
+        val finalSubmit = resolveBestCounterSubmitNode(finalMeta)
         if (pendingCounterLastValidAmount >= minAllowedAmount &&
             finalMeta.counterInputNode != null &&
-            finalSubmit != null && finalSubmit.isEnabled
+            (finalSubmit == null || finalSubmit.isEnabled)
         ) {
             writeCounterAmountToInput(finalMeta.counterInputNode!!, pendingCounterLastValidAmount.toString())
             delay(COUNTER_CAP_RETRY_DELAY_MS)
-            val recheckPair = rescanWindowMetaWithTexts()
-            val recheck = recheckPair?.first
-            val recheckSubmit = recheck?.counterSubmitNode ?: recheck?.acceptButtonNode
-            val recheckDigits = extractDigitsInt(recheck?.counterInputNode?.text?.toString()).takeIf { it > 0 }
+            val recheckPair = ensureCounterSubmitReadyAfterWrite(
+                fallbackMeta = finalMeta,
+                fallbackTexts = verifyTexts
+            )
+            val recheck = recheckPair.first
+            val recheckSubmit = resolveBestCounterSubmitNode(recheck)
+            val recheckDigits = extractDigitsInt(recheck.counterInputNode?.text?.toString()).takeIf { it > 0 }
                 ?: pendingCounterLastValidAmount
             val recheckRed = hasCounterInputErrorOrRedState(
-                inputNode = recheck?.counterInputNode,
+                inputNode = recheck.counterInputNode,
                 submitNode = recheckSubmit,
-                texts = recheckPair?.second.orEmpty(),
+                texts = recheckPair.second,
                 targetAmount = recheckDigits,
                 originalOffer = pendingCounterOriginalOffer
             )
-            if (!recheckRed && recheckSubmit != null && recheckSubmit.isEnabled &&
+            if (!recheckRed && (recheckSubmit == null || recheckSubmit.isEnabled) &&
                 recheckDigits >= minAllowedAmount &&
-                dispatchCounterSubmit(recheckSubmit, usedAmount = recheckDigits, tapDurationMs = tapDurationMs)
+                submitCounterWithVerifyAndRetry(recheck, recheckPair.second, liveSettings, usedAmount = recheckDigits, tapDurationMs = tapDurationMs)
             ) {
                 return
             }
@@ -1802,11 +1813,20 @@ class InDriverAccessibilityService : AccessibilityService() {
             val chipAmount = parseQuickChipAmount(bestChip)
             if (chipAmount >= minAllowedAmount && clickNodeOrBounds(bestChip.node, tapDurationMs)) {
                 delay(COUNTER_CAP_RETRY_DELAY_MS)
-                val postChipMeta = rescanWindowMeta()
-                val postChipSubmit = postChipMeta?.counterSubmitNode ?: postChipMeta?.acceptButtonNode
+                val postChipPair = rescanWindowMetaWithTexts()
+                val postChipMeta = postChipPair?.first
+                val postChipSubmit = postChipMeta?.let { resolveBestCounterSubmitNode(it) }
                 if (postChipSubmit != null && postChipSubmit.isEnabled) {
-                    dispatchCounterSubmit(postChipSubmit, usedAmount = chipAmount, tapDurationMs = tapDurationMs)
-                    return
+                    if (submitCounterWithVerifyAndRetry(
+                            meta = postChipMeta,
+                            texts = postChipPair.second,
+                            settings = liveSettings,
+                            usedAmount = chipAmount,
+                            tapDurationMs = tapDurationMs
+                        )
+                    ) {
+                        return
+                    }
                 }
                 finalizeSubmittedCounter(chipAmount)
                 return
@@ -1815,6 +1835,267 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         val failLine = buildCounterAuditLine(usedAmount = 0, actionLabel = "COUNTER_FAIL")
         closeDetailCardFromSequence(failLine, tapDurationMs)
+    }
+
+    private suspend fun ensureCounterSubmitReadyAfterWrite(
+        fallbackMeta: InDriverTreeScanMeta,
+        fallbackTexts: List<String>,
+    ): Pair<InDriverTreeScanMeta, List<String>> {
+        var pair = rescanWindowMetaWithTexts() ?: (fallbackMeta to fallbackTexts)
+        val submitNode = resolveBestCounterSubmitNode(pair.first)
+        if (dismissSoftKeyboardIfCovering(submitNode)) {
+            delay(KEYBOARD_HIDE_WAIT_MS)
+            pair = rescanWindowMetaWithTexts() ?: pair
+        }
+        return pair
+    }
+
+    private suspend fun submitCounterWithVerifyAndRetry(
+        meta: InDriverTreeScanMeta,
+        texts: List<String>,
+        settings: BotSettings,
+        usedAmount: Int,
+        tapDurationMs: Long,
+    ): Boolean {
+        suspend fun performOfferClick(
+            scanMeta: InDriverTreeScanMeta,
+            preferCoordDirectly: Boolean,
+        ): Boolean {
+            val submitNode = resolveBestCounterSubmitNode(scanMeta)
+            if (submitNode != null) {
+                if (!preferCoordDirectly) {
+                    val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(submitNode) }.getOrDefault(false)
+                    if (clicked) return true
+                }
+                val r = Rect()
+                submitNode.getBoundsInScreen(r)
+                if (!r.isEmpty && r.centerX() > 0 && r.centerY() > 0) {
+                    return dispatchTapWithPassThrough(r.centerX().toFloat(), r.centerY().toFloat(), tapDurationMs)
+                }
+            }
+            val fallbackCoords = resolveCounterSubmitFallbackCoords(scanMeta, settings)
+            if (fallbackCoords != null) {
+                return dispatchTapWithPassThrough(fallbackCoords.first, fallbackCoords.second, tapDurationMs)
+            }
+            return false
+        }
+
+        // Intento 1 de pulsar OFERTAR
+        val firstDispatched = performOfferClick(meta, preferCoordDirectly = false)
+        if (!firstDispatched) {
+            Log.w(TAG, "OFERTAR_NO_ENCONTRADO | Cnt:$usedAmount | sin nodo ni coordenada de envío")
+            return false
+        }
+
+        delay(COUNTER_SUBMIT_RETRY_CHECK_MS)
+        if (!serviceActive) return false
+
+        val postPair = rescanWindowMetaWithTexts()
+        val modalStillOpen = postPair != null &&
+            postPair.first.counterInputNode != null &&
+            hasCounterOfferViewOpen(postPair.first, cardCount = 1)
+        if (!modalStillOpen) {
+            Log.i(TAG, "OFERTAR_OK | Cnt:$usedAmount | modal cerrado tras envío")
+            finalizeSubmittedCounter(usedAmount)
+            return true
+        }
+
+        val postMeta = postPair!!.first
+        val postTexts = postPair.second
+        val postSubmit = resolveBestCounterSubmitNode(postMeta)
+        if (hasCounterInputErrorOrRedState(postMeta.counterInputNode, postSubmit, postTexts, usedAmount, pendingCounterOriginalOffer)) {
+            Log.w(TAG, "OFERTAR_RECHAZO_ROJO | Cnt:$usedAmount | error o tope al intentar ofertar")
+            return false
+        }
+
+        // Reintento único tras ~400 ms si el modal sigue abierto sin error rojo
+        Log.w(TAG, "OFERTAR_REINTENTO | Cnt:$usedAmount | modal sigue abierto tras ${COUNTER_SUBMIT_RETRY_CHECK_MS}ms")
+        val retryReady = if (dismissSoftKeyboardIfCovering(postSubmit)) {
+            delay(KEYBOARD_HIDE_WAIT_MS)
+            rescanWindowMetaWithTexts() ?: postPair
+        } else {
+            postPair
+        }
+        val retryMeta = retryReady.first
+        val retryDispatched = performOfferClick(retryMeta, preferCoordDirectly = true)
+        if (!retryDispatched) {
+            Log.w(TAG, "OFERTAR_NO_ENCONTRADO | Cnt:$usedAmount | sin botón ni coordenada en reintento")
+            return false
+        }
+
+        delay(COUNTER_SUBMIT_RETRY_CHECK_MS)
+        if (!serviceActive) return false
+        val finalPair = rescanWindowMetaWithTexts()
+        val stillOpenAfterRetry = finalPair != null &&
+            finalPair.first.counterInputNode != null &&
+            hasCounterOfferViewOpen(finalPair.first, cardCount = 1)
+        if (!stillOpenAfterRetry) {
+            Log.i(TAG, "OFERTAR_OK | Cnt:$usedAmount | enviado tras reintento")
+            finalizeSubmittedCounter(usedAmount)
+            return true
+        }
+
+        Log.w(TAG, "OFERTAR_NO_ENCONTRADO | Cnt:$usedAmount | modal siguió abierto tras reintento")
+        return false
+    }
+
+    private suspend fun dispatchTapWithPassThrough(
+        x: Float,
+        y: Float,
+        tapDurationMs: Long,
+    ): Boolean {
+        val dm = resources.displayMetrics
+        val safeX = x.coerceIn(2f, (dm.widthPixels - 2).coerceAtLeast(2).toFloat())
+        val safeY = y.coerceIn(2f, (dm.heightPixels - 2).coerceAtLeast(2).toFloat())
+        FloatingBubbleService.setAutomationPassThrough(true)
+        return try {
+            RapidFireEngine.dispatchUltraFastTap(
+                service = this@InDriverAccessibilityService,
+                x = safeX,
+                y = safeY,
+                durationMs = tapDurationMs
+            )
+        } finally {
+            delay(40L)
+            FloatingBubbleService.setAutomationPassThrough(false)
+        }
+    }
+
+    private fun getSoftKeyboardWindowBounds(): Rect? {
+        val winList = runCatching { windows }.getOrNull() ?: return null
+        for (win in winList) {
+            if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                val r = Rect()
+                win.getBoundsInScreen(r)
+                return r
+            }
+        }
+        return null
+    }
+
+    private fun dismissSoftKeyboardIfCovering(submitNode: AccessibilityNodeInfo?): Boolean {
+        val imeRect = getSoftKeyboardWindowBounds() ?: return false
+        val shouldHide = if (submitNode == null || !submitNode.isVisibleToUser) {
+            true
+        } else {
+            val r = Rect()
+            submitNode.getBoundsInScreen(r)
+            r.isEmpty || (!imeRect.isEmpty && (Rect.intersects(r, imeRect) || r.bottom >= imeRect.top - 8))
+        }
+        if (!shouldHide) return false
+        Log.i(TAG, "OFERTAR_TECLADO_OCULTANDO | ime=$imeRect")
+        runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+        return true
+    }
+
+    private fun resolveBestCounterSubmitNode(meta: InDriverTreeScanMeta): AccessibilityNodeInfo? {
+        val inputRect = meta.counterInputNode?.let { inp ->
+            Rect().also { inp.getBoundsInScreen(it) }.takeIf { !it.isEmpty }
+        }
+
+        val scoredExplicit = meta.counterSubmitCandidates
+            .asSequence()
+            .filter { cand ->
+                cand.node.isEnabled &&
+                    cand.node.isVisibleToUser &&
+                    !isCloseKeywordNode(cand.text, cand.desc) &&
+                    COUNTER_EXCLUDED_KEYWORDS.none { kw ->
+                        cand.text.contains(kw, ignoreCase = true) || cand.desc.contains(kw, ignoreCase = true)
+                    } &&
+                    (inputRect == null || cand.bounds.centerY() >= inputRect.top - 12)
+            }
+            .maxByOrNull { cand ->
+                var score = 0
+                val combined = "${cand.text} ${cand.desc}".lowercase()
+                if (combined.contains("ofertar") || combined.contains("enviar oferta") || combined.contains("proponer")) {
+                    score += 30_000
+                } else if (combined.contains("enviar") || combined.contains("ofrecer") || combined.contains("send")) {
+                    score += 20_000
+                }
+                if (inputRect != null && cand.bounds.top >= inputRect.bottom - 8) score += 10_000
+                if (cand.bounds.width() >= 220) score += 2_000
+                score += cand.bounds.centerY()
+                score
+            }
+        if (scoredExplicit != null) return scoredExplicit.node
+
+        meta.counterSubmitNode?.let { explicit ->
+            if (explicit.isEnabled && explicit.isVisibleToUser) {
+                val r = Rect()
+                explicit.getBoundsInScreen(r)
+                if (inputRect == null || r.isEmpty || r.centerY() >= inputRect.top - 12) {
+                    return explicit
+                }
+            }
+        }
+
+        findBottomModalSubmitNode(meta)?.let { return it }
+
+        val acceptFallback = meta.acceptButtonNode
+        if (acceptFallback != null && acceptFallback.isEnabled && acceptFallback.isVisibleToUser) {
+            val r = Rect()
+            acceptFallback.getBoundsInScreen(r)
+            if (inputRect == null || (!r.isEmpty && r.centerY() >= inputRect.top - 8)) {
+                return acceptFallback
+            }
+        }
+        return null
+    }
+
+    private fun findBottomModalSubmitNode(meta: InDriverTreeScanMeta): AccessibilityNodeInfo? {
+        val inputNode = meta.counterInputNode ?: return null
+        val inputRect = Rect().also { inputNode.getBoundsInScreen(it) }
+        if (inputRect.isEmpty) return null
+
+        val dm = resources.displayMetrics
+        val minWidth = (dm.widthPixels * 0.35f).toInt().coerceAtLeast(180)
+        val closeBounds = meta.closeButtonBounds
+        return meta.modalClickableButtonCandidates
+            .asSequence()
+            .filter { cand ->
+                cand.node.isEnabled &&
+                    cand.node.isVisibleToUser &&
+                    cand.bounds.top >= inputRect.bottom - 12 &&
+                    cand.bounds.width() >= minWidth &&
+                    cand.bounds.height() in 44..240 &&
+                    !isCloseKeywordNode(cand.text, cand.desc) &&
+                    COUNTER_EXCLUDED_KEYWORDS.none { kw ->
+                        cand.text.contains(kw, ignoreCase = true) || cand.desc.contains(kw, ignoreCase = true)
+                    } &&
+                    (closeBounds == null || !Rect.intersects(cand.bounds, closeBounds))
+            }
+            .maxByOrNull { cand -> cand.bounds.width() * 4 + cand.bounds.centerY() }
+            ?.node
+    }
+
+    private fun resolveCounterSubmitFallbackCoords(
+        meta: InDriverTreeScanMeta,
+        settings: BotSettings,
+    ): Pair<Float, Float>? {
+        if (settings.inDriverSubmitX > 0 && settings.inDriverSubmitY > 0) {
+            return settings.inDriverSubmitX.toFloat() to settings.inDriverSubmitY.toFloat()
+        }
+        findBottomModalSubmitNode(meta)?.let { btn ->
+            val r = Rect()
+            btn.getBoundsInScreen(r)
+            if (!r.isEmpty && r.centerX() > 0 && r.centerY() > 0) {
+                return r.centerX().toFloat() to r.centerY().toFloat()
+            }
+        }
+        val inputNode = meta.counterInputNode ?: return null
+        val inputRect = Rect().also { inputNode.getBoundsInScreen(it) }
+        if (inputRect.isEmpty) return null
+
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+        val imeTop = getSoftKeyboardWindowBounds()?.takeIf { !it.isEmpty && it.top > inputRect.bottom }?.top ?: screenHeight
+        val maxY = minOf(
+            imeTop - 48,
+            meta.closeButtonBounds?.let { it.top - 48 } ?: (screenHeight * 0.90f).toInt()
+        ).coerceAtLeast(inputRect.bottom + 48)
+        val targetY = (inputRect.bottom + 140).coerceIn(inputRect.bottom + 48, maxY)
+        return (screenWidth * 0.50f) to targetY.toFloat()
     }
 
     private fun closeDetailCardFromSequence(
@@ -1869,6 +2150,7 @@ class InDriverAccessibilityService : AccessibilityService() {
     ): Boolean {
         val sent = clickNodeOrBounds(submitNode, tapDurationMs)
         if (sent) {
+            Log.i(TAG, "OFERTAR_OK | Cnt:$usedAmount")
             finalizeSubmittedCounter(usedAmount)
         }
         return sent
@@ -2183,14 +2465,54 @@ class InDriverAccessibilityService : AccessibilityService() {
         if (meta.counterInputNode == null && isInput) {
             meta.counterInputNode = node
         }
-        if (meta.counterSubmitNode == null && isSubmit) {
-            meta.counterSubmitNode = node
+        if (isSubmit) {
+            val submitRect = Rect()
+            node.getBoundsInScreen(submitRect)
+            if (meta.counterSubmitNode == null) {
+                meta.counterSubmitNode = node
+            }
+            if (!submitRect.isEmpty) {
+                meta.counterSubmitCandidates.add(
+                    ScannedNodeBounds(
+                        node = node,
+                        bounds = submitRect,
+                        text = rawText.orEmpty(),
+                        desc = rawDesc.orEmpty(),
+                        viewId = rawId.orEmpty(),
+                        className = rawClass
+                    )
+                )
+            }
         }
 
         if (node.isEnabled && node.isVisibleToUser) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
             val hasBounds = !rect.isEmpty && rect.width() > 0 && rect.height() > 0
+
+            // Registrar botones clicables anchos del modal (respaldo si Ofertar no expone texto claro)
+            if (hasBounds &&
+                !isClose &&
+                !isExcludedKeyword &&
+                !isInput &&
+                !isQuickChip &&
+                !isArrow &&
+                !isPencil &&
+                (node.isClickable || node.parent?.isClickable == true) &&
+                rect.width() >= 180 &&
+                rect.height() in 44..240
+            ) {
+                meta.modalClickableButtonCandidates.add(
+                    ScannedNodeBounds(
+                        node = node,
+                        bounds = Rect(rect),
+                        text = rawText.orEmpty(),
+                        desc = rawDesc.orEmpty(),
+                        viewId = rawId.orEmpty(),
+                        className = rawClass
+                    )
+                )
+            }
 
             // Registrar controles vecinos a ignorar (Aceptar, Cerrar, Cancelar, chips de tarifa, Enviar, EditText y textos ajenos a flecha/lápiz)
             if (hasBounds && !isArrow && !isPencil) {
@@ -2929,7 +3251,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         originalOffer: Int,
     ): Boolean {
         if (!inputNode?.error?.toString().isNullOrBlank()) return true
-        if (submitNode == null || !submitNode.isEnabled) return true
+        if (submitNode != null && !submitNode.isEnabled) return true
         if (extractMaxAllowedCounterFromTexts(texts, targetAmount, originalOffer) != null) return true
         return texts.any { raw ->
             val clean = raw.trim()
@@ -3034,6 +3356,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         viewId: String?,
     ): Boolean {
         if (!node.isEnabled || !node.isVisibleToUser) return false
+        if (node.parent?.isEnabled == false) return false
         if (isPencilCounterNode(node, text, desc, viewId)) return false
         val isExcludedText = COUNTER_EXCLUDED_KEYWORDS.any { kw ->
             (!text.isNullOrEmpty() && text.contains(kw, ignoreCase = true)) ||
@@ -3041,16 +3364,21 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
         if (isExcludedText) return false
 
+        val hasActionableAncestorOrSelf = node.isClickable ||
+            node.parent?.isClickable == true ||
+            node.parent?.parent?.isClickable == true ||
+            node.parent?.parent?.parent?.isClickable == true ||
+            node.className?.toString()?.contains("Button", ignoreCase = true) == true
+
         val matchesSubmitText = COUNTER_SUBMIT_KEYWORDS.any { kw ->
             (!text.isNullOrEmpty() && text.contains(kw, ignoreCase = true)) ||
                 (!desc.isNullOrEmpty() && desc.contains(kw, ignoreCase = true))
         }
-        if (matchesSubmitText) {
-            return node.isClickable || node.parent?.isClickable == true ||
-                node.className?.toString()?.contains("Button", ignoreCase = true) == true
+        if (matchesSubmitText && hasActionableAncestorOrSelf) {
+            return true
         }
         if (!viewId.isNullOrEmpty() && COUNTER_SUBMIT_VIEW_ID_KEYWORDS.any { viewId.contains(it, ignoreCase = true) }) {
-            return node.isClickable || node.parent?.isClickable == true
+            return hasActionableAncestorOrSelf
         }
         return false
     }
@@ -3654,6 +3982,8 @@ class InDriverAccessibilityService : AccessibilityService() {
         val clickableIconCandidates: MutableList<ScannedNodeBounds> = ArrayList(16),
         val visibleRectCandidates: MutableList<ScannedNodeBounds> = ArrayList(24),
         val excludedTargetBounds: MutableList<Rect> = ArrayList(24),
+        val counterSubmitCandidates: MutableList<ScannedNodeBounds> = ArrayList(8),
+        val modalClickableButtonCandidates: MutableList<ScannedNodeBounds> = ArrayList(16),
         var hasUnavailableText: Boolean = false,
     )
 
@@ -3677,8 +4007,10 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val DEFAULT_MANUAL_SWIPE_Y_RATIO = 0.84f
         private const val INPUT_OPEN_WAIT_MS = 300L
         private const val INPUT_OPEN_RETRY_WAIT_MS = 350L
-        private const val COUNTER_SUBMIT_VERIFY_DELAY_MS = 300L
-        private const val COUNTER_CAP_RETRY_DELAY_MS = 250L
+        private const val COUNTER_SUBMIT_VERIFY_DELAY_MS = 400L
+        private const val COUNTER_CAP_RETRY_DELAY_MS = 350L
+        private const val KEYBOARD_HIDE_WAIT_MS = 250L
+        private const val COUNTER_SUBMIT_RETRY_CHECK_MS = 400L
         private const val DUPLICATE_COOLDOWN_MS = 1800L
         private const val HIGH_PRIORITY_WINDOW_MS = 4000L
         private const val POST_CAPTURE_HOLD_MS = 2500L
@@ -3822,17 +4154,36 @@ class InDriverAccessibilityService : AccessibilityService() {
         )
         private val INPUT_EXCLUDED_ID_KEYWORDS = listOf("search", "comment", "chat", "message", "note")
         private val COUNTER_SUBMIT_KEYWORDS = listOf(
-            "enviar",
-            "ofrecer",
             "ofertar",
+            "enviar oferta",
+            "enviar",
+            "proponer",
+            "ofrecer",
+            "propose",
+            "hacer oferta",
+            "make offer",
+            "send offer",
             "send",
             "confirmar",
             "confirm",
             "listo",
             "aplicar",
-            "submit"
+            "submit",
+            "hecho",
+            "done"
         )
-        private val COUNTER_SUBMIT_VIEW_ID_KEYWORDS = listOf("send", "submit", "confirm_offer", "btn_offer")
+        private val COUNTER_SUBMIT_VIEW_ID_KEYWORDS = listOf(
+            "send",
+            "submit",
+            "confirm_offer",
+            "btn_offer",
+            "offer_btn",
+            "offer_button",
+            "btn_send",
+            "propose",
+            "done",
+            "confirm"
+        )
         private val COUNTER_EXCLUDED_KEYWORDS = listOf(
             "cancelar",
             "cancel",

@@ -3508,6 +3508,8 @@ class InDriverAccessibilityService : AccessibilityService() {
         val screenSig: String,
         val acceptNode: AccessibilityNodeInfo?,
         val acceptNodeBounds: Rect?,
+        val bottomPrimaryButtonNode: AccessibilityNodeInfo?,
+        val bottomPrimaryButtonBounds: Rect?,
         val timeOptionNode: AccessibilityNodeInfo?,
     )
 
@@ -3533,9 +3535,17 @@ class InDriverAccessibilityService : AccessibilityService() {
         rootPkg: String,
         targetMinutes: Int,
     ): MovilWindowScan {
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+        val minButtonHeightPx = (34f * dm.density).toInt().coerceAtLeast(48)
+
         val texts = ArrayList<String>(48)
         var acceptNode: AccessibilityNodeInfo? = null
         var fallbackAcceptNode: AccessibilityNodeInfo? = null
+        var bottomPrimaryButtonNode: AccessibilityNodeInfo? = null
+        var bottomPrimaryButtonBounds: Rect? = null
+        var bestBottomScore = -1
         var timeOptionNode: AccessibilityNodeInfo? = null
         var fallbackTimeOptionNode: AccessibilityNodeInfo? = null
         val queue = ArrayDeque<AccessibilityNodeInfo>(32)
@@ -3563,6 +3573,27 @@ class InDriverAccessibilityService : AccessibilityService() {
                     } else if (fallbackAcceptNode == null) {
                         fallbackAcceptNode = node
                     }
+                } else if (node.isVisibleToUser &&
+                    (node.isClickable || node.className?.toString()?.contains("Button", ignoreCase = true) == true) &&
+                    !MovilEngine.isExcludedAcceptText(t, d) &&
+                    !MovilEngine.isArrivalTimeOptionMatch(t, d, targetMinutes)
+                ) {
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    if (!rect.isEmpty &&
+                        rect.centerY() >= (screenHeight * 0.62f).toInt() &&
+                        rect.bottom <= (screenHeight * 0.98f).toInt() &&
+                        rect.width() >= (screenWidth * 0.42f).toInt() &&
+                        rect.height() >= minButtonHeightPx &&
+                        rect.height() <= (screenHeight * 0.20f).toInt()
+                    ) {
+                        val score = rect.width() + rect.centerY()
+                        if (score > bestBottomScore) {
+                            bestBottomScore = score
+                            bottomPrimaryButtonNode = node
+                            bottomPrimaryButtonBounds = rect
+                        }
+                    }
                 }
             }
             for (i in 0 until node.childCount) {
@@ -3578,6 +3609,8 @@ class InDriverAccessibilityService : AccessibilityService() {
             screenSig = "${rootPkg}_${texts.hashCode()}",
             acceptNode = resolvedAcceptNode,
             acceptNodeBounds = resolvedAcceptBounds,
+            bottomPrimaryButtonNode = bottomPrimaryButtonNode,
+            bottomPrimaryButtonBounds = bottomPrimaryButtonBounds,
             timeOptionNode = timeOptionNode ?: fallbackTimeOptionNode,
         )
     }
@@ -3642,8 +3675,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         if (scan.screenSig == movilLastHandledSignature) return
 
         // 2) Evaluar reglas del panel principal (recogida máx km, modalidades y M39/portería)
-        val acceptNode = scan.acceptNode
-        val hasIncomingContext = acceptNode != null || MovilEngine.hasIncomingServiceContext(scan.texts, cfg)
+        val hasIncomingContext = scan.acceptNode != null || MovilEngine.hasIncomingServiceContext(scan.texts, cfg)
         if (!hasIncomingContext) return
 
         val eval = MovilEngine.evaluateService(scan.texts, cfg)
@@ -3655,12 +3687,14 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3) Servicio válido: accesibilidad directa y respaldo por toque en coordenada sin puntero visible
-        val (fallbackX, fallbackY) = resolveMovilAcceptFallbackPoint(scan.acceptNodeBounds)
+        // 3) Servicio válido: botón "Voy por..."/Aceptar o botón azul inferior, sin punteros visibles
+        val targetAcceptNode = scan.acceptNode ?: scan.bottomPrimaryButtonNode
+        val targetBounds = scan.acceptNodeBounds ?: scan.bottomPrimaryButtonBounds
+        val (fallbackX, fallbackY) = resolveMovilAcceptFallbackPoint(targetBounds)
         movilLastShotMs = now
         movilLastHandledSignature = scan.screenSig
-        val dispatched = if (acceptNode != null) {
-            clickNodeOrBounds(acceptNode, cfg.gestureDurationMs)
+        val dispatched = if (targetAcceptNode != null) {
+            clickNodeOrBounds(targetAcceptNode, cfg.gestureDurationMs)
         } else {
             RapidFireEngine.dispatchUltraFastTap(
                 service = this,
@@ -3677,7 +3711,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                 initialScreenSig = scan.screenSig,
                 fallbackX = fallbackX,
                 fallbackY = fallbackY,
-                allowCoordinateFallback = acceptNode != null
+                allowCoordinateFallback = targetAcceptNode != null
             )
         }
     }
@@ -3749,8 +3783,9 @@ class InDriverAccessibilityService : AccessibilityService() {
             }
 
             if (allowCoordinateFallback && MovilEngine.evaluateService(liveScan.texts, liveCfg).shouldAccept) {
-                val (retryX, retryY) = if (liveScan.acceptNodeBounds != null) {
-                    resolveMovilAcceptFallbackPoint(liveScan.acceptNodeBounds)
+                val liveRetryBounds = liveScan.acceptNodeBounds ?: liveScan.bottomPrimaryButtonBounds
+                val (retryX, retryY) = if (liveRetryBounds != null) {
+                    resolveMovilAcceptFallbackPoint(liveRetryBounds)
                 } else {
                     fallbackX to fallbackY
                 }

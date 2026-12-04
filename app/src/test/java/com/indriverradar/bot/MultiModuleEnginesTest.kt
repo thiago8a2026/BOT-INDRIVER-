@@ -144,6 +144,18 @@ class MultiModuleEnginesTest {
         assertEquals(0.3, eval03Km.detectedPickupKm ?: 0.0, 0.001)
 
         assertFalse(MovilEngine.hasIncomingServiceContext(listOf("En línea", "Radio 5 km"), cashOnly))
+
+        assertTrue(MovilEngine.isAcceptButtonText("Voy por taxímetro", null))
+        assertTrue(MovilEngine.isAcceptButtonText("Voy por vale digital", null))
+        assertTrue(MovilEngine.isAcceptButtonText("Voy por tarifa dinámica", null))
+        assertFalse(MovilEngine.isAcceptButtonText("No voy por este servicio", null))
+        assertTrue(MovilEngine.isExcludedAcceptText("Conectarse", null))
+        assertTrue(MovilEngine.isExcludedAcceptText("Cerrar", null))
+
+        val fullDefault = MovilModuleConfig()
+        val cardVoyPorVale = listOf("Recogida: 300 m", "Voy por vale digital")
+        assertTrue(MovilEngine.hasIncomingServiceContext(cardVoyPorVale, fullDefault))
+        assertTrue(MovilEngine.evaluateService(cardVoyPorVale, fullDefault).shouldAccept)
     }
 
     @Test

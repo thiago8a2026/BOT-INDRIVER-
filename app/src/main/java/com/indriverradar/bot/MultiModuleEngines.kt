@@ -109,15 +109,15 @@ object MovilEngine {
         RegexOption.IGNORE_CASE
     )
     private val acceptKeywordRegex = Regex(
-        """\b(?:aceptar(?:\s+(?:servicio|viaje))?|tomar(?:\s+(?:servicio|viaje))?|confirmar\s+servicio|accept(?:\s+(?:service|ride))?)\b""",
+        """\b(?:aceptar(?:\s+(?:servicio|viaje))?|tomar(?:\s+(?:servicio|viaje))?|confirmar\s+servicio|accept(?:\s+(?:service|ride))?)\b|\bvoy\s+por\b""",
         RegexOption.IGNORE_CASE
     )
     private val excludedButtonRegex = Regex(
-        """\b(?:cerrar|cancelar|rechazar|omitir|no\s+gracias|close|cancel|reject)\b""",
+        """\b(?:cerrar|cancelar|rechazar|omitir|no\s+gracias|no\s+voy(?:\s+por)?|desconect(?:ar|arse)|conect(?:ar|arse)|mensaje|chat|llamar|close|cancel|reject)\b""",
         RegexOption.IGNORE_CASE
     )
     private val incomingServiceCueRegex = Regex(
-        """\b(?:nuevo\s+servicio|servicio\s+disponible|solicitud\s+de\s+(?:viaje|servicio)|aceptar\s+servicio|tomar\s+servicio|recogida)\b""",
+        """\b(?:nuevo\s+servicio|servicio\s+disponible|solicitud\s+de\s+(?:viaje|servicio)|aceptar\s+servicio|tomar\s+servicio|voy\s+por|recogida)\b""",
         RegexOption.IGNORE_CASE
     )
     private val postAcceptScreenRegex = Regex(
@@ -262,6 +262,12 @@ object MovilEngine {
             hasM39Porteria = hasM39,
             detectedPickupKm = pickupKm
         )
+    }
+
+    fun isExcludedAcceptText(text: String?, desc: String?): Boolean {
+        val combined = "${text.orEmpty()} ${desc.orEmpty()}".trim()
+        if (combined.isEmpty()) return false
+        return excludedButtonRegex.containsMatchIn(combined)
     }
 
     fun isAcceptButtonText(text: String?, desc: String?): Boolean {

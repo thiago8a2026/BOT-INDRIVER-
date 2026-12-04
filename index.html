@@ -256,6 +256,46 @@
 
     .alert-box.visible { display: block; }
 
+    .contact-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-top: 14px;
+    }
+
+    @media (max-width: 720px) {
+      .contact-grid { grid-template-columns: 1fr; }
+    }
+
+    .pay-box {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      display: grid;
+      gap: 10px;
+      align-content: start;
+    }
+
+    .nequi-highlight {
+      border-color: rgba(163, 255, 18, 0.45);
+      background: linear-gradient(180deg, rgba(163, 255, 18, 0.06), rgba(26, 34, 46, 0.95));
+    }
+
+    .nequi-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .btn-whatsapp {
+      background: #25d366;
+      color: #052010;
+      box-shadow: 0 10px 24px rgba(37, 211, 102, 0.22);
+    }
+
     .admin-card { border-color: rgba(163, 255, 18, 0.45); }
 
     .admin-auth-bar {
@@ -431,6 +471,57 @@
 
         <div id="publicErrorBox" class="alert-box" role="alert"></div>
       </aside>
+    </section>
+
+    <!-- Sección visible de Contacto (WhatsApp directo) y Pago (Nequi) -->
+    <section class="card" aria-label="Contacto y pago">
+      <h2 class="panel-title">Contacto y Pago — Código de Ingreso</h2>
+      <p class="panel-desc" style="margin-bottom:0;">
+        Solicita o confirma el pago por Nequi y envía el voucher por WhatsApp para recibir tu código de ingreso.
+      </p>
+
+      <div class="contact-grid">
+        <div class="pay-box">
+          <strong>WhatsApp Directo</strong>
+          <div class="code-meta">
+            Toca el enlace o botón para abrir WhatsApp con el mensaje prellenado hacia
+            <a
+              href="https://wa.me/573134303727?text=Hola%2C%20quiero%20confirmar%20el%20pago%20por%20Nequi%20(%245.000)%20y%20enviar%20el%20voucher%20para%20recibir%20mi%20c%C3%B3digo%20de%20ingreso."
+              target="_blank"
+              rel="noopener noreferrer"
+              style="color:var(--lime); font-weight:700; text-decoration:underline;"
+            >313 4303727 (+57 313 430 3727)</a>.
+          </div>
+          <a
+            id="btnWhatsAppContact"
+            href="https://wa.me/573134303727?text=Hola%2C%20quiero%20confirmar%20el%20pago%20por%20Nequi%20(%245.000)%20y%20enviar%20el%20voucher%20para%20recibir%20mi%20c%C3%B3digo%20de%20ingreso."
+            class="btn btn-whatsapp"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Abrir WhatsApp • 313 4303727
+          </a>
+        </div>
+
+        <div class="pay-box nequi-highlight">
+          <strong>Datos de Pago Nequi</strong>
+          <div class="nequi-row">
+            <div>
+              <div class="code-meta">Número Nequi:</div>
+              <div class="code-mono" style="font-size:1.15rem;">320 9217138</div>
+            </div>
+            <button id="btnCopyNequi" type="button" class="btn btn-lime btn-inline">
+              Copiar 3209217138
+            </button>
+          </div>
+          <div class="code-meta">
+            <strong>Titular:</strong> Andrez Lesmes &bull; <strong>Valor por defecto:</strong> <span class="highlight" style="font-weight:800;">$5.000</span>
+          </div>
+          <div class="code-meta">
+            El código de ingreso se entrega por WhatsApp (<span style="color:var(--text);">313 4303727</span>) tras enviar el voucher.
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Acceso exclusivo de Administrador con Google Sign-In -->
@@ -660,9 +751,32 @@
         await navigator.clipboard.writeText(text);
         authStatusText.textContent = `Copiado: ${text}`;
       } catch (_) {
-        alert(`Token: ${text}`);
+        const tmp = document.createElement("textarea");
+        tmp.value = text;
+        tmp.setAttribute("readonly", "");
+        tmp.style.position = "fixed";
+        tmp.style.opacity = "0";
+        document.body.appendChild(tmp);
+        tmp.select();
+        const copied = document.execCommand("copy");
+        document.body.removeChild(tmp);
+        if (copied) {
+          authStatusText.textContent = `Copiado: ${text}`;
+        } else {
+          alert(`Copia este dato: ${text}`);
+        }
       }
     }
+
+    const btnCopyNequi = document.getElementById("btnCopyNequi");
+    btnCopyNequi?.addEventListener("click", async () => {
+      await copyText("3209217138");
+      const original = btnCopyNequi.textContent;
+      btnCopyNequi.textContent = "¡Copiado!";
+      setTimeout(() => {
+        btnCopyNequi.textContent = original;
+      }, 1800);
+    });
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);

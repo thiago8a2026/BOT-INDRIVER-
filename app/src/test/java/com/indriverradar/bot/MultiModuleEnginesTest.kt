@@ -99,6 +99,54 @@ class MultiModuleEnginesTest {
     }
 
     @Test
+    fun `movil acepta servicio de 300 m con maxPickupKm 1_5 sin bloquear por texto de minutos ni trayecto`() {
+        val cashOnly = MovilModuleConfig(
+            maxPickupKm = 1.5,
+            allowCash = true,
+            allowCard = false,
+            allowNequi = false,
+            allowDaviplata = false,
+            allowPlataformaAzul = false,
+            requireM39Porteria = false,
+            arrivalMinutes = 4
+        )
+
+        val card300m = listOf(
+            "Hace 2 m",
+            "Trayecto: 4.5 km",
+            "300 m",
+            "Tiempo estimado: 2 minutos",
+            "Cra 27 # 34-10 Edificio Azul",
+            "Efectivo",
+            "Aceptar servicio"
+        )
+        assertFalse(MovilEngine.hasTimeSelectionScreenContext(card300m))
+        assertFalse(MovilEngine.isPostAcceptScreen(card300m))
+        assertTrue(MovilEngine.hasIncomingServiceContext(card300m, cashOnly))
+        val eval300m = MovilEngine.evaluateService(card300m, cashOnly)
+        assertTrue(eval300m.shouldAccept)
+        assertEquals(0.3, eval300m.detectedPickupKm ?: 0.0, 0.001)
+
+        val card300MetrosSinBotonTexto = listOf(
+            "Radio 5 km",
+            "Recogida: 300 metros",
+            "Calle Azul 12-34",
+            "Efectivo"
+        )
+        assertTrue(MovilEngine.hasIncomingServiceContext(card300MetrosSinBotonTexto, cashOnly))
+        val evalMetros = MovilEngine.evaluateService(card300MetrosSinBotonTexto, cashOnly)
+        assertTrue(evalMetros.shouldAccept)
+        assertEquals(0.3, evalMetros.detectedPickupKm ?: 0.0, 0.001)
+
+        val card03Km = listOf("0.3 km", "Efectivo", "Aceptar servicio")
+        val eval03Km = MovilEngine.evaluateService(card03Km, cashOnly)
+        assertTrue(eval03Km.shouldAccept)
+        assertEquals(0.3, eval03Km.detectedPickupKm ?: 0.0, 0.001)
+
+        assertFalse(MovilEngine.hasIncomingServiceContext(listOf("En línea", "Radio 5 km"), cashOnly))
+    }
+
+    @Test
     fun `pemil aisla controles 3km 5km 7km y Mensaje y frena en pantalla post-captura`() {
         assertTrue(PemilEngine.isExcludedPemilControl("3 km", null, null))
         assertTrue(PemilEngine.isExcludedPemilControl("5 km", null, null))

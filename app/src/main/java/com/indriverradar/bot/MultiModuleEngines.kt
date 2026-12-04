@@ -82,25 +82,34 @@ object MovilEngine {
 
     private val cashRegex = Regex("""\befectivo\b|\bcash\b""", RegexOption.IGNORE_CASE)
     private val cardRegex = Regex(
-        """\btarjeta(?:\s+de\s+cr[eé]dito|\s+de\s+d[eé]bito)?\b|\bt\.?\s*cr[eé]dito\b|\bcr[eé]dito\b|\bd[eé]bito\b|\bdat[aá]fono\b|\bcard\b""",
+        """\btarjeta(?:\s+de\s+cr[eé]dito|\s+de\s+d[eé]bito)?\b|\bt\.?\s*cr[eé]dito\b|\bdat[aá]fono\b|\bcard\b|(?<!banco\s)(?<!banco\sde\s)(?<!cooperativa\s)\b(?:cr[eé]dito|d[eé]bito)\b""",
         RegexOption.IGNORE_CASE
     )
     private val nequiRegex = Regex("""\bnequi\b""", RegexOption.IGNORE_CASE)
     private val daviplataRegex = Regex("""\bdaviplata\b|\bdavi\b""", RegexOption.IGNORE_CASE)
     private val plataformaAzulRegex = Regex(
-        """\bplataforma\b|\bazul\b|\bcorporativ[oa]\b|\bvale\b""",
+        """\bplataforma\s*(?:/|-)?\s*azul\b|\bplataforma\b|\bcorporativ[oa]\b|(?<!edificio\s)(?<!barrio\s)(?<!el\s)\bvales?\b|(?<!edificio\s)(?<!barrio\s)(?<!lago\s)(?<!cielo\s)(?<!parque\s)(?<!conjunto\s)(?<!torre\s)(?<!calle\s)(?<!carrera\s)(?<!av\s)(?<!avenida\s)(?<!casa\s)(?<!plaza\s)(?<!la\s)\bazul\b""",
         RegexOption.IGNORE_CASE
     )
     private val m39PorteriaRegex = Regex(
-        """\bm\s*-?\s*39\b|\bporter[ií]a\b|\bporteria\b|(?:recargo|m39|porter[ií]a).*?1[.,]?000""",
+        """\bm\s*-?\s*39\b|\bporter[ií]a\b|\bporteria\b|(?:recargo|m\s*-?\s*39|porter[ií]a).*?1[.,]?000|1[.,]?000\s*(?:de\s*)?(?:porter[ií]a|m\s*-?\s*39|recargo)""",
         RegexOption.IGNORE_CASE
     )
     private val distanceRegex = Regex(
-        """~?\s*(\d+(?:[.,]\d+)?)\s*(kms?|mts?|metros?|meters?|m)\b""",
+        """~?(\d+(?:[.,]\d+)?)\s*(kil[oó]metros?|kms?|mts?|metros?|meters?|m)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val timeAgoPrefixRegex = Regex("""\bhace\s*$""", RegexOption.IGNORE_CASE)
+    private val pickupLabelRegex = Regex(
+        """\b(?:recogida|distancia(?:\s+de\s+recogida)?|pasajero|tu\s+ubicaci[oó]n|a\s+tu\s+ubicaci[oó]n|est[aá]\s+a|pickup)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val nonPickupDistanceRegex = Regex(
+        """\b(?:trayecto|destino|recorrido|viaje\s+de|hasta\s+el\s+destino|radio)\b""",
         RegexOption.IGNORE_CASE
     )
     private val acceptKeywordRegex = Regex(
-        """\b(?:aceptar(?:\s+servicio)?|tomar(?:\s+servicio)?|accept(?:\s+service)?)\b""",
+        """\b(?:aceptar(?:\s+(?:servicio|viaje))?|tomar(?:\s+(?:servicio|viaje))?|confirmar\s+servicio|accept(?:\s+(?:service|ride))?)\b""",
         RegexOption.IGNORE_CASE
     )
     private val excludedButtonRegex = Regex(
@@ -142,28 +151,56 @@ object MovilEngine {
     }
 
     fun extractFirstPickupKm(texts: List<String>): Double? {
+        var firstNeutralKm: Double? = null
         for (raw in texts) {
-            val match = distanceRegex.find(raw) ?: continue
-            val value = OfferParser.parseLocalizedNumber(match.groupValues[1]) ?: continue
-            val unit = match.groupValues[2].lowercase()
-            val km = if (unit.startsWith("k")) value else value / 1000.0
-            if (km.isFinite() && km >= 0.0 && km <= 200.0) return km
+            if (raw.isBlank()) continue
+            val isPickupLabeled = pickupLabelRegex.containsMatchIn(raw)
+            val isNonPickupLabeled = nonPickupDistanceRegex.containsMatchIn(raw)
+            if (isNonPickupLabeled && !isPickupLabeled) continue
+
+            for (match in distanceRegex.findAll(raw)) {
+                val prefixStart = (match.range.first - 12).coerceAtLeast(0)
+                val prefix = raw.substring(prefixStart, match.range.first)
+                if (timeAgoPrefixRegex.containsMatchIn(prefix)) continue
+
+                val value = OfferParser.parseLocalizedNumber(match.groupValues[1]) ?: continue
+                val unit = match.groupValues[2].lowercase()
+                val km = if (unit.startsWith("k")) value else value / 1000.0
+                if (!km.isFinite() || km < 0.0 || km > 200.0) continue
+
+                if (isPickupLabeled) return km
+                if (firstNeutralKm == null) {
+                    firstNeutralKm = km
+                }
+            }
         }
-        return null
+        return firstNeutralKm
+    }
+
+    fun hasExplicitAcceptAction(texts: List<String>): Boolean {
+        return texts.any { isAcceptButtonText(it, null) }
     }
 
     fun hasIncomingServiceContext(texts: List<String>, config: MovilModuleConfig): Boolean {
-        if (texts.isEmpty() || isPostAcceptScreen(texts) || hasTimeSelectionScreenContext(texts)) {
+        if (texts.isEmpty() ||
+            RapidFireEngine.containsUnavailableState(texts) ||
+            isPostAcceptScreen(texts) ||
+            hasTimeSelectionScreenContext(texts)
+        ) {
             return false
         }
-        if (extractFirstPickupKm(texts) != null) return true
-        if (detectPaymentModalities(texts).isNotEmpty()) return true
-        if (hasM39OrPorteria(texts)) return true
-        return texts.any { it.isNotBlank() && incomingServiceCueRegex.containsMatchIn(it) }
+        if (hasExplicitAcceptAction(texts)) return true
+        if (texts.any { it.isNotBlank() && incomingServiceCueRegex.containsMatchIn(it) }) return true
+
+        val pickupKm = extractFirstPickupKm(texts)
+        val hasModality = detectPaymentModalities(texts).isNotEmpty()
+        val hasM39 = hasM39OrPorteria(texts)
+        return pickupKm != null && (hasModality || hasM39)
     }
 
     fun isPostAcceptScreen(texts: List<String>): Boolean {
         if (hasTimeSelectionScreenContext(texts)) return true
+        if (hasExplicitAcceptAction(texts)) return false
         return texts.any { it.isNotBlank() && postAcceptScreenRegex.containsMatchIn(it) }
     }
 
@@ -256,7 +293,9 @@ object MovilEngine {
                 matchedAllowedCount++
             }
         }
-        return hasPrompt || matchedAllowedCount >= 3
+        if (matchedAllowedCount >= 3) return true
+        if (hasExplicitAcceptAction(texts)) return false
+        return hasPrompt && matchedAllowedCount >= 2
     }
 }
 

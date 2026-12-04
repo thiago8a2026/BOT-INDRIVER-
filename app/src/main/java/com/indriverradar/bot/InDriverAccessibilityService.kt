@@ -3507,6 +3507,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         val texts: List<String>,
         val screenSig: String,
         val acceptNode: AccessibilityNodeInfo?,
+        val acceptNodeBounds: Rect?,
         val timeOptionNode: AccessibilityNodeInfo?,
     )
 
@@ -3516,6 +3517,17 @@ class InDriverAccessibilityService : AccessibilityService() {
         movilPendingAcceptScreenSig = null
     }
 
+    private fun resolveMovilAcceptFallbackPoint(acceptBounds: Rect?): Pair<Float, Float> {
+        val dm = resources.displayMetrics
+        val screenWidth = dm.widthPixels.coerceAtLeast(720)
+        val screenHeight = dm.heightPixels.coerceAtLeast(1280)
+        if (acceptBounds != null && !acceptBounds.isEmpty && acceptBounds.centerX() > 0 && acceptBounds.centerY() > 0) {
+            return acceptBounds.centerX().toFloat().coerceIn(1f, screenWidth - 1f) to
+                acceptBounds.centerY().toFloat().coerceIn(1f, screenHeight - 1f)
+        }
+        return (screenWidth * 0.50f) to (screenHeight * 0.87f)
+    }
+
     private fun scanMovilWindow(
         root: AccessibilityNodeInfo,
         rootPkg: String,
@@ -3523,11 +3535,13 @@ class InDriverAccessibilityService : AccessibilityService() {
     ): MovilWindowScan {
         val texts = ArrayList<String>(48)
         var acceptNode: AccessibilityNodeInfo? = null
+        var fallbackAcceptNode: AccessibilityNodeInfo? = null
         var timeOptionNode: AccessibilityNodeInfo? = null
+        var fallbackTimeOptionNode: AccessibilityNodeInfo? = null
         val queue = ArrayDeque<AccessibilityNodeInfo>(32)
         queue.add(root)
         var visited = 0
-        while (queue.isNotEmpty() && visited < 180) {
+        while (queue.isNotEmpty() && visited < 420) {
             val node = queue.removeFirst()
             visited++
             val t = node.text?.toString()?.trim()
@@ -3535,27 +3549,36 @@ class InDriverAccessibilityService : AccessibilityService() {
             if (!t.isNullOrEmpty()) texts.add(t)
             if (!d.isNullOrEmpty() && d != t) texts.add(d)
 
-            if (node.isEnabled && node.isVisibleToUser) {
-                if (timeOptionNode == null &&
-                    MovilEngine.isArrivalTimeOptionMatch(t, d, targetMinutes)
-                ) {
-                    timeOptionNode = node
+            if (node.isEnabled) {
+                if (MovilEngine.isArrivalTimeOptionMatch(t, d, targetMinutes)) {
+                    if (node.isVisibleToUser && timeOptionNode == null) {
+                        timeOptionNode = node
+                    } else if (fallbackTimeOptionNode == null) {
+                        fallbackTimeOptionNode = node
+                    }
                 }
-                if (acceptNode == null &&
-                    MovilEngine.isAcceptButtonText(t, d)
-                ) {
-                    acceptNode = node
+                if (MovilEngine.isAcceptButtonText(t, d)) {
+                    if (node.isVisibleToUser && acceptNode == null) {
+                        acceptNode = node
+                    } else if (fallbackAcceptNode == null) {
+                        fallbackAcceptNode = node
+                    }
                 }
             }
             for (i in 0 until node.childCount) {
                 node.getChild(i)?.let { queue.addLast(it) }
             }
         }
+        val resolvedAcceptNode = acceptNode ?: fallbackAcceptNode
+        val resolvedAcceptBounds = resolvedAcceptNode?.let { node ->
+            Rect().also { node.getBoundsInScreen(it) }.takeIf { !it.isEmpty }
+        }
         return MovilWindowScan(
             texts = texts,
             screenSig = "${rootPkg}_${texts.hashCode()}",
-            acceptNode = acceptNode,
-            timeOptionNode = timeOptionNode,
+            acceptNode = resolvedAcceptNode,
+            acceptNodeBounds = resolvedAcceptBounds,
+            timeOptionNode = timeOptionNode ?: fallbackTimeOptionNode,
         )
     }
 
@@ -3588,8 +3611,9 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        val isTimeScreen = (now < movilAwaitingTimeUntilMs && scan.timeOptionNode != null) ||
-            MovilEngine.hasTimeSelectionScreenContext(scan.texts)
+        val hasExplicitAccept = scan.acceptNode != null || MovilEngine.hasExplicitAcceptAction(scan.texts)
+        val isTimeScreen = MovilEngine.hasTimeSelectionScreenContext(scan.texts) ||
+            (now < movilAwaitingTimeUntilMs && scan.timeOptionNode != null && !hasExplicitAccept)
         val isPostAccept = MovilEngine.isPostAcceptScreen(scan.texts)
         val screenChangedFromPendingAccept =
             movilPendingAcceptScreenSig != null && scan.screenSig != movilPendingAcceptScreenSig
@@ -3618,7 +3642,9 @@ class InDriverAccessibilityService : AccessibilityService() {
         if (scan.screenSig == movilLastHandledSignature) return
 
         // 2) Evaluar reglas del panel principal (recogida máx km, modalidades y M39/portería)
-        val acceptNode = scan.acceptNode ?: return
+        val acceptNode = scan.acceptNode
+        val hasIncomingContext = acceptNode != null || MovilEngine.hasIncomingServiceContext(scan.texts, cfg)
+        if (!hasIncomingContext) return
 
         val eval = MovilEngine.evaluateService(scan.texts, cfg)
         if (!eval.shouldAccept) {
@@ -3629,14 +3655,30 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3) Servicio válido: disparo directo por accesibilidad (sin punteros)
+        // 3) Servicio válido: accesibilidad directa y respaldo por toque en coordenada sin puntero visible
+        val (fallbackX, fallbackY) = resolveMovilAcceptFallbackPoint(scan.acceptNodeBounds)
         movilLastShotMs = now
         movilLastHandledSignature = scan.screenSig
-        if (clickNodeOrBounds(acceptNode, cfg.gestureDurationMs)) {
+        val dispatched = if (acceptNode != null) {
+            clickNodeOrBounds(acceptNode, cfg.gestureDurationMs)
+        } else {
+            RapidFireEngine.dispatchUltraFastTap(
+                service = this,
+                x = fallbackX,
+                y = fallbackY,
+                durationMs = cfg.gestureDurationMs
+            )
+        }
+        if (dispatched) {
             movilPendingAcceptScreenSig = scan.screenSig
             movilAwaitingTimeUntilMs = now + MOVIL_AWAIT_TIME_WINDOW_MS
             reportMovilAccepted(eval)
-            scheduleMovilPostAcceptTimeCheck(scan.screenSig)
+            scheduleMovilPostAcceptTimeCheck(
+                initialScreenSig = scan.screenSig,
+                fallbackX = fallbackX,
+                fallbackY = fallbackY,
+                allowCoordinateFallback = acceptNode != null
+            )
         }
     }
 
@@ -3668,7 +3710,12 @@ class InDriverAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun scheduleMovilPostAcceptTimeCheck(initialScreenSig: String) {
+    private fun scheduleMovilPostAcceptTimeCheck(
+        initialScreenSig: String,
+        fallbackX: Float,
+        fallbackY: Float,
+        allowCoordinateFallback: Boolean,
+    ) {
         movilTimeCheckJob?.cancel()
         movilTimeCheckJob = serviceScope.launch {
             delay(MOVIL_ACCEPT_VERIFY_DELAY_MS)
@@ -3681,15 +3728,62 @@ class InDriverAccessibilityService : AccessibilityService() {
             val livePkg = liveRoot.packageName?.toString().orEmpty()
             if (liveCfg.targetPackage.isNotEmpty() && livePkg != liveCfg.targetPackage) return@launch
             val liveScan = scanMovilWindow(liveRoot, livePkg, liveCfg.arrivalMinutes)
-
-            if (liveScan.screenSig != initialScreenSig || MovilEngine.isPostAcceptScreen(liveScan.texts)) {
+            if (RapidFireEngine.containsUnavailableState(liveScan.texts)) {
                 movilPendingAcceptScreenSig = null
+                movilAwaitingTimeUntilMs = 0L
+                return@launch
             }
 
-            val timeReady = (System.currentTimeMillis() < movilAwaitingTimeUntilMs && liveScan.timeOptionNode != null) ||
-                MovilEngine.hasTimeSelectionScreenContext(liveScan.texts)
-            if (timeReady && liveScan.timeOptionNode != null && liveScan.screenSig != movilLastHandledSignature) {
-                selectMovilArrivalTime(liveScan.timeOptionNode, liveScan.screenSig, liveCfg, System.currentTimeMillis())
+            val hasExplicitAccept = liveScan.acceptNode != null || MovilEngine.hasExplicitAcceptAction(liveScan.texts)
+            val isPostAccept = MovilEngine.isPostAcceptScreen(liveScan.texts)
+            val timeReady = MovilEngine.hasTimeSelectionScreenContext(liveScan.texts) ||
+                (System.currentTimeMillis() < movilAwaitingTimeUntilMs && liveScan.timeOptionNode != null && !hasExplicitAccept)
+            val screenChanged = liveScan.screenSig != initialScreenSig
+
+            if (screenChanged || isPostAccept || timeReady) {
+                movilPendingAcceptScreenSig = null
+                if (timeReady && liveScan.timeOptionNode != null && liveScan.screenSig != movilLastHandledSignature) {
+                    selectMovilArrivalTime(liveScan.timeOptionNode, liveScan.screenSig, liveCfg, System.currentTimeMillis())
+                }
+                return@launch
+            }
+
+            if (allowCoordinateFallback && MovilEngine.evaluateService(liveScan.texts, liveCfg).shouldAccept) {
+                val (retryX, retryY) = if (liveScan.acceptNodeBounds != null) {
+                    resolveMovilAcceptFallbackPoint(liveScan.acceptNodeBounds)
+                } else {
+                    fallbackX to fallbackY
+                }
+                RapidFireEngine.dispatchUltraFastTap(
+                    service = this@InDriverAccessibilityService,
+                    x = retryX,
+                    y = retryY,
+                    durationMs = liveCfg.gestureDurationMs
+                )
+                delay(MOVIL_ACCEPT_VERIFY_DELAY_MS)
+                if (!isActive || !serviceActive || !LicenseSessionGuard.isOperationAuthorized()) return@launch
+                val afterTapRoot = rootInActiveWindow ?: return@launch
+                val afterTapPkg = afterTapRoot.packageName?.toString().orEmpty()
+                if (liveCfg.targetPackage.isNotEmpty() && afterTapPkg != liveCfg.targetPackage) return@launch
+                val afterTapScan = scanMovilWindow(afterTapRoot, afterTapPkg, liveCfg.arrivalMinutes)
+                movilPendingAcceptScreenSig = null
+                val afterHasExplicitAccept =
+                    afterTapScan.acceptNode != null || MovilEngine.hasExplicitAcceptAction(afterTapScan.texts)
+                val afterTimeReady = MovilEngine.hasTimeSelectionScreenContext(afterTapScan.texts) ||
+                    (System.currentTimeMillis() < movilAwaitingTimeUntilMs &&
+                        afterTapScan.timeOptionNode != null &&
+                        !afterHasExplicitAccept)
+                if (afterTimeReady &&
+                    afterTapScan.timeOptionNode != null &&
+                    afterTapScan.screenSig != movilLastHandledSignature
+                ) {
+                    selectMovilArrivalTime(
+                        afterTapScan.timeOptionNode,
+                        afterTapScan.screenSig,
+                        liveCfg,
+                        System.currentTimeMillis()
+                    )
+                }
             }
         }
     }
@@ -4602,7 +4696,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val HIGH_PRIORITY_WINDOW_MS = 4000L
         private const val POST_CAPTURE_HOLD_MS = 2500L
         private const val DISPATCH_IN_FLIGHT_TIMEOUT_MS = 180L
-        private const val MOVIL_ACCEPT_VERIFY_DELAY_MS = 260L
+        private const val MOVIL_ACCEPT_VERIFY_DELAY_MS = 220L
         private const val MOVIL_AWAIT_TIME_WINDOW_MS = 6000L
         private const val MOVIL_POST_ACCEPT_HOLD_MS = 1800L
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"

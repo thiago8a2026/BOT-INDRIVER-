@@ -363,6 +363,10 @@ class FloatingBubbleService : Service() {
         }
 
         btnPickPoint.setOnClickListener {
+            if (BotConfig.getSettings(this).activeProfileId == BotConfig.PROFILE_MOVIL) {
+                showShortToast("Móvil opera solo por accesibilidad (sin punteros).")
+                return@setOnClickListener
+            }
             ensureTargetPickerOnMainThread()
         }
 
@@ -560,16 +564,18 @@ class FloatingBubbleService : Service() {
         )
         layoutSectionProfilesBody?.visibility = if (profilesSectionExpanded) View.VISIBLE else View.GONE
 
+        val isMovil = active.id == BotConfig.PROFILE_MOVIL
         val activeCount = listOf(active.horizontal.enabled, active.vertical.enabled, active.tap.enabled).count { it }
         val lockText = getString(if (bundle.locked) R.string.pointer_mode_locked else R.string.pointer_mode_move)
         val ptrArrow = if (pointersSectionExpanded) "▾" else "▸"
+        btnSectionPointersHeader?.visibility = if (isMovil) View.GONE else View.VISIBLE
         btnSectionPointersHeader?.text = getString(
             R.string.overlay_section_pointers_fmt,
             activeCount,
             lockText,
             ptrArrow
         )
-        layoutPointerControls?.visibility = if (pointersSectionExpanded) View.VISIBLE else View.GONE
+        layoutPointerControls?.visibility = if (!isMovil && pointersSectionExpanded) View.VISIBLE else View.GONE
 
         styleChipToggle(btnPtrHorizToggle, active.horizontal.enabled, R.color.radar_cyan)
         btnPtrHorizDir?.text = active.horizontalDir.badge
@@ -645,6 +651,11 @@ class FloatingBubbleService : Service() {
         val active = bundle.activeProfile
         val profileChanged = renderedPointerProfileId != active.id
         renderedPointerProfileId = active.id
+
+        if (active.id == BotConfig.PROFILE_MOVIL) {
+            removeAllOverlayPointers()
+            return
+        }
 
         for (kind in OverlayPointerKind.entries) {
             val state = active.pointerFor(kind)
@@ -1143,9 +1154,12 @@ class FloatingBubbleService : Service() {
                     )
                     showShortToast("Respaldo Aceptar inDriver fijado: ($cx, $cy).")
                 }
-                BotConfig.PROFILE_PEMIL, BotConfig.PROFILE_MOVIL -> {
+                BotConfig.PROFILE_PEMIL -> {
                     OverlayPointerConfig.savePointerCoords(this, OverlayPointerKind.TAP, cx, cy)
                     showShortToast("Área TAP ${latest.activeProfileId} centrada en ($cx, $cy).")
+                }
+                BotConfig.PROFILE_MOVIL -> {
+                    showShortToast("Móvil opera solo por accesibilidad (sin punteros).")
                 }
                 else -> {
                     val cfg = latest.rapidConfigFor(latest.activeProfileId)

@@ -359,6 +359,7 @@ object OverlayPointerConfig {
 
     fun togglePointerEnabled(context: Context, kind: OverlayPointerKind) {
         val current = getBundle(context)
+        if (current.activeProfileId == BotConfig.PROFILE_MOVIL) return
         val updatedProfiles = current.profiles.map { profile ->
             if (profile.id == current.activeProfileId) {
                 val ptr = profile.pointerFor(kind)
@@ -528,17 +529,28 @@ object OverlayPointerConfig {
         } else {
             defaultProfiles(context)
         }
+        val sanitizedProfiles = profiles.map { profile ->
+            if (profile.id == BotConfig.PROFILE_MOVIL) {
+                profile.copy(
+                    horizontal = profile.horizontal.copy(enabled = false),
+                    vertical = profile.vertical.copy(enabled = false),
+                    tap = profile.tap.copy(enabled = false),
+                )
+            } else {
+                profile
+            }
+        }
         val storedActiveId = sp.getString(KEY_ACTIVE_PROFILE_ID, null)
-        val validActiveId = if (profiles.any { it.id == storedActiveId }) {
+        val validActiveId = if (sanitizedProfiles.any { it.id == storedActiveId }) {
             storedActiveId!!
         } else {
-            profiles.first().id
+            sanitizedProfiles.first().id
         }
         return OverlayPointerBundle(
             activeProfileId = validActiveId,
             locked = sp.getBoolean(KEY_POINTERS_LOCKED, false),
             panelExpanded = sp.getBoolean(KEY_PANEL_EXPANDED, true),
-            profiles = profiles
+            profiles = sanitizedProfiles
         )
     }
 
@@ -555,8 +567,8 @@ object OverlayPointerConfig {
                 id = "movil",
                 name = "Móvil",
                 horizontal = OverlayPointerState(enabled = false, x = 0, y = 0),
-                vertical = OverlayPointerState(enabled = true, x = 0, y = 0),
-                tap = OverlayPointerState(enabled = true, x = 0, y = 0),
+                vertical = OverlayPointerState(enabled = false, x = 0, y = 0),
+                tap = OverlayPointerState(enabled = false, x = 0, y = 0),
             ),
             OverlayProfilePointers(
                 id = "taxsur",

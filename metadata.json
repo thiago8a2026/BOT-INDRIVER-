@@ -1,6 +1,6 @@
 {
-  "name": "InDriverRadarBot",
-  "description": "Asistente de automatización de ofertas para inDriver con reglas configurables y botón flotante ON/OFF.",
+  "name": "BOT DRIVER",
+  "description": "Asistente inteligente de conducción multiperfil para ganar servicios al instante.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

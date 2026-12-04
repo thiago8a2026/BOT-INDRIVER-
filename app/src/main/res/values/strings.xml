@@ -1,9 +1,18 @@
 <resources>
-    <string name="app_name">InDriverRadarBot</string>
-    <string name="accessibility_service_label">InDriverRadarBot Accesibilidad</string>
+    <string name="app_name">BOT DRIVER</string>
+    <string name="accessibility_service_label">BOT DRIVER Accesibilidad</string>
     <string name="accessibility_service_description">Lee las tarjetas de solicitud de viaje en inDriver, evalúa distancia de recogida, distancia del viaje y tarifa/km según tus parámetros, y pulsa Aceptar automáticamente cuando está activado.</string>
 
-    <string name="header_subtitle">Automatización inteligente para inDriver</string>
+    <string name="header_subtitle">Tu asistente de conducción para ganar servicios al instante.</string>
+    <string name="brand_word_bot">BOT</string>
+    <string name="brand_word_driver">DRIVER</string>
+    <string name="cd_bot_driver_logo">Logo BOT DRIVER</string>
+
+    <string name="splash_welcome_title">Bienvenido a BOT DRIVER</string>
+    <string name="splash_subtitle">Tu asistente de conducción para ganar servicios al instante.</string>
+    <string name="splash_whatsapp_info">Para información y código de ingreso, contacta a nuestro WhatsApp:</string>
+    <string name="splash_nequi_highlight">Nequi: 320 9217138 (Andrez Lesmes)</string>
+    <string name="splash_voucher_note">Envía el voucher al WhatsApp para recibir tu código de acceso.</string>
     <string name="section_status_title">Estado del Sistema</string>
     <string name="label_accessibility_status">Accesibilidad:</string>
     <string name="label_overlay_status">Permiso Overlay:</string>
@@ -107,9 +116,9 @@
     <string name="pointer_label_vertical">Y↕ Deslizar V</string>
     <string name="pointer_label_tap">TAP Rápido</string>
 
-    <string name="notif_channel_name">Control Flotante InDriverRadarBot</string>
+    <string name="notif_channel_name">Control Flotante BOT DRIVER</string>
     <string name="notif_channel_desc">Mantiene activo el botón flotante ON/OFF sobre la pantalla.</string>
-    <string name="notif_title">InDriverRadarBot activo</string>
+    <string name="notif_title">BOT DRIVER activo</string>
     <string name="notif_text_on">Bot ACTIVO • Aceptados: %1$d</string>
     <string name="notif_text_off">Bot PAUSADO • Aceptados: %1$d</string>
     <string name="notif_text_rapid_armed">Disparo Rápido ARMADO • Disparos: %1$d</string>

@@ -1333,7 +1333,7 @@ class FloatingBubbleService : Service() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setSmallIcon(R.drawable.ic_bot_driver_shield)
             .setContentTitle(getString(R.string.notif_title))
             .setContentText(contentText)
             .setOngoing(true)

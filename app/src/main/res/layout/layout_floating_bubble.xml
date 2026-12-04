@@ -12,6 +12,46 @@
     android:paddingEnd="6dp"
     android:paddingBottom="5dp">
 
+    <!-- Barra superior de marca con el nuevo logo BOT DRIVER -->
+    <LinearLayout
+        android:id="@+id/layoutBubbleBrandHeader"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="3dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="2dp"
+        android:paddingEnd="2dp">
+
+        <ImageView
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:contentDescription="@string/cd_bot_driver_logo"
+            android:src="@drawable/ic_bot_driver_shield" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="5dp"
+            android:fontFamily="sans-serif-black"
+            android:letterSpacing="0.06"
+            android:text="@string/brand_word_bot"
+            android:textColor="@color/text_primary"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="3dp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.12"
+            android:text="@string/brand_word_driver"
+            android:textColor="@color/radar_lime"
+            android:textSize="9sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
     <!-- 1. Barra principal compacta del bot (siempre visible sin saturar ni recortar bordes) -->
     <LinearLayout
         android:id="@+id/layoutBubbleMainRow"

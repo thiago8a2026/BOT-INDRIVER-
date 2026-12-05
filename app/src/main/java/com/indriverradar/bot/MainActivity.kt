@@ -363,6 +363,37 @@ class MainActivity : AppCompatActivity() {
         else -> 4
     }
 
+    private fun syncMovilFieldsIfIdle(movil: MovilModuleConfig) {
+        updatingMovilFieldsProgrammatically = true
+        try {
+            if (!etMovilTargetPackage.hasFocus() && etMovilTargetPackage.text?.toString() != movil.targetPackage) {
+                etMovilTargetPackage.setText(movil.targetPackage)
+            }
+            val pickupText = formatRate(movil.maxPickupKm)
+            if (!etMovilMaxPickupKm.hasFocus() && etMovilMaxPickupKm.text?.toString() != pickupText) {
+                etMovilMaxPickupKm.setText(pickupText)
+            }
+            if (switchMovilCash.isChecked != movil.allowCash) switchMovilCash.isChecked = movil.allowCash
+            if (switchMovilCard.isChecked != movil.allowCard) switchMovilCard.isChecked = movil.allowCard
+            if (switchMovilNequi.isChecked != movil.allowNequi) switchMovilNequi.isChecked = movil.allowNequi
+            if (switchMovilDaviplata.isChecked != movil.allowDaviplata) {
+                switchMovilDaviplata.isChecked = movil.allowDaviplata
+            }
+            if (switchMovilPlataformaAzul.isChecked != movil.allowPlataformaAzul) {
+                switchMovilPlataformaAzul.isChecked = movil.allowPlataformaAzul
+            }
+            if (switchMovilRequireM39.isChecked != movil.requireM39Porteria) {
+                switchMovilRequireM39.isChecked = movil.requireM39Porteria
+            }
+            val timeBtnId = arrivalTimeButtonId(movil.arrivalMinutes)
+            if (toggleMovilTimeGroup.checkedButtonId != timeBtnId) {
+                toggleMovilTimeGroup.check(timeBtnId)
+            }
+        } finally {
+            updatingMovilFieldsProgrammatically = false
+        }
+    }
+
     private fun applyProfileUi(profileId: String) {
         lastRenderedProfileId = profileId
         updatingProfileProgrammatically = true
@@ -576,6 +607,8 @@ class MainActivity : AppCompatActivity() {
                         ) {
                             applyProfileUi(settings.activeProfileId)
                             loadProfileSpecificFields(settings)
+                        } else if (settings.activeProfileId == BotConfig.PROFILE_MOVIL) {
+                            syncMovilFieldsIfIdle(settings.movilConfig)
                         } else {
                             val activeRapid = settings.rapidConfigFor(settings.activeProfileId)
                             if (switchRapidDirectMode.isChecked != activeRapid.directCoordinateMode) {

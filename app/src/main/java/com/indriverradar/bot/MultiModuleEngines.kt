@@ -96,7 +96,7 @@ object MovilEngine {
         RegexOption.IGNORE_CASE
     )
     private val distanceRegex = Regex(
-        """~?(\d+(?:[.,]\d+)?)\s*(kil[oó]metros?|kms?|mts?|metros?|meters?|m)\b""",
+        """(?<!\$)~?(\d+(?:[.,]\d+)?)\s*(kil[oó]metros?|kms?|mts?|metros?|meters?|m)\b""",
         RegexOption.IGNORE_CASE
     )
     private val timeAgoPrefixRegex = Regex("""\bhace\s*$""", RegexOption.IGNORE_CASE)

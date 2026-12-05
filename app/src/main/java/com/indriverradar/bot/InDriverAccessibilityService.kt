@@ -3519,6 +3519,65 @@ class InDriverAccessibilityService : AccessibilityService() {
         movilPendingAcceptScreenSig = null
     }
 
+    private fun matchesMovilTargetPackage(configuredPkg: String, candidatePkg: String): Boolean {
+        val cleanCfg = configuredPkg.trim()
+        if (cleanCfg.isEmpty()) return true
+        val cleanCandidate = candidatePkg.trim()
+        if (cleanCandidate.isEmpty()) return false
+        return if (cleanCfg.contains('.')) {
+            cleanCandidate.equals(cleanCfg, ignoreCase = true)
+        } else {
+            cleanCandidate.contains(cleanCfg, ignoreCase = true)
+        }
+    }
+
+    private fun isIgnoredMovilPackage(pkg: String): Boolean {
+        return pkg.isEmpty() || pkg == packageName || pkg in TARGET_PACKAGES || pkg == SYSTEM_UI_PACKAGE
+    }
+
+    private fun collectMovilCandidateRoots(
+        cfg: MovilModuleConfig,
+        eventPackage: String?,
+    ): List<Pair<AccessibilityNodeInfo, String>> {
+        val candidates = ArrayList<Pair<AccessibilityNodeInfo, String>>(4)
+        val seenRoots = ArrayList<AccessibilityNodeInfo>(4)
+
+        val winList = runCatching { windows }.getOrNull().orEmpty()
+        for (i in winList.indices.reversed()) {
+            val win = winList[i]
+            if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+            ) {
+                continue
+            }
+            val r = win.root ?: continue
+            val rPkg = r.packageName?.toString().orEmpty()
+            if (isIgnoredMovilPackage(rPkg)) continue
+            if (!matchesMovilTargetPackage(cfg.targetPackage, rPkg) &&
+                !matchesMovilTargetPackage(cfg.targetPackage, eventPackage.orEmpty())
+            ) {
+                continue
+            }
+            if (seenRoots.none { it == r }) {
+                seenRoots.add(r)
+                candidates.add(r to rPkg)
+            }
+        }
+
+        val activeRoot = rootInActiveWindow
+        if (activeRoot != null) {
+            val activePkg = activeRoot.packageName?.toString().orEmpty()
+            if (!isIgnoredMovilPackage(activePkg) &&
+                (matchesMovilTargetPackage(cfg.targetPackage, activePkg) ||
+                    matchesMovilTargetPackage(cfg.targetPackage, eventPackage.orEmpty())) &&
+                seenRoots.none { it == activeRoot }
+            ) {
+                candidates.add(activeRoot to activePkg)
+            }
+        }
+        return candidates
+    }
+
     private fun resolveMovilAcceptFallbackPoint(acceptBounds: Rect?): Pair<Float, Float> {
         val dm = resources.displayMetrics
         val screenWidth = dm.widthPixels.coerceAtLeast(720)
@@ -3528,6 +3587,41 @@ class InDriverAccessibilityService : AccessibilityService() {
                 acceptBounds.centerY().toFloat().coerceIn(1f, screenHeight - 1f)
         }
         return (screenWidth * 0.50f) to (screenHeight * 0.87f)
+    }
+
+    private fun collectClickableChildLabel(node: AccessibilityNodeInfo): String? {
+        val count = node.childCount.coerceAtMost(6)
+        if (count <= 0) return null
+        val sb = StringBuilder()
+        for (i in 0 until count) {
+            val child = node.getChild(i) ?: continue
+            val ct = child.text?.toString()?.trim()
+            val cd = child.contentDescription?.toString()?.trim()
+            if (!ct.isNullOrEmpty()) {
+                if (sb.isNotEmpty()) sb.append(' ')
+                sb.append(ct)
+            } else if (!cd.isNullOrEmpty()) {
+                if (sb.isNotEmpty()) sb.append(' ')
+                sb.append(cd)
+            }
+        }
+        return sb.toString().trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun dispatchMovilInvisibleTap(x: Float, y: Float, durationMs: Long): Boolean {
+        FloatingBubbleService.setAutomationPassThrough(true)
+        val dispatched = RapidFireEngine.dispatchUltraFastTap(
+            service = this,
+            x = x,
+            y = y,
+            durationMs = durationMs
+        ) {
+            FloatingBubbleService.setAutomationPassThrough(false)
+        }
+        if (!dispatched) {
+            FloatingBubbleService.setAutomationPassThrough(false)
+        }
+        return dispatched
     }
 
     private fun scanMovilWindow(
@@ -3560,6 +3654,15 @@ class InDriverAccessibilityService : AccessibilityService() {
             if (!d.isNullOrEmpty() && d != t) texts.add(d)
 
             if (node.isEnabled) {
+                val isClickableOrButton = node.isClickable ||
+                    node.className?.toString()?.contains("Button", ignoreCase = true) == true
+                val combinedChildLabel = if (t.isNullOrEmpty() && d.isNullOrEmpty() && isClickableOrButton) {
+                    collectClickableChildLabel(node)
+                } else {
+                    null
+                }
+                val matchT = t ?: combinedChildLabel
+
                 if (MovilEngine.isArrivalTimeOptionMatch(t, d, targetMinutes)) {
                     if (node.isVisibleToUser && timeOptionNode == null) {
                         timeOptionNode = node
@@ -3567,25 +3670,25 @@ class InDriverAccessibilityService : AccessibilityService() {
                         fallbackTimeOptionNode = node
                     }
                 }
-                if (MovilEngine.isAcceptButtonText(t, d)) {
+                if (MovilEngine.isAcceptButtonText(matchT, d)) {
                     if (node.isVisibleToUser && acceptNode == null) {
                         acceptNode = node
                     } else if (fallbackAcceptNode == null) {
                         fallbackAcceptNode = node
                     }
                 } else if (node.isVisibleToUser &&
-                    (node.isClickable || node.className?.toString()?.contains("Button", ignoreCase = true) == true) &&
-                    !MovilEngine.isExcludedAcceptText(t, d) &&
+                    isClickableOrButton &&
+                    !MovilEngine.isExcludedAcceptText(matchT, d) &&
                     !MovilEngine.isArrivalTimeOptionMatch(t, d, targetMinutes)
                 ) {
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
                     if (!rect.isEmpty &&
-                        rect.centerY() >= (screenHeight * 0.62f).toInt() &&
+                        rect.centerY() >= (screenHeight * 0.58f).toInt() &&
                         rect.bottom <= (screenHeight * 0.98f).toInt() &&
-                        rect.width() >= (screenWidth * 0.42f).toInt() &&
+                        rect.width() >= (screenWidth * 0.38f).toInt() &&
                         rect.height() >= minButtonHeightPx &&
-                        rect.height() <= (screenHeight * 0.20f).toInt()
+                        rect.height() <= (screenHeight * 0.22f).toInt()
                     ) {
                         val score = rect.width() + rect.centerY()
                         if (score > bestBottomScore) {
@@ -3615,26 +3718,70 @@ class InDriverAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun pickBestMovilScan(
+        candidates: List<Pair<AccessibilityNodeInfo, String>>,
+        cfg: MovilModuleConfig,
+        now: Long,
+    ): MovilWindowScan? {
+        var bestScan: MovilWindowScan? = null
+        var bestPriority = -1
+        for ((rootNode, rootPkg) in candidates) {
+            val scan = scanMovilWindow(rootNode, rootPkg, cfg.arrivalMinutes)
+            if (scan.texts.isEmpty()) continue
+            val priority = when {
+                RapidFireEngine.containsUnavailableState(scan.texts) -> 5
+                MovilEngine.hasTimeSelectionScreenContext(scan.texts) ||
+                    (now < movilAwaitingTimeUntilMs &&
+                        scan.timeOptionNode != null &&
+                        scan.acceptNode == null &&
+                        !MovilEngine.hasExplicitAcceptAction(scan.texts)) -> 4
+                scan.acceptNode != null -> 3
+                MovilEngine.hasIncomingServiceContext(scan.texts, cfg) -> 2
+                MovilEngine.isPostAcceptScreen(scan.texts) -> 1
+                else -> 0
+            }
+            if (priority > bestPriority) {
+                bestPriority = priority
+                bestScan = scan
+            }
+        }
+        return bestScan
+    }
+
     private fun handleMovilEvent(event: AccessibilityEvent, settings: BotSettings) {
         val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            type != AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+            type != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
+            type != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
         ) {
             return
         }
-        val root = rootInActiveWindow ?: return
-        val rootPkg = root.packageName?.toString().orEmpty()
-        if (rootPkg == packageName || rootPkg in TARGET_PACKAGES || rootPkg == SYSTEM_UI_PACKAGE) return
 
         val cfg = settings.movilConfig
-        if (cfg.targetPackage.isNotEmpty() && rootPkg != cfg.targetPackage && event.packageName?.toString() != cfg.targetPackage) {
-            return
+        val eventPkg = event.packageName?.toString()
+        val now = System.currentTimeMillis()
+
+        if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+            cfg.targetPackage.isNotEmpty() &&
+            matchesMovilTargetPackage(cfg.targetPackage, eventPkg.orEmpty())
+        ) {
+            val notifTexts = extractNotificationTexts(event)
+            if (RapidFireEngine.containsUnavailableState(notifTexts)) {
+                cancelMovilPendingAccept()
+                movilAwaitingTimeUntilMs = 0L
+                movilPostAcceptHoldUntilMs = now + 2000L
+                reportAsync { BotConfig.updateLastOfferSummary("Móvil NO DISPONIBLE") }
+                return
+            }
         }
 
-        val scan = scanMovilWindow(root, rootPkg, cfg.arrivalMinutes)
-        if (scan.texts.isEmpty()) return
+        val candidates = collectMovilCandidateRoots(cfg, eventPkg)
+        if (candidates.isEmpty()) return
 
-        val now = System.currentTimeMillis()
+        val scan = pickBestMovilScan(candidates, cfg, now) ?: return
+
         if (RapidFireEngine.containsUnavailableState(scan.texts)) {
             cancelMovilPendingAccept()
             movilAwaitingTimeUntilMs = 0L
@@ -3646,7 +3793,10 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         val hasExplicitAccept = scan.acceptNode != null || MovilEngine.hasExplicitAcceptAction(scan.texts)
         val isTimeScreen = MovilEngine.hasTimeSelectionScreenContext(scan.texts) ||
-            (now < movilAwaitingTimeUntilMs && scan.timeOptionNode != null && !hasExplicitAccept)
+            (now < movilAwaitingTimeUntilMs &&
+                scan.timeOptionNode != null &&
+                !hasExplicitAccept &&
+                scan.bottomPrimaryButtonNode == null)
         val isPostAccept = MovilEngine.isPostAcceptScreen(scan.texts)
         val screenChangedFromPendingAccept =
             movilPendingAcceptScreenSig != null && scan.screenSig != movilPendingAcceptScreenSig
@@ -3696,12 +3846,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         val dispatched = if (targetAcceptNode != null) {
             clickNodeOrBounds(targetAcceptNode, cfg.gestureDurationMs)
         } else {
-            RapidFireEngine.dispatchUltraFastTap(
-                service = this,
-                x = fallbackX,
-                y = fallbackY,
-                durationMs = cfg.gestureDurationMs
-            )
+            dispatchMovilInvisibleTap(fallbackX, fallbackY, cfg.gestureDurationMs)
         }
         if (dispatched) {
             movilPendingAcceptScreenSig = scan.screenSig
@@ -3758,10 +3903,9 @@ class InDriverAccessibilityService : AccessibilityService() {
             if (!liveSettings.botEnabled || liveSettings.activeProfileId != BotConfig.PROFILE_MOVIL) return@launch
             val liveCfg = liveSettings.movilConfig
 
-            val liveRoot = rootInActiveWindow ?: return@launch
-            val livePkg = liveRoot.packageName?.toString().orEmpty()
-            if (liveCfg.targetPackage.isNotEmpty() && livePkg != liveCfg.targetPackage) return@launch
-            val liveScan = scanMovilWindow(liveRoot, livePkg, liveCfg.arrivalMinutes)
+            val liveCandidates = collectMovilCandidateRoots(liveCfg, null)
+            if (liveCandidates.isEmpty()) return@launch
+            val liveScan = pickBestMovilScan(liveCandidates, liveCfg, System.currentTimeMillis()) ?: return@launch
             if (RapidFireEngine.containsUnavailableState(liveScan.texts)) {
                 movilPendingAcceptScreenSig = null
                 movilAwaitingTimeUntilMs = 0L
@@ -3771,7 +3915,10 @@ class InDriverAccessibilityService : AccessibilityService() {
             val hasExplicitAccept = liveScan.acceptNode != null || MovilEngine.hasExplicitAcceptAction(liveScan.texts)
             val isPostAccept = MovilEngine.isPostAcceptScreen(liveScan.texts)
             val timeReady = MovilEngine.hasTimeSelectionScreenContext(liveScan.texts) ||
-                (System.currentTimeMillis() < movilAwaitingTimeUntilMs && liveScan.timeOptionNode != null && !hasExplicitAccept)
+                (System.currentTimeMillis() < movilAwaitingTimeUntilMs &&
+                    liveScan.timeOptionNode != null &&
+                    !hasExplicitAccept &&
+                    liveScan.bottomPrimaryButtonNode == null)
             val screenChanged = liveScan.screenSig != initialScreenSig
 
             if (screenChanged || isPostAccept || timeReady) {
@@ -3789,25 +3936,25 @@ class InDriverAccessibilityService : AccessibilityService() {
                 } else {
                     fallbackX to fallbackY
                 }
-                RapidFireEngine.dispatchUltraFastTap(
-                    service = this@InDriverAccessibilityService,
-                    x = retryX,
-                    y = retryY,
-                    durationMs = liveCfg.gestureDurationMs
-                )
+                dispatchMovilInvisibleTap(retryX, retryY, liveCfg.gestureDurationMs)
                 delay(MOVIL_ACCEPT_VERIFY_DELAY_MS)
                 if (!isActive || !serviceActive || !LicenseSessionGuard.isOperationAuthorized()) return@launch
-                val afterTapRoot = rootInActiveWindow ?: return@launch
-                val afterTapPkg = afterTapRoot.packageName?.toString().orEmpty()
-                if (liveCfg.targetPackage.isNotEmpty() && afterTapPkg != liveCfg.targetPackage) return@launch
-                val afterTapScan = scanMovilWindow(afterTapRoot, afterTapPkg, liveCfg.arrivalMinutes)
+                val afterCandidates = collectMovilCandidateRoots(liveCfg, null)
+                if (afterCandidates.isEmpty()) {
+                    movilPendingAcceptScreenSig = null
+                    return@launch
+                }
+                val afterTapScan = pickBestMovilScan(afterCandidates, liveCfg, System.currentTimeMillis())
                 movilPendingAcceptScreenSig = null
+                if (afterTapScan == null) return@launch
+
                 val afterHasExplicitAccept =
                     afterTapScan.acceptNode != null || MovilEngine.hasExplicitAcceptAction(afterTapScan.texts)
                 val afterTimeReady = MovilEngine.hasTimeSelectionScreenContext(afterTapScan.texts) ||
                     (System.currentTimeMillis() < movilAwaitingTimeUntilMs &&
                         afterTapScan.timeOptionNode != null &&
-                        !afterHasExplicitAccept)
+                        !afterHasExplicitAccept &&
+                        afterTapScan.bottomPrimaryButtonNode == null)
                 if (afterTimeReady &&
                     afterTapScan.timeOptionNode != null &&
                     afterTapScan.screenSig != movilLastHandledSignature

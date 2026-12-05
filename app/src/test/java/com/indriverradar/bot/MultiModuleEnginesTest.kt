@@ -156,6 +156,11 @@ class MultiModuleEnginesTest {
         val cardVoyPorVale = listOf("Recogida: 300 m", "Voy por vale digital")
         assertTrue(MovilEngine.hasIncomingServiceContext(cardVoyPorVale, fullDefault))
         assertTrue(MovilEngine.evaluateService(cardVoyPorVale, fullDefault).shouldAccept)
+
+        val card123Km = listOf("$8.000", "Distancia: 1.23 km", "Voy por taxímetro")
+        val eval123 = MovilEngine.evaluateService(card123Km, fullDefault)
+        assertTrue(eval123.shouldAccept)
+        assertEquals(1.23, eval123.detectedPickupKm ?: 0.0, 0.001)
     }
 
     @Test

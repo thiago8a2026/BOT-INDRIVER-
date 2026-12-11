@@ -23,8 +23,23 @@ enum class BotProfile(val storageValue: String) {
 }
 
 /**
- * Modelo inmutable con parámetros independientes por perfil/pestaña:
- * inDriver, Móvil, Pemil y perfiles rápidos (Taxsur, Sivo, Disparo Rápido o personalizados).
+ * Configuración de disparo P1000.
+ */
+data class RapidProfileConfig(
+    val targetPackage: String = "",
+    val triggerText: String = "Aceptar,Tomar,SERVICIO DISPONIBLE",
+    val triggerViewId: String = "",
+    val directCoordinateMode: Boolean = false,
+    val tapX: Int = 540,
+    val tapY: Int = 1800,
+    val gestureDurationMs: Long = BotConfig.DEFAULT_RAPID_GESTURE_DURATION_MS,
+    val cooldownMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
+    val lockoutCooldownMs: Long = BotConfig.DEFAULT_RAPID_LOCKOUT_MS,
+    val enableOptionalFilters: Boolean = false,
+)
+
+/**
+ * Modelo inmutable con parámetros del bot P1000.
  */
 data class BotSettings(
     val activeProfile: BotProfile = BotProfile.RAPID_FIRE,
@@ -41,28 +56,14 @@ data class BotSettings(
     val intermediateStopMultiplier: Double = BotConfig.DEFAULT_INTERMEDIATE_STOP_MULTIPLIER,
     val minDelayMs: Long = 0L,
     val maxDelayMs: Long = 0L,
-    // Coordenada (X, Y) calibrada opcional como respaldo para el botón Aceptar en pantalla detalle inDriver
-    val inDriverAcceptX: Int = 0,
-    val inDriverAcceptY: Int = 0,
-    // Coordenada (X, Y) opcional de respaldo para el ícono del lápiz de contraoferta en inDriver
-    val inDriverPencilX: Int = 0,
-    val inDriverPencilY: Int = 0,
-    // Coordenada (X, Y) opcional de respaldo para el botón Ofertar/Enviar de contraoferta en inDriver
-    val inDriverSubmitX: Int = 0,
-    val inDriverSubmitY: Int = 0,
-    // Puntero flotante manual para deslizar tarifas sugeridas en inDriver
     val swipePointerEnabled: Boolean = true,
     val swipePointerX: Int = 0,
     val swipePointerY: Int = 0,
-    // Contraoferta automática mediante ícono del lápiz en inDriver
     val counterOfferEnabled: Boolean = true,
     val counterOfferMaxMarginPercent: Int = BotConfig.DEFAULT_COUNTER_OFFER_MARGIN_PERCENT,
     val botEnabled: Boolean = false,
-    // Configuraciones aisladas por perfil pregrabado (Móvil, Pemil y perfiles rápidos)
-    val movilConfig: MovilModuleConfig = MovilModuleConfig(),
-    val pemilConfig: PemilModuleConfig = PemilModuleConfig(),
     val rapidProfiles: Map<String, RapidProfileConfig> = BotConfig.defaultRapidProfiles(),
-    // Configuración exclusiva del perfil Disparo Rápido / Aviso Superior (P1000)
+    // Configuración exclusiva de P1000
     val rapidTargetPackage: String = "",
     val rapidTriggerText: String = "Aceptar,Tomar,SERVICIO DISPONIBLE",
     val rapidTriggerViewId: String = "",
@@ -117,11 +118,6 @@ data class BotSettings(
  */
 object BotConfig {
 
-    const val PROFILE_INDRIVER = "indriver"
-    const val PROFILE_MOVIL = "movil"
-    const val PROFILE_TAXSUR = "taxsur"
-    const val PROFILE_SIVO = "sivo"
-    const val PROFILE_PEMIL = "pemil"
     const val PROFILE_RAPID_FIRE = "rapid_fire"
 
     const val MIN_RAPID_GESTURE_DURATION_MS = 5L
@@ -144,14 +140,6 @@ object BotConfig {
     const val MAX_INTERMEDIATE_STOP_MULTIPLIER = 3.0
 
     fun defaultRapidProfiles(): Map<String, RapidProfileConfig> = mapOf(
-        PROFILE_TAXSUR to RapidProfileConfig(
-            triggerText = "Aceptar,Tomar,SERVICIO DISPONIBLE",
-            directCoordinateMode = false,
-        ),
-        PROFILE_SIVO to RapidProfileConfig(
-            triggerText = "Aceptar,Tomar,SERVICIO DISPONIBLE",
-            directCoordinateMode = false,
-        ),
         PROFILE_RAPID_FIRE to RapidProfileConfig(
             triggerText = "Aceptar,Tomar,SERVICIO DISPONIBLE",
             directCoordinateMode = false,
@@ -163,8 +151,6 @@ object BotConfig {
     private const val KEY_LOCKOUT_30S_V4_MIGRATED = "lockout_30s_v4_migrated"
     private const val KEY_ACTIVE_PROFILE = "active_profile"
     private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
-    private const val KEY_MOVIL_CONFIG_JSON = "movil_config_json"
-    private const val KEY_PEMIL_CONFIG_JSON = "pemil_config_json"
     private const val KEY_RAPID_PROFILES_JSON = "rapid_profiles_json"
     private const val KEY_MAX_PICKUP_METERS = "max_pickup_meters"
     private const val KEY_MAX_PICKUP_KM = "max_pickup_km"
@@ -179,12 +165,6 @@ object BotConfig {
     private const val KEY_INTERMEDIATE_STOP_MULTIPLIER = "intermediate_stop_multiplier"
     private const val KEY_MIN_DELAY_MS = "min_delay_ms"
     private const val KEY_MAX_DELAY_MS = "max_delay_ms"
-    private const val KEY_INDRIVER_ACCEPT_X = "indriver_accept_x"
-    private const val KEY_INDRIVER_ACCEPT_Y = "indriver_accept_y"
-    private const val KEY_INDRIVER_PENCIL_X = "indriver_pencil_x"
-    private const val KEY_INDRIVER_PENCIL_Y = "indriver_pencil_y"
-    private const val KEY_INDRIVER_SUBMIT_X = "indriver_submit_x"
-    private const val KEY_INDRIVER_SUBMIT_Y = "indriver_submit_y"
     private const val KEY_SWIPE_POINTER_ENABLED = "swipe_pointer_enabled"
     private const val KEY_SWIPE_POINTER_X = "swipe_pointer_x"
     private const val KEY_SWIPE_POINTER_Y = "swipe_pointer_y"
@@ -258,8 +238,6 @@ object BotConfig {
 
         val safeProfileId = PROFILE_RAPID_FIRE
         val syncedProfile = BotProfile.RAPID_FIRE
-        val safeMovil = normalizeMovilConfig(settings.movilConfig)
-        val safePemil = normalizePemilConfig(settings.pemilConfig)
         val safeRapidProfiles = normalizeRapidProfiles(settings.rapidProfiles)
 
         val normalized = settings.copy(
@@ -276,20 +254,12 @@ object BotConfig {
             intermediateStopMultiplier = safeStopMultiplier,
             minDelayMs = safeMinDelay,
             maxDelayMs = settings.maxDelayMs.coerceAtLeast(safeMinDelay),
-            inDriverAcceptX = settings.inDriverAcceptX.coerceAtLeast(0),
-            inDriverAcceptY = settings.inDriverAcceptY.coerceAtLeast(0),
-            inDriverPencilX = settings.inDriverPencilX.coerceAtLeast(0),
-            inDriverPencilY = settings.inDriverPencilY.coerceAtLeast(0),
-            inDriverSubmitX = settings.inDriverSubmitX.coerceAtLeast(0),
-            inDriverSubmitY = settings.inDriverSubmitY.coerceAtLeast(0),
             swipePointerX = settings.swipePointerX.coerceAtLeast(0),
             swipePointerY = settings.swipePointerY.coerceAtLeast(0),
             counterOfferMaxMarginPercent = settings.counterOfferMaxMarginPercent.coerceIn(
                 0,
                 MAX_COUNTER_OFFER_MARGIN_PERCENT
             ),
-            movilConfig = safeMovil,
-            pemilConfig = safePemil,
             rapidProfiles = safeRapidProfiles,
             rapidTargetPackage = settings.rapidTargetPackage.trim(),
             rapidTriggerText = settings.rapidTriggerText.trim(),
@@ -311,8 +281,6 @@ object BotConfig {
             .putBoolean(KEY_LOCKOUT_30S_V4_MIGRATED, true)
             .putString(KEY_ACTIVE_PROFILE, normalized.activeProfile.storageValue)
             .putString(KEY_ACTIVE_PROFILE_ID, normalized.activeProfileId)
-            .putString(KEY_MOVIL_CONFIG_JSON, serializeMovilConfig(normalized.movilConfig))
-            .putString(KEY_PEMIL_CONFIG_JSON, serializePemilConfig(normalized.pemilConfig))
             .putString(KEY_RAPID_PROFILES_JSON, serializeRapidProfiles(normalized.rapidProfiles))
             .putFloat(KEY_MAX_PICKUP_KM, normalized.maxPickupKm.toFloat())
             .putFloat(KEY_MIN_TRIP_KM, normalized.minTripKm.toFloat())
@@ -326,12 +294,6 @@ object BotConfig {
             .putFloat(KEY_INTERMEDIATE_STOP_MULTIPLIER, normalized.intermediateStopMultiplier.toFloat())
             .putLong(KEY_MIN_DELAY_MS, normalized.minDelayMs)
             .putLong(KEY_MAX_DELAY_MS, normalized.maxDelayMs)
-            .putInt(KEY_INDRIVER_ACCEPT_X, normalized.inDriverAcceptX)
-            .putInt(KEY_INDRIVER_ACCEPT_Y, normalized.inDriverAcceptY)
-            .putInt(KEY_INDRIVER_PENCIL_X, normalized.inDriverPencilX)
-            .putInt(KEY_INDRIVER_PENCIL_Y, normalized.inDriverPencilY)
-            .putInt(KEY_INDRIVER_SUBMIT_X, normalized.inDriverSubmitX)
-            .putInt(KEY_INDRIVER_SUBMIT_Y, normalized.inDriverSubmitY)
             .putBoolean(KEY_SWIPE_POINTER_ENABLED, normalized.swipePointerEnabled)
             .putInt(KEY_SWIPE_POINTER_X, normalized.swipePointerX)
             .putInt(KEY_SWIPE_POINTER_Y, normalized.swipePointerY)
@@ -427,16 +389,6 @@ object BotConfig {
         val current = getSettings(context)
         if (kotlin.math.abs(current.maxPickupKm - maxPickupKm) < 1e-6) return
         saveSettings(context, current.copy(maxPickupKm = maxPickupKm))
-    }
-
-    fun updateLiveMovilConfig(
-        context: Context,
-        transform: (MovilModuleConfig) -> MovilModuleConfig,
-    ) {
-        val current = getSettings(context)
-        val nextMovil = normalizeMovilConfig(transform(current.movilConfig))
-        if (current.movilConfig == nextMovil) return
-        saveSettings(context, current.copy(movilConfig = nextMovil))
     }
 
     fun setRapidDirectCoordinateMode(context: Context, enabled: Boolean) {
@@ -574,12 +526,6 @@ object BotConfig {
                 ?: defaults.intermediateStopMultiplier,
             minDelayMs = sp.getLong(KEY_MIN_DELAY_MS, defaults.minDelayMs),
             maxDelayMs = sp.getLong(KEY_MAX_DELAY_MS, defaults.maxDelayMs),
-            inDriverAcceptX = sp.getInt(KEY_INDRIVER_ACCEPT_X, defaults.inDriverAcceptX),
-            inDriverAcceptY = sp.getInt(KEY_INDRIVER_ACCEPT_Y, defaults.inDriverAcceptY),
-            inDriverPencilX = sp.getInt(KEY_INDRIVER_PENCIL_X, defaults.inDriverPencilX),
-            inDriverPencilY = sp.getInt(KEY_INDRIVER_PENCIL_Y, defaults.inDriverPencilY),
-            inDriverSubmitX = sp.getInt(KEY_INDRIVER_SUBMIT_X, defaults.inDriverSubmitX),
-            inDriverSubmitY = sp.getInt(KEY_INDRIVER_SUBMIT_Y, defaults.inDriverSubmitY),
             swipePointerEnabled = sp.getBoolean(KEY_SWIPE_POINTER_ENABLED, defaults.swipePointerEnabled),
             swipePointerX = sp.getInt(KEY_SWIPE_POINTER_X, defaults.swipePointerX),
             swipePointerY = sp.getInt(KEY_SWIPE_POINTER_Y, defaults.swipePointerY),
@@ -589,8 +535,6 @@ object BotConfig {
                 defaults.counterOfferMaxMarginPercent
             ).coerceIn(0, MAX_COUNTER_OFFER_MARGIN_PERCENT),
             botEnabled = sp.getBoolean(KEY_BOT_ENABLED, defaults.botEnabled),
-            movilConfig = deserializeMovilConfig(sp.getString(KEY_MOVIL_CONFIG_JSON, null)),
-            pemilConfig = deserializePemilConfig(sp.getString(KEY_PEMIL_CONFIG_JSON, null)),
             rapidProfiles = parsedRapidMap,
             rapidTargetPackage = legacyRapid.targetPackage,
             rapidTriggerText = legacyRapid.triggerText,
@@ -602,44 +546,6 @@ object BotConfig {
             rapidCooldownMs = legacyRapid.cooldownMs,
             rapidLockoutCooldownMs = legacyRapid.lockoutCooldownMs,
             rapidEnableOptionalFilters = legacyRapid.enableOptionalFilters,
-        )
-    }
-
-    private fun normalizeMovilConfig(cfg: MovilModuleConfig): MovilModuleConfig {
-        val safeMinutes = if (cfg.arrivalMinutes in MovilModuleConfig.ALLOWED_ARRIVAL_MINUTES) {
-            cfg.arrivalMinutes
-        } else {
-            MovilModuleConfig.DEFAULT_ARRIVAL_MINUTES
-        }
-        return cfg.copy(
-            maxPickupKm = cfg.maxPickupKm.takeIf { it.isFinite() && it >= 0.0 } ?: 1.5,
-            arrivalMinutes = safeMinutes,
-            targetPackage = cfg.targetPackage.trim(),
-            gestureDurationMs = cfg.gestureDurationMs.coerceIn(
-                MIN_RAPID_GESTURE_DURATION_MS,
-                MAX_RAPID_GESTURE_DURATION_MS
-            )
-        )
-    }
-
-    private fun normalizePemilConfig(cfg: PemilModuleConfig): PemilModuleConfig {
-        return cfg.copy(
-            targetPackage = cfg.targetPackage.trim(),
-            triggerText = cfg.triggerText.trim().ifEmpty { PemilModuleConfig.DEFAULT_TRIGGER_TEXT },
-            burstTapCount = cfg.burstTapCount.coerceIn(
-                PemilModuleConfig.MIN_BURST_TAP_COUNT,
-                PemilModuleConfig.MAX_BURST_TAP_COUNT
-            ),
-            burstIntervalMs = cfg.burstIntervalMs.coerceIn(
-                PemilModuleConfig.MIN_BURST_INTERVAL_MS,
-                PemilModuleConfig.MAX_BURST_INTERVAL_MS
-            ),
-            gestureDurationMs = cfg.gestureDurationMs.coerceIn(
-                MIN_RAPID_GESTURE_DURATION_MS,
-                MAX_RAPID_GESTURE_DURATION_MS
-            ),
-            cooldownMs = cfg.cooldownMs.coerceIn(MIN_RAPID_COOLDOWN_MS, MAX_RAPID_COOLDOWN_MS),
-            lockoutCooldownMs = cfg.lockoutCooldownMs.coerceAtLeast(MIN_RAPID_LOCKOUT_MS),
         )
     }
 
@@ -660,80 +566,9 @@ object BotConfig {
     }
 
     private fun normalizeRapidProfiles(map: Map<String, RapidProfileConfig>): Map<String, RapidProfileConfig> {
-        val merged = defaultRapidProfiles().toMutableMap()
-        for ((k, v) in map) {
-            val clean = k.trim()
-            if (clean.isNotEmpty()) merged[clean] = normalizeRapidProfile(v)
-        }
-        return merged
-    }
-
-    private fun serializeMovilConfig(cfg: MovilModuleConfig): String {
-        return JSONObject().apply {
-            put("max_pickup_km", cfg.maxPickupKm)
-            put("allow_cash", cfg.allowCash)
-            put("allow_card", cfg.allowCard)
-            put("allow_nequi", cfg.allowNequi)
-            put("allow_daviplata", cfg.allowDaviplata)
-            put("allow_plataforma_azul", cfg.allowPlataformaAzul)
-            put("require_m39", cfg.requireM39Porteria)
-            put("arrival_minutes", cfg.arrivalMinutes)
-            put("target_package", cfg.targetPackage)
-            put("gesture_duration_ms", cfg.gestureDurationMs)
-        }.toString()
-    }
-
-    private fun deserializeMovilConfig(raw: String?): MovilModuleConfig {
-        if (raw.isNullOrBlank()) return MovilModuleConfig()
-        return runCatching {
-            val obj = JSONObject(raw)
-            normalizeMovilConfig(
-                MovilModuleConfig(
-                    maxPickupKm = obj.optDouble("max_pickup_km", 1.5),
-                    allowCash = obj.optBoolean("allow_cash", true),
-                    allowCard = obj.optBoolean("allow_card", true),
-                    allowNequi = obj.optBoolean("allow_nequi", true),
-                    allowDaviplata = obj.optBoolean("allow_daviplata", true),
-                    allowPlataformaAzul = obj.optBoolean("allow_plataforma_azul", true),
-                    requireM39Porteria = obj.optBoolean("require_m39", false),
-                    arrivalMinutes = obj.optInt("arrival_minutes", MovilModuleConfig.DEFAULT_ARRIVAL_MINUTES),
-                    targetPackage = obj.optString("target_package", ""),
-                    gestureDurationMs = obj.optLong("gesture_duration_ms", DEFAULT_RAPID_GESTURE_DURATION_MS),
-                )
-            )
-        }.getOrDefault(MovilModuleConfig())
-    }
-
-    private fun serializePemilConfig(cfg: PemilModuleConfig): String {
-        return JSONObject().apply {
-            put("target_package", cfg.targetPackage)
-            put("trigger_text", cfg.triggerText)
-            put("burst_tap_count", cfg.burstTapCount)
-            put("burst_interval_ms", cfg.burstIntervalMs)
-            put("gesture_duration_ms", cfg.gestureDurationMs)
-            put("cooldown_ms", cfg.cooldownMs)
-            put("lockout_cooldown_ms", cfg.lockoutCooldownMs)
-            put("stop_on_screen_change", cfg.stopOnScreenChange)
-        }.toString()
-    }
-
-    private fun deserializePemilConfig(raw: String?): PemilModuleConfig {
-        if (raw.isNullOrBlank()) return PemilModuleConfig()
-        return runCatching {
-            val obj = JSONObject(raw)
-            normalizePemilConfig(
-                PemilModuleConfig(
-                    targetPackage = obj.optString("target_package", ""),
-                    triggerText = obj.optString("trigger_text", PemilModuleConfig.DEFAULT_TRIGGER_TEXT),
-                    burstTapCount = obj.optInt("burst_tap_count", PemilModuleConfig.DEFAULT_BURST_TAP_COUNT),
-                    burstIntervalMs = obj.optLong("burst_interval_ms", PemilModuleConfig.DEFAULT_BURST_INTERVAL_MS),
-                    gestureDurationMs = obj.optLong("gesture_duration_ms", DEFAULT_RAPID_GESTURE_DURATION_MS),
-                    cooldownMs = obj.optLong("cooldown_ms", DEFAULT_RAPID_COOLDOWN_MS),
-                    lockoutCooldownMs = obj.optLong("lockout_cooldown_ms", DEFAULT_RAPID_LOCKOUT_MS),
-                    stopOnScreenChange = obj.optBoolean("stop_on_screen_change", true),
-                )
-            )
-        }.getOrDefault(PemilModuleConfig())
+        val rapid = map[PROFILE_RAPID_FIRE]?.let(::normalizeRapidProfile)
+            ?: defaultRapidProfiles().getValue(PROFILE_RAPID_FIRE)
+        return mapOf(PROFILE_RAPID_FIRE to rapid)
     }
 
     private fun serializeRapidProfiles(map: Map<String, RapidProfileConfig>): String {

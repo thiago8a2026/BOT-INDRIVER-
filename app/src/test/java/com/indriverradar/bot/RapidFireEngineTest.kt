@@ -151,5 +151,11 @@ class RapidFireEngineTest {
         assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "9.5 km", "$12.000"), rangeSettings))
         assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "4.5 km", "$6.000"), rangeSettings))
         assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "4.5 km", "$30.000"), rangeSettings))
+        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("2.2 km recogida"), rangeSettings))
+        assertTrue(RapidFireEngine.passesOptionalFilters(listOf("900 m recogida", "3.5 km viaje"), rangeSettings))
+
+        assertTrue(RapidFireEngine.isPostCaptureText("Confirmar Servicio"))
+        assertTrue(RapidFireEngine.isPostCaptureText("Servicio asignado • En camino"))
+        assertFalse(RapidFireEngine.isPostCaptureText("SERVICIO DISPONIBLE • Aceptar"))
     }
 }

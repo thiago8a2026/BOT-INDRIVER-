@@ -237,8 +237,7 @@ data class OverlayPointerBundle(
 }
 
 /**
- * Repositorio independiente por perfil/aplicación para los punteros flotantes del overlay:
- * inDriver, Móvil, Taxsur, Sivo, Pemil y perfiles personalizados.
+ * Repositorio de punteros flotantes del overlay para P1000.
  */
 object OverlayPointerConfig {
 
@@ -276,51 +275,43 @@ object OverlayPointerConfig {
 
     fun selectProfile(
         context: Context,
-        profileId: String,
+        @Suppress("UNUSED_PARAMETER") profileId: String,
         syncBotConfig: Boolean = true,
     ) {
+        val targetId = BotConfig.PROFILE_RAPID_FIRE
         val current = getBundle(context)
-        if (current.profiles.none { it.id == profileId }) return
-        if (current.activeProfileId != profileId) {
-            saveBundle(context, current.copy(activeProfileId = profileId))
+        if (current.activeProfileId != targetId) {
+            saveBundle(context, current.copy(activeProfileId = targetId))
         }
         if (syncBotConfig) {
-            BotConfig.setActiveProfileId(context, profileId, syncOverlay = false)
+            BotConfig.setActiveProfileId(context, targetId, syncOverlay = false)
         }
     }
 
     fun defaultPointerCenter(
         kind: OverlayPointerKind,
-        profileId: String,
+        @Suppress("UNUSED_PARAMETER") profileId: String,
         screenWidth: Int,
         screenHeight: Int,
     ): Pair<Int, Int> {
         return when (kind) {
             OverlayPointerKind.HORIZONTAL -> (screenWidth * 0.86f).toInt() to (screenHeight * 0.84f).toInt()
             OverlayPointerKind.VERTICAL -> (screenWidth * 0.78f).toInt() to (screenHeight * 0.54f).toInt()
-            OverlayPointerKind.TAP -> when (profileId) {
-                BotConfig.PROFILE_INDRIVER -> (screenWidth * 0.86f).toInt() to (screenHeight * 0.84f).toInt()
-                BotConfig.PROFILE_PEMIL -> (screenWidth * 0.50f).toInt() to (screenHeight * 0.56f).toInt()
-                else -> (screenWidth * 0.50f).toInt() to (screenHeight * 0.77f).toInt()
-            }
+            OverlayPointerKind.TAP -> (screenWidth * 0.50f).toInt() to (screenHeight * 0.77f).toInt()
         }
     }
 
     fun defaultPointerFrameSize(
         kind: OverlayPointerKind,
-        profileId: String,
+        @Suppress("UNUSED_PARAMETER") profileId: String,
         density: Float,
-        screenWidth: Int,
-        screenHeight: Int,
+        @Suppress("UNUSED_PARAMETER") screenWidth: Int,
+        @Suppress("UNUSED_PARAMETER") screenHeight: Int,
     ): Pair<Int, Int> {
         return when (kind) {
             OverlayPointerKind.HORIZONTAL -> (84f * density).toInt().coerceAtLeast(48) to (52f * density).toInt().coerceAtLeast(48)
             OverlayPointerKind.VERTICAL -> (54f * density).toInt().coerceAtLeast(48) to (84f * density).toInt().coerceAtLeast(48)
-            OverlayPointerKind.TAP -> if (profileId == BotConfig.PROFILE_PEMIL) {
-                (screenWidth * 0.74f).toInt().coerceAtLeast(180) to (screenHeight * 0.32f).toInt().coerceAtLeast(180)
-            } else {
-                (88f * density).toInt().coerceAtLeast(48) to (64f * density).toInt().coerceAtLeast(48)
-            }
+            OverlayPointerKind.TAP -> (88f * density).toInt().coerceAtLeast(48) to (64f * density).toInt().coerceAtLeast(48)
         }
     }
 
@@ -359,7 +350,6 @@ object OverlayPointerConfig {
 
     fun togglePointerEnabled(context: Context, kind: OverlayPointerKind) {
         val current = getBundle(context)
-        if (current.activeProfileId == BotConfig.PROFILE_MOVIL) return
         val updatedProfiles = current.profiles.map { profile ->
             if (profile.id == current.activeProfileId) {
                 val ptr = profile.pointerFor(kind)
@@ -415,7 +405,6 @@ object OverlayPointerConfig {
         val safeHeight = height.coerceAtLeast(48)
         val current = getBundle(context)
         val active = current.activeProfile
-        if (active.id == BotConfig.PROFILE_MOVIL) return
         val existing = active.pointerFor(kind)
         if (existing.x == safeLeft &&
             existing.y == safeTop &&
@@ -436,9 +425,6 @@ object OverlayPointerConfig {
             }
         }
         saveBundle(context, current.copy(profiles = updatedProfiles))
-        if (active.id == "indriver" && kind == OverlayPointerKind.HORIZONTAL) {
-            BotConfig.saveSwipePointerCoords(context, safeLeft + safeWidth / 2, safeTop + safeHeight / 2)
-        }
     }
 
     fun savePointerCoords(context: Context, kind: OverlayPointerKind, x: Int, y: Int) {
@@ -446,7 +432,6 @@ object OverlayPointerConfig {
         val safeY = y.coerceAtLeast(1)
         val current = getBundle(context)
         val active = current.activeProfile
-        if (active.id == BotConfig.PROFILE_MOVIL) return
         val existing = active.pointerFor(kind)
         if (existing.width > 0 && existing.height > 0) {
             savePointerBounds(
@@ -469,9 +454,6 @@ object OverlayPointerConfig {
             }
         }
         saveBundle(context, current.copy(profiles = updatedProfiles))
-        if (active.id == "indriver" && kind == OverlayPointerKind.HORIZONTAL) {
-            BotConfig.saveSwipePointerCoords(context, safeX, safeY)
-        }
     }
 
     fun renameActiveProfile(context: Context, rawName: String): OverlayProfilePointers? {
@@ -526,101 +508,38 @@ object OverlayPointerConfig {
     private fun readBundle(context: Context): OverlayPointerBundle {
         val sp = prefs(context)
         val rawJson = sp.getString(KEY_PROFILES_JSON, null)
-        val profiles = if (!rawJson.isNullOrBlank()) {
-            deserializeProfiles(rawJson).ifEmpty { defaultProfiles(context) }
-        } else {
-            defaultProfiles(context)
-        }
-        val sanitizedProfiles = profiles.map { profile ->
-            if (profile.id == BotConfig.PROFILE_MOVIL) {
-                profile.copy(
-                    horizontal = profile.horizontal.copy(enabled = false),
-                    vertical = profile.vertical.copy(enabled = false),
-                    tap = profile.tap.copy(enabled = false),
-                )
-            } else {
-                profile
-            }
-        }
-        val storedActiveId = sp.getString(KEY_ACTIVE_PROFILE_ID, null)
-        val validActiveId = if (sanitizedProfiles.any { it.id == storedActiveId }) {
-            storedActiveId!!
-        } else {
-            sanitizedProfiles.first().id
-        }
+        val parsed = if (!rawJson.isNullOrBlank()) deserializeProfiles(rawJson) else emptyList()
+        val p1000Profile = parsed.firstOrNull { it.id == BotConfig.PROFILE_RAPID_FIRE }
+            ?.copy(name = "P1000")
+            ?: defaultProfiles(context).first()
         return OverlayPointerBundle(
-            activeProfileId = validActiveId,
+            activeProfileId = BotConfig.PROFILE_RAPID_FIRE,
             locked = sp.getBoolean(KEY_POINTERS_LOCKED, false),
             panelExpanded = sp.getBoolean(KEY_PANEL_EXPANDED, true),
-            profiles = sanitizedProfiles
+            profiles = listOf(p1000Profile)
         )
     }
 
     private fun defaultBundle(): OverlayPointerBundle {
         val defaults = listOf(
             OverlayProfilePointers(
-                id = "indriver",
-                name = "inDriver",
-                horizontal = OverlayPointerState(enabled = true, x = 0, y = 0),
-                vertical = OverlayPointerState(enabled = false, x = 0, y = 0),
-                tap = OverlayPointerState(enabled = false, x = 0, y = 0),
-            ),
-            OverlayProfilePointers(
-                id = "movil",
-                name = "Móvil",
-                horizontal = OverlayPointerState(enabled = false, x = 0, y = 0),
-                vertical = OverlayPointerState(enabled = false, x = 0, y = 0),
-                tap = OverlayPointerState(enabled = false, x = 0, y = 0),
-            ),
-            OverlayProfilePointers(
-                id = "taxsur",
-                name = "Taxsur",
+                id = BotConfig.PROFILE_RAPID_FIRE,
+                name = "P1000",
                 horizontal = OverlayPointerState(enabled = false, x = 0, y = 0),
                 vertical = OverlayPointerState(enabled = true, x = 0, y = 0),
-                tap = OverlayPointerState(enabled = true, x = 0, y = 0),
-            ),
-            OverlayProfilePointers(
-                id = "sivo",
-                name = "Sivo",
-                horizontal = OverlayPointerState(enabled = false, x = 0, y = 0),
-                vertical = OverlayPointerState(enabled = true, x = 0, y = 0),
-                tap = OverlayPointerState(enabled = true, x = 0, y = 0),
-            ),
-            OverlayProfilePointers(
-                id = "pemil",
-                name = "Pemil",
-                horizontal = OverlayPointerState(enabled = false, x = 0, y = 0),
-                vertical = OverlayPointerState(enabled = false, x = 0, y = 0),
                 tap = OverlayPointerState(enabled = true, x = 0, y = 0),
             ),
         )
         return OverlayPointerBundle(
-            activeProfileId = "indriver",
+            activeProfileId = BotConfig.PROFILE_RAPID_FIRE,
             locked = false,
             panelExpanded = true,
             profiles = defaults
         )
     }
 
-    private fun defaultProfiles(context: Context): List<OverlayProfilePointers> {
-        val legacy = BotConfig.getSettings(context)
-        val base = defaultBundle().profiles
-        if (legacy.swipePointerX > 0 || legacy.swipePointerY > 0) {
-            return base.map { profile ->
-                if (profile.id == "indriver") {
-                    profile.copy(
-                        horizontal = OverlayPointerState(
-                            enabled = legacy.swipePointerEnabled,
-                            x = legacy.swipePointerX,
-                            y = legacy.swipePointerY
-                        )
-                    )
-                } else {
-                    profile
-                }
-            }
-        }
-        return base
+    private fun defaultProfiles(@Suppress("UNUSED_PARAMETER") context: Context): List<OverlayProfilePointers> {
+        return defaultBundle().profiles
     }
 
     internal fun serializeProfiles(profiles: List<OverlayProfilePointers>): String {

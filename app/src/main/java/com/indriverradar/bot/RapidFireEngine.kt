@@ -31,8 +31,22 @@ object RapidFireEngine {
     private const val PRE_TRIGGER_APP_TITLE = "DRIVER TU TAXI BGA"
     private const val PRE_TRIGGER_AVAILABLE = "SERVICIO DISPONIBLE"
     private const val NEW_SERVICE_HINT = "NUEVO SERVICIO"
-    private const val POST_CAPTURE_REVIEW_HEADER = "CONFIRMAR SERVICIO"
     private const val UNAVAILABLE_TEXT = "NO DISPONIBLE"
+
+    private val postCaptureRegex = Regex(
+        """\b(?:confirmar\s+servicio|servicio\s+(?:asignado|aceptado|tomado|en\s+curso)|en\s+camino|finalizar\s+servicio|cancelar\s+servicio|iniciar\s+viaje)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val distanceRegex = Regex(
+        """~?\s*(\d+(?:[.,]\d+)?)\s*(kms?|mts?|metros?|meters?|m)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isPostCaptureText(text: String?): Boolean {
+        val raw = text?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        return postCaptureRegex.containsMatchIn(raw)
+    }
 
     fun isTargetPackageMatch(
         configuredPackage: String,
@@ -178,7 +192,7 @@ object RapidFireEngine {
                     )
                 }
 
-                if (text.contains(POST_CAPTURE_REVIEW_HEADER, ignoreCase = true)) {
+                if (isPostCaptureText(text)) {
                     return FastCaptureScan(
                         isUnavailable = false,
                         isPostCaptureReviewScreen = true,
@@ -197,7 +211,7 @@ object RapidFireEngine {
                         signature = "UNAVAILABLE"
                     )
                 }
-                if (desc.contains(POST_CAPTURE_REVIEW_HEADER, ignoreCase = true)) {
+                if (isPostCaptureText(desc)) {
                     return FastCaptureScan(
                         isUnavailable = false,
                         isPostCaptureReviewScreen = true,
@@ -274,6 +288,28 @@ object RapidFireEngine {
             }
             return true
         }
+        val distancesKm = extractDistancesKmFromTexts(collectedTexts)
+        if (distancesKm.isNotEmpty()) {
+            val pickupKm = distancesKm[0]
+            if (settings.maxPickupKm.isFinite() && settings.maxPickupKm > 0.0 &&
+                pickupKm > settings.maxPickupKm + 1e-6
+            ) {
+                return false
+            }
+            if (distancesKm.size >= 2 && distancesKm[1] > 0.0) {
+                val tripKm = distancesKm[1]
+                if (settings.minTripKm.isFinite() && settings.minTripKm > 0.0 &&
+                    tripKm < settings.minTripKm - 1e-6
+                ) {
+                    return false
+                }
+                if (settings.maxTripKm.isFinite() && settings.maxTripKm > 0.0 &&
+                    tripKm > settings.maxTripKm + 1e-6
+                ) {
+                    return false
+                }
+            }
+        }
         val fareOnly = OfferParser.extractFareFromTexts(collectedTexts)
         if (fareOnly != null) {
             if (settings.minFare.isFinite() && settings.minFare > 0.0 && fareOnly < settings.minFare - 1e-6) {
@@ -284,6 +320,23 @@ object RapidFireEngine {
             }
         }
         return true
+    }
+
+    private fun extractDistancesKmFromTexts(texts: List<String>): List<Double> {
+        val out = mutableListOf<Double>()
+        for (raw in texts) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+            for (match in distanceRegex.findAll(trimmed)) {
+                val value = OfferParser.parseLocalizedNumber(match.groupValues[1]) ?: continue
+                val unit = match.groupValues[2].lowercase()
+                val km = if (unit.startsWith("k")) value else value / 1000.0
+                if (km.isFinite() && km >= 0.0 && km <= 200.0) {
+                    out.add(km)
+                }
+            }
+        }
+        return out
     }
 
     fun tryClickNodeOrAncestor(node: AccessibilityNodeInfo): Boolean {

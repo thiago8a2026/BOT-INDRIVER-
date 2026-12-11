@@ -25,9 +25,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -48,9 +46,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
- * Servicio en primer plano que dibuja la burbuja flotante (Overlay) movible
- * con barra de perfiles/apps (inDriver, Móvil, Taxsur, Sivo, Pemil),
- * 3 punteros independientes por perfil (Horizontal, Vertical, Tap Rápido) y bloqueo de posición.
+ * Servicio en primer plano que dibuja la burbuja flotante (Overlay) movible para P1000
+ * con controles ARMADO/PAUSADO, modo coordenada y punteros rápidos.
  */
 class FloatingBubbleService : Service() {
 
@@ -488,11 +485,6 @@ class FloatingBubbleService : Service() {
         val profileChanged = renderedPointerProfileId != active.id
         renderedPointerProfileId = active.id
 
-        if (active.id == BotConfig.PROFILE_MOVIL) {
-            removeAllOverlayPointers()
-            return
-        }
-
         for (kind in OverlayPointerKind.entries) {
             val state = active.pointerFor(kind)
             if (state.enabled) {
@@ -785,7 +777,7 @@ class FloatingBubbleService : Service() {
 
             if (!dispatched) {
                 restoreAllPointersTouchability()
-                showShortToast("Activa Accesibilidad de ANTHI para operar los punteros.")
+                showShortToast("Activa Accesibilidad de BOT DRIVER para operar los punteros.")
             } else {
                 mainHandler.postDelayed({ restoreAllPointersTouchability() }, failsafeDelayMs)
             }

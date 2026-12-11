@@ -238,13 +238,52 @@ object RapidFireEngine {
     }
 
     /**
-     * Evalúa filtros opcionales de distancia/tarifa SOLO cuando el interruptor está activo.
-     * Si está desactivado (`false`), nunca bloquea avisos válidos.
+     * Evalúa filtros de rango (recogida máxima, trayecto mín/máx, tarifa mín/máx) cuando están activos.
+     * Si el interruptor está desactivado (`false`), nunca bloquea avisos válidos.
      */
     fun passesOptionalFilters(collectedTexts: List<String>, settings: BotSettings): Boolean {
         if (!settings.rapidEnableOptionalFilters) return true
-        val parsed = OfferParser.parseFromTexts(collectedTexts) ?: return true
-        return OfferParser.evaluate(parsed, settings).matches
+        val parsed = OfferParser.parseFromTexts(collectedTexts)
+        if (parsed != null) {
+            if (settings.maxPickupKm.isFinite() && settings.maxPickupKm > 0.0 &&
+                parsed.pickupKm > settings.maxPickupKm + 1e-6
+            ) {
+                return false
+            }
+            if (!parsed.isPickupOnlyPreview && parsed.tripKm > 0.0) {
+                if (settings.minTripKm.isFinite() && settings.minTripKm > 0.0 &&
+                    parsed.tripKm < settings.minTripKm - 1e-6
+                ) {
+                    return false
+                }
+                if (settings.maxTripKm.isFinite() && settings.maxTripKm > 0.0 &&
+                    parsed.tripKm > settings.maxTripKm + 1e-6
+                ) {
+                    return false
+                }
+            }
+            if (settings.minFare.isFinite() && settings.minFare > 0.0 &&
+                parsed.fare < settings.minFare - 1e-6
+            ) {
+                return false
+            }
+            if (settings.maxFare.isFinite() && settings.maxFare > 0.0 &&
+                parsed.fare > settings.maxFare + 1e-6
+            ) {
+                return false
+            }
+            return true
+        }
+        val fareOnly = OfferParser.extractFareFromTexts(collectedTexts)
+        if (fareOnly != null) {
+            if (settings.minFare.isFinite() && settings.minFare > 0.0 && fareOnly < settings.minFare - 1e-6) {
+                return false
+            }
+            if (settings.maxFare.isFinite() && settings.maxFare > 0.0 && fareOnly > settings.maxFare + 1e-6) {
+                return false
+            }
+        }
+        return true
     }
 
     fun tryClickNodeOrAncestor(node: AccessibilityNodeInfo): Boolean {

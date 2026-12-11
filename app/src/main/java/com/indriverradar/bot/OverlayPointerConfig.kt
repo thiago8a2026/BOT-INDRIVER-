@@ -415,6 +415,7 @@ object OverlayPointerConfig {
         val safeHeight = height.coerceAtLeast(48)
         val current = getBundle(context)
         val active = current.activeProfile
+        if (active.id == BotConfig.PROFILE_MOVIL) return
         val existing = active.pointerFor(kind)
         if (existing.x == safeLeft &&
             existing.y == safeTop &&
@@ -445,6 +446,7 @@ object OverlayPointerConfig {
         val safeY = y.coerceAtLeast(1)
         val current = getBundle(context)
         val active = current.activeProfile
+        if (active.id == BotConfig.PROFILE_MOVIL) return
         val existing = active.pointerFor(kind)
         if (existing.width > 0 && existing.height > 0) {
             savePointerBounds(

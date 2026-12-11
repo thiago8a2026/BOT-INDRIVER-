@@ -66,22 +66,10 @@ class FloatingBubbleService : Service() {
     private var tvTitle: TextView? = null
     private var tvCounter: TextView? = null
 
-    // Panel colapsable con listas desplegables (Perfiles y Punteros)
+    // Panel colapsable con punteros rápidos P1000
     private var scrollPointerDrawer: android.widget.ScrollView? = null
-    private var btnSectionProfilesHeader: TextView? = null
-    private var layoutSectionProfilesBody: LinearLayout? = null
     private var btnSectionPointersHeader: TextView? = null
-    private var profilesSectionExpanded: Boolean = true
     private var pointersSectionExpanded: Boolean = true
-
-    private var containerProfileTabs: LinearLayout? = null
-    private var btnProfileAdd: TextView? = null
-    private var btnProfileEdit: TextView? = null
-    private var layoutProfileEditor: LinearLayout? = null
-    private var etProfileName: EditText? = null
-    private var btnProfileEditorSave: TextView? = null
-    private var btnProfileEditorCancel: TextView? = null
-    private var editorIsAddMode: Boolean = false
 
     private var layoutPointerControls: LinearLayout? = null
     private var btnPtrHorizToggle: TextView? = null
@@ -119,6 +107,7 @@ class FloatingBubbleService : Service() {
         activeInstance = WeakReference(this)
         BotConfig.init(this)
         OverlayPointerConfig.init(this)
+        OverlayPointerConfig.selectProfile(this, BotConfig.PROFILE_RAPID_FIRE, syncBotConfig = false)
         LicenseSessionGuard.ensureStarted(this)
         createNotificationChannel()
         val initialSettings = BotConfig.getSettings(this)
@@ -230,17 +219,7 @@ class FloatingBubbleService : Service() {
         val btnClose = view.findViewById<ImageButton>(R.id.btnBubbleClose)
 
         scrollPointerDrawer = view.findViewById(R.id.scrollPointerDrawer)
-        btnSectionProfilesHeader = view.findViewById(R.id.btnSectionProfilesHeader)
-        layoutSectionProfilesBody = view.findViewById(R.id.layoutSectionProfilesBody)
         btnSectionPointersHeader = view.findViewById(R.id.btnSectionPointersHeader)
-
-        containerProfileTabs = view.findViewById(R.id.containerProfileTabs)
-        btnProfileAdd = view.findViewById(R.id.btnProfileAdd)
-        btnProfileEdit = view.findViewById(R.id.btnProfileEdit)
-        layoutProfileEditor = view.findViewById(R.id.layoutProfileEditor)
-        etProfileName = view.findViewById(R.id.etProfileName)
-        btnProfileEditorSave = view.findViewById(R.id.btnProfileEditorSave)
-        btnProfileEditorCancel = view.findViewById(R.id.btnProfileEditorCancel)
 
         layoutPointerControls = view.findViewById(R.id.layoutPointerControls)
         btnPtrHorizToggle = view.findViewById(R.id.btnPtrHorizToggle)
@@ -329,32 +308,17 @@ class FloatingBubbleService : Service() {
 
         btnSecondary?.setOnClickListener {
             val current = BotConfig.getSettings(this)
-            when (current.activeProfileId) {
-                BotConfig.PROFILE_INDRIVER -> BotConfig.setActiveProfileId(this, BotConfig.PROFILE_MOVIL)
-                BotConfig.PROFILE_MOVIL -> BotConfig.setActiveProfileId(this, BotConfig.PROFILE_PEMIL)
-                BotConfig.PROFILE_PEMIL -> BotConfig.setActiveProfileId(this, BotConfig.PROFILE_INDRIVER)
-                else -> {
-                    val cfg = current.rapidConfigFor(current.activeProfileId)
-                    BotConfig.saveRapidProfileConfig(
-                        this,
-                        current.activeProfileId,
-                        cfg.copy(directCoordinateMode = !cfg.directCoordinateMode)
-                    )
-                }
-            }
+            val cfg = current.rapidConfigFor(BotConfig.PROFILE_RAPID_FIRE)
+            BotConfig.saveRapidProfileConfig(
+                this,
+                BotConfig.PROFILE_RAPID_FIRE,
+                cfg.copy(directCoordinateMode = !cfg.directCoordinateMode)
+            )
         }
 
         btnSwipePointer?.setOnClickListener {
             val expanded = OverlayPointerConfig.togglePanelExpanded(this)
             showShortToast(if (expanded) "Panel punteros visible" else "Panel punteros minimizado")
-        }
-
-        btnSectionProfilesHeader?.setOnClickListener {
-            profilesSectionExpanded = !profilesSectionExpanded
-            if (!profilesSectionExpanded && layoutProfileEditor?.visibility == View.VISIBLE) {
-                closeProfileEditor()
-            }
-            renderPointerControls(OverlayPointerConfig.getBundle(this))
         }
 
         btnSectionPointersHeader?.setOnClickListener {
@@ -363,33 +327,12 @@ class FloatingBubbleService : Service() {
         }
 
         btnPickPoint.setOnClickListener {
-            if (BotConfig.getSettings(this).activeProfileId == BotConfig.PROFILE_MOVIL) {
-                showShortToast("Móvil opera solo por accesibilidad (sin punteros).")
-                return@setOnClickListener
-            }
             ensureTargetPickerOnMainThread()
         }
 
         btnClose.setOnClickListener {
             stopSelf()
         }
-
-        btnProfileAdd?.setOnClickListener {
-            if (!profilesSectionExpanded) {
-                profilesSectionExpanded = true
-                renderPointerControls(OverlayPointerConfig.getBundle(this))
-            }
-            openProfileEditor(addMode = true)
-        }
-        btnProfileEdit?.setOnClickListener {
-            if (!profilesSectionExpanded) {
-                profilesSectionExpanded = true
-                renderPointerControls(OverlayPointerConfig.getBundle(this))
-            }
-            openProfileEditor(addMode = false)
-        }
-        btnProfileEditorCancel?.setOnClickListener { closeProfileEditor() }
-        btnProfileEditorSave?.setOnClickListener { saveProfileEditor() }
 
         btnPtrHorizToggle?.setOnClickListener {
             OverlayPointerConfig.togglePointerEnabled(this, OverlayPointerKind.HORIZONTAL)
@@ -433,104 +376,6 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun openProfileEditor(addMode: Boolean) {
-        val view = bubbleView ?: return
-        val params = layoutParams ?: return
-        val editorLayout = layoutProfileEditor ?: return
-        val input = etProfileName ?: return
-
-        editorIsAddMode = addMode
-        val activeName = OverlayPointerConfig.getBundle(this).activeProfile.name
-        input.setText(if (addMode) "" else activeName)
-        input.setSelection(input.text?.length ?: 0)
-        editorLayout.visibility = View.VISIBLE
-
-        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-        runCatching { windowManager?.updateViewLayout(view, params) }
-
-        input.post {
-            input.requestFocus()
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
-        }
-    }
-
-    private fun saveProfileEditor() {
-        val raw = etProfileName?.text?.toString().orEmpty()
-        val result = if (editorIsAddMode) {
-            OverlayPointerConfig.addCustomProfile(this, raw)
-        } else {
-            OverlayPointerConfig.renameActiveProfile(this, raw)
-        }
-        if (result == null) {
-            showShortToast("Ingresa un nombre válido")
-            return
-        }
-        closeProfileEditor()
-        showShortToast(if (editorIsAddMode) "Perfil creado: ${result.name}" else "Perfil: ${result.name}")
-    }
-
-    private fun closeProfileEditor() {
-        val view = bubbleView ?: return
-        val params = layoutParams ?: return
-        val editorLayout = layoutProfileEditor ?: return
-        val input = etProfileName
-
-        if (input != null) {
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.hideSoftInputFromWindow(input.windowToken, 0)
-        }
-        editorLayout.visibility = View.GONE
-        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        runCatching { windowManager?.updateViewLayout(view, params) }
-    }
-
-    private fun renderProfileTabs(bundle: OverlayPointerBundle) {
-        val container = containerProfileTabs ?: return
-        container.removeAllViews()
-        val density = resources.displayMetrics.density
-        val padH = (8f * density).toInt()
-        val padV = (4f * density).toInt()
-        val marginEnd = (4f * density).toInt()
-
-        for (profile in bundle.profiles) {
-            val isSelected = profile.id == bundle.activeProfileId
-            val tab = TextView(this).apply {
-                text = profile.name
-                textSize = 10f
-                setPadding(padH, padV, padH, padV)
-                setSingleLine(true)
-                setTextColor(
-                    ContextCompat.getColor(
-                        this@FloatingBubbleService,
-                        if (isSelected) R.color.radar_bg else R.color.text_secondary
-                    )
-                )
-                setTypeface(typeface, if (isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-                background = GradientDrawable().apply {
-                    cornerRadius = 10f * density
-                    setColor(
-                        ContextCompat.getColor(
-                            this@FloatingBubbleService,
-                            if (isSelected) R.color.radar_cyan else R.color.radar_surface_elevated
-                        )
-                    )
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    setMargins(0, 0, marginEnd, 0)
-                }
-                setOnClickListener {
-                    OverlayPointerConfig.selectProfile(this@FloatingBubbleService, profile.id)
-                    showShortToast("Perfil: ${profile.name}")
-                }
-            }
-            container.addView(tab)
-        }
-    }
-
     private fun renderPointerControls(bundle: OverlayPointerBundle) {
         val drawer = scrollPointerDrawer
         val active = bundle.activeProfile
@@ -556,26 +401,17 @@ class FloatingBubbleService : Service() {
             }
         }
 
-        val profArrow = if (profilesSectionExpanded) "▾" else "▸"
-        btnSectionProfilesHeader?.text = getString(
-            R.string.overlay_section_profiles_fmt,
-            active.name,
-            profArrow
-        )
-        layoutSectionProfilesBody?.visibility = if (profilesSectionExpanded) View.VISIBLE else View.GONE
-
-        val isMovil = active.id == BotConfig.PROFILE_MOVIL
         val activeCount = listOf(active.horizontal.enabled, active.vertical.enabled, active.tap.enabled).count { it }
         val lockText = getString(if (bundle.locked) R.string.pointer_mode_locked else R.string.pointer_mode_move)
         val ptrArrow = if (pointersSectionExpanded) "▾" else "▸"
-        btnSectionPointersHeader?.visibility = if (isMovil) View.GONE else View.VISIBLE
+        btnSectionPointersHeader?.visibility = View.VISIBLE
         btnSectionPointersHeader?.text = getString(
             R.string.overlay_section_pointers_fmt,
             activeCount,
             lockText,
             ptrArrow
         )
-        layoutPointerControls?.visibility = if (!isMovil && pointersSectionExpanded) View.VISIBLE else View.GONE
+        layoutPointerControls?.visibility = if (pointersSectionExpanded) View.VISIBLE else View.GONE
 
         styleChipToggle(btnPtrHorizToggle, active.horizontal.enabled, R.color.radar_cyan)
         btnPtrHorizDir?.text = active.horizontalDir.badge
@@ -1051,18 +887,9 @@ class FloatingBubbleService : Service() {
         }
 
         val currentSettings = BotConfig.getSettings(this)
-        val isInDriver = currentSettings.activeProfileId == BotConfig.PROFILE_INDRIVER
-        val rapidCfg = currentSettings.rapidConfigFor(currentSettings.activeProfileId)
-        val baseX = if (isInDriver) {
-            if (currentSettings.inDriverAcceptX > 0) currentSettings.inDriverAcceptX else 540
-        } else {
-            rapidCfg.tapX
-        }
-        val baseY = if (isInDriver) {
-            if (currentSettings.inDriverAcceptY > 0) currentSettings.inDriverAcceptY else 1800
-        } else {
-            rapidCfg.tapY
-        }
+        val rapidCfg = currentSettings.rapidConfigFor(BotConfig.PROFILE_RAPID_FIRE)
+        val baseX = rapidCfg.tapX.takeIf { it > 0 } ?: 540
+        val baseY = rapidCfg.tapY.takeIf { it > 0 } ?: 1800
         val density = resources.displayMetrics.density
         val halfCrosshairPx = (28f * density).toInt()
         val startX = (baseX - halfCrosshairPx).coerceAtLeast(24)
@@ -1143,34 +970,13 @@ class FloatingBubbleService : Service() {
         btnConfirm.setOnClickListener {
             val (cx, cy) = readCrosshairCenter()
             val latest = BotConfig.getSettings(this)
-            when (latest.activeProfileId) {
-                BotConfig.PROFILE_INDRIVER -> {
-                    BotConfig.saveSettings(
-                        this,
-                        latest.copy(
-                            inDriverAcceptX = cx,
-                            inDriverAcceptY = cy
-                        )
-                    )
-                    showShortToast("Respaldo Aceptar inDriver fijado: ($cx, $cy).")
-                }
-                BotConfig.PROFILE_PEMIL -> {
-                    OverlayPointerConfig.savePointerCoords(this, OverlayPointerKind.TAP, cx, cy)
-                    showShortToast("Área TAP ${latest.activeProfileId} centrada en ($cx, $cy).")
-                }
-                BotConfig.PROFILE_MOVIL -> {
-                    showShortToast("Móvil opera solo por accesibilidad (sin punteros).")
-                }
-                else -> {
-                    val cfg = latest.rapidConfigFor(latest.activeProfileId)
-                    BotConfig.saveRapidProfileConfig(
-                        this,
-                        latest.activeProfileId,
-                        cfg.copy(tapX = cx, tapY = cy, directCoordinateMode = true)
-                    )
-                    showShortToast("Punto ${latest.activeProfileId} fijado: ($cx, $cy).")
-                }
-            }
+            val cfg = latest.rapidConfigFor(BotConfig.PROFILE_RAPID_FIRE)
+            BotConfig.saveRapidProfileConfig(
+                this,
+                BotConfig.PROFILE_RAPID_FIRE,
+                cfg.copy(tapX = cx, tapY = cy, directCoordinateMode = true)
+            )
+            showShortToast("Punto P1000 fijado: ($cx, $cy).")
             removeTargetPicker()
         }
 
@@ -1215,81 +1021,39 @@ class FloatingBubbleService : Service() {
         val title = tvTitle
         val counter = tvCounter ?: return
 
-        val profileId = settings.activeProfileId
-        val isInDriver = profileId == BotConfig.PROFILE_INDRIVER
-        val isMovil = profileId == BotConfig.PROFILE_MOVIL
-        val isPemil = profileId == BotConfig.PROFILE_PEMIL
-        val isRapid = !isInDriver
+        val rapidCfg = settings.rapidConfigFor(BotConfig.PROFILE_RAPID_FIRE)
         val enabled = settings.botEnabled
-
-        val activeOverlayName = pointerBundle.profiles.firstOrNull { it.id == profileId }?.name
-        val rapidCfg = settings.rapidConfigFor(profileId)
-        title?.text = when {
-            isInDriver -> getString(R.string.bubble_title_indriver)
-            isMovil -> "Móvil (${settings.movilConfig.arrivalMinutes}m)"
-            isPemil -> "Pemil (${settings.pemilConfig.burstTapCount}x)"
-            else -> {
-                val baseName = activeOverlayName ?: getString(R.string.bubble_title_rapid)
-                if (rapidCfg.directCoordinateMode) "$baseName (${rapidCfg.tapX},${rapidCfg.tapY})" else baseName
-            }
-        }
+        val baseName = getString(R.string.bubble_title_rapid)
+        title?.text = if (rapidCfg.directCoordinateMode) "$baseName (${rapidCfg.tapX},${rapidCfg.tapY})" else baseName
 
         if (enabled) {
-            button.text = getString(if (isRapid) R.string.bubble_armed else R.string.bubble_on)
+            button.text = getString(R.string.bubble_armed)
             val green = ContextCompat.getColor(this, R.color.status_on_green)
             button.backgroundTintList = ColorStateList.valueOf(green)
         } else {
-            button.text = getString(if (isRapid) R.string.bubble_paused else R.string.bubble_off)
+            button.text = getString(R.string.bubble_paused)
             val red = ContextCompat.getColor(this, R.color.status_off_red)
             button.backgroundTintList = ColorStateList.valueOf(red)
         }
 
         if (secondary != null) {
-            when {
-                isInDriver -> {
-                    secondary.text = "MODO: INDRIVER"
-                    secondary.backgroundTintList = ColorStateList.valueOf(
-                        ContextCompat.getColor(this, R.color.radar_surface_elevated)
-                    )
-                    secondary.setTextColor(ContextCompat.getColor(this, R.color.radar_lime))
-                }
-                isMovil -> {
-                    secondary.text = "MÓVIL: ${settings.movilConfig.arrivalMinutes}m"
-                    secondary.backgroundTintList = ColorStateList.valueOf(
-                        ContextCompat.getColor(this, R.color.radar_surface_elevated)
-                    )
-                    secondary.setTextColor(ContextCompat.getColor(this, R.color.radar_cyan))
-                }
-                isPemil -> {
-                    secondary.text = "PEMIL: ${settings.pemilConfig.burstTapCount}x"
-                    secondary.backgroundTintList = ColorStateList.valueOf(
-                        ContextCompat.getColor(this, R.color.radar_lime)
-                    )
-                    secondary.setTextColor(ContextCompat.getColor(this, R.color.radar_bg))
-                }
-                else -> {
-                    val coordActive = rapidCfg.directCoordinateMode
-                    secondary.text = getString(
-                        if (coordActive) R.string.bubble_coord_on else R.string.bubble_coord_off
-                    )
-                    val bgColor = ContextCompat.getColor(
-                        this,
-                        if (coordActive) R.color.radar_cyan else R.color.radar_surface_elevated
-                    )
-                    val textColor = ContextCompat.getColor(
-                        this,
-                        if (coordActive) R.color.radar_bg else R.color.text_secondary
-                    )
-                    secondary.backgroundTintList = ColorStateList.valueOf(bgColor)
-                    secondary.setTextColor(textColor)
-                }
-            }
+            val coordActive = rapidCfg.directCoordinateMode
+            secondary.text = getString(
+                if (coordActive) R.string.bubble_coord_on else R.string.bubble_coord_off
+            )
+            val bgColor = ContextCompat.getColor(
+                this,
+                if (coordActive) R.color.radar_cyan else R.color.radar_surface_elevated
+            )
+            val textColor = ContextCompat.getColor(
+                this,
+                if (coordActive) R.color.radar_bg else R.color.text_secondary
+            )
+            secondary.backgroundTintList = ColorStateList.valueOf(bgColor)
+            secondary.setTextColor(textColor)
         }
 
-        counter.text = getString(
-            if (isRapid) R.string.bubble_shots_format else R.string.bubble_counter_format,
-            acceptedCount
-        )
+        counter.text = getString(R.string.bubble_shots_format, acceptedCount)
 
         btnSwipePointer?.let { pointerBtn ->
             val tintColor = ContextCompat.getColor(
@@ -1299,7 +1063,6 @@ class FloatingBubbleService : Service() {
             pointerBtn.imageTintList = ColorStateList.valueOf(tintColor)
         }
 
-        renderProfileTabs(pointerBundle)
         renderPointerControls(pointerBundle)
         syncOverlayPointers(pointerBundle)
     }
@@ -1324,7 +1087,7 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun buildNotification(profile: BotProfile, botEnabled: Boolean, acceptedCount: Int): Notification {
+    private fun buildNotification(@Suppress("UNUSED_PARAMETER") profile: BotProfile, botEnabled: Boolean, acceptedCount: Int): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -1335,15 +1098,10 @@ class FloatingBubbleService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val contentText = when {
-            profile == BotProfile.RAPID_FIRE && botEnabled ->
-                getString(R.string.notif_text_rapid_armed, acceptedCount)
-            profile == BotProfile.RAPID_FIRE ->
-                getString(R.string.notif_text_rapid_paused, acceptedCount)
-            botEnabled ->
-                getString(R.string.notif_text_on, acceptedCount)
-            else ->
-                getString(R.string.notif_text_off, acceptedCount)
+        val contentText = if (botEnabled) {
+            getString(R.string.notif_text_rapid_armed, acceptedCount)
+        } else {
+            getString(R.string.notif_text_rapid_paused, acceptedCount)
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)

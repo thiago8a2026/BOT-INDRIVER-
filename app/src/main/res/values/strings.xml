@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">BOT DRIVER</string>
-    <string name="accessibility_service_label">BOT DRIVER Accesibilidad</string>
-    <string name="accessibility_service_description">Lee las tarjetas de solicitud de viaje en inDriver, evalúa distancia de recogida, distancia del viaje y tarifa/km según tus parámetros, y pulsa Aceptar automáticamente cuando está activado.</string>
+    <string name="accessibility_service_label">BOT DRIVER P1000 Accesibilidad</string>
+    <string name="accessibility_service_description">Detecta avisos y solicitudes en P1000, valida los rangos configurados y pulsa Aceptar automáticamente cuando está activado.</string>
 
     <string name="header_subtitle">Tu asistente de conducción para ganar servicios al instante.</string>
     <string name="brand_word_bot">BOT</string>
@@ -16,7 +16,7 @@
     <string name="section_status_title">Estado del Sistema</string>
     <string name="label_accessibility_status">Accesibilidad:</string>
     <string name="label_overlay_status">Permiso Overlay:</string>
-    <string name="label_accepted_session">Aceptados en sesión:</string>
+    <string name="label_accepted_session">Disparos en sesión:</string>
     <string name="status_active">ACTIVO</string>
     <string name="status_inactive">INACTIVO</string>
     <string name="status_granted">CONCEDIDO</string>
@@ -25,21 +25,14 @@
     <string name="section_bot_master">Control General del Bot</string>
     <string name="switch_bot_enabled">Activar Bot automático (ON / OFF)</string>
 
-    <string name="section_params_title">Parámetros de Filtrado y Retraso</string>
-    <string name="hint_max_pickup">Recogida máxima (km)</string>
-    <string name="hint_rate_per_1000m">Valor por 1 km ($)</string>
-    <string name="hint_service_floor_fare">Piso mínimo servicio ($, 0=off)</string>
-    <string name="switch_reject_intermediate_stops">Rechazar paradas intermedias (A→B)</string>
-    <string name="hint_intermediate_stop_multiplier">Multiplicador parada (si se permiten, ej. 1.25)</string>
-    <string name="hint_min_delay">Retraso mínimo humano (ms)</string>
-    <string name="hint_max_delay">Retraso máximo humano (ms)</string>
-    <string name="hint_indriver_accept_x">Respaldo Aceptar X (px, 0=off)</string>
-    <string name="hint_indriver_accept_y">Respaldo Aceptar Y (px, 0=off)</string>
-    <string name="hint_indriver_pencil_x">Respaldo Lápiz X (px, 0=off)</string>
-    <string name="hint_indriver_pencil_y">Respaldo Lápiz Y (px, 0=off)</string>
-    <string name="switch_counter_offer_enabled">Contraoferta automática (ícono lápiz)</string>
-    <string name="hint_counter_offer_margin">Margen máx contraoferta debajo mín (%)</string>
-    <string name="btn_pick_indriver_point">Capturar respaldo Aceptar (X, Y)</string>
+    <string name="section_params_title">Filtros y Retraso P1000</string>
+    <string name="hint_max_pickup">Recogida máxima (km, 0=off)</string>
+    <string name="hint_min_trip">Trayecto mínimo (km, 0=off)</string>
+    <string name="hint_max_trip">Trayecto máximo (km, 0=off)</string>
+    <string name="hint_min_fare">Tarifa mínima ($, 0=off)</string>
+    <string name="hint_max_fare">Tarifa máxima ($, 0=off)</string>
+    <string name="hint_min_delay">Retraso mínimo (ms, 0=instant)</string>
+    <string name="hint_max_delay">Retraso máximo (ms, 0=instant)</string>
 
     <string name="btn_save_config">Guardar Configuración</string>
     <string name="btn_open_accessibility">Abrir Ajustes de Accesibilidad</string>
@@ -47,55 +40,22 @@
     <string name="btn_start_bubble">Iniciar Burbuja Flotante</string>
     <string name="btn_stop_bubble">Detener Burbuja Flotante</string>
 
-    <string name="bubble_on">ACTIVO</string>
+    <string name="bubble_on">ARMADO</string>
     <string name="bubble_off">PAUSADO</string>
     <string name="bubble_armed">ARMADO</string>
     <string name="bubble_paused">PAUSADO</string>
-    <string name="bubble_title_indriver">inDriver</string>
-    <string name="bubble_title_rapid">Disparo Rápido</string>
+    <string name="bubble_title_rapid">P1000</string>
     <string name="bubble_coord_on">COORD: ACTIVO</string>
     <string name="bubble_coord_off">COORD: PAUSADO</string>
-    <string name="bubble_profile_switch_indriver">MODO: INDRIVER</string>
-    <string name="bubble_counter_format">Aceptados: %1$d</string>
     <string name="bubble_shots_format">Disparos: %1$d</string>
     <string name="bubble_close_cd">Cerrar burbuja</string>
 
-    <string name="section_profile_title">Perfil de Automatización</string>
-    <string name="profile_indriver">inDriver</string>
-    <string name="profile_movil">Móvil</string>
-    <string name="profile_taxsur">Taxsur</string>
-    <string name="profile_sivo">Sivo</string>
-    <string name="profile_pemil">Pemil</string>
-    <string name="profile_rapid_fire">Disparo Rápido</string>
-
-    <string name="section_movil_title">Parámetros Módulo Móvil (Pregrabado)</string>
-    <string name="movil_modalities_label">Modalidades de pago permitidas</string>
-    <string name="switch_movil_cash">Efectivo</string>
-    <string name="switch_movil_card">Tarjeta de crédito</string>
-    <string name="switch_movil_nequi">Nequi</string>
-    <string name="switch_movil_daviplata">Daviplata</string>
-    <string name="switch_movil_plataforma_azul">Plataforma / Azul</string>
-    <string name="switch_movil_m39">Filtrar solo con M39 / portería ($1.000)</string>
-    <string name="hint_movil_max_pickup">Recogida máxima Móvil (km)</string>
-    <string name="hint_movil_target_package">Package app Móvil (opcional)</string>
-    <string name="movil_arrival_time_label">Tiempo de llegada automático tras aceptar (min)</string>
-
-    <string name="section_pemil_title">Módulo Pemil (DRIVER TU TAXI BGA)</string>
-    <string name="pemil_rules_note">Se activa en el aviso superior o caja grande. Usa el rectángulo grande TAP del overlay, ignora 3 km, 5 km, 7 km y Mensaje, y frena al tomar el servicio.</string>
-    <string name="hint_pemil_package">Package app Pemil (opcional)</string>
-    <string name="hint_pemil_trigger_text">Texto aviso / caja (ej. DRIVER TU TAXI BGA,SERVICIO DISPONIBLE)</string>
-    <string name="hint_pemil_burst_count">Ráfaga toques (1-3)</string>
-    <string name="hint_pemil_burst_interval">Intervalo ráfaga (ms)</string>
-    <string name="hint_pemil_gesture_duration">Duración toque (5-10 ms)</string>
-    <string name="hint_pemil_lockout">Bloqueo tras NO DISPONIBLE (ms)</string>
-    <string name="switch_pemil_stop_on_change">Frenar ráfaga al cambiar de pantalla tras tomar</string>
-
-    <string name="section_rapid_title">Parámetros de Disparo Rápido / Aviso Superior</string>
-    <string name="hint_rapid_package">Package name app objetivo (ej. P1000 / Driver Tu Taxi BGA)</string>
+    <string name="section_rapid_title">Configuración P1000</string>
+    <string name="hint_rapid_package">Package name app P1000</string>
     <string name="hint_rapid_trigger_text">Texto del aviso o botón (ej. SERVICIO DISPONIBLE, Aceptar)</string>
     <string name="hint_rapid_trigger_id">ID de vista opcional (ej. btn_accept)</string>
     <string name="switch_rapid_direct_mode">Disparo directo por coordenada (X, Y)</string>
-    <string name="switch_rapid_optional_filters">Activar filtros opcionales (distancia/tarifa)</string>
+    <string name="switch_rapid_optional_filters">Activar filtros de rango (recogida, trayecto, tarifa)</string>
     <string name="hint_rapid_x">Coordenada X (px)</string>
     <string name="hint_rapid_y">Coordenada Y (px)</string>
     <string name="hint_rapid_duration">Duración toque (5-10 ms)</string>
@@ -118,11 +78,9 @@
 
     <string name="notif_channel_name">Control Flotante BOT DRIVER</string>
     <string name="notif_channel_desc">Mantiene activo el botón flotante ON/OFF sobre la pantalla.</string>
-    <string name="notif_title">BOT DRIVER activo</string>
-    <string name="notif_text_on">Bot ACTIVO • Aceptados: %1$d</string>
-    <string name="notif_text_off">Bot PAUSADO • Aceptados: %1$d</string>
-    <string name="notif_text_rapid_armed">Disparo Rápido ARMADO • Disparos: %1$d</string>
-    <string name="notif_text_rapid_paused">Disparo Rápido PAUSADO • Disparos: %1$d</string>
+    <string name="notif_title">BOT DRIVER P1000</string>
+    <string name="notif_text_rapid_armed">P1000 ARMADO • Disparos: %1$d</string>
+    <string name="notif_text_rapid_paused">P1000 PAUSADO • Disparos: %1$d</string>
 
     <!-- Activación por Token -->
     <string name="btn_change_license">Cambiar código</string>

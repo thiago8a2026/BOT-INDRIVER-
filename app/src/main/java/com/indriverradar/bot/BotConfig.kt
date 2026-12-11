@@ -27,16 +27,20 @@ enum class BotProfile(val storageValue: String) {
  * inDriver, Móvil, Pemil y perfiles rápidos (Taxsur, Sivo, Disparo Rápido o personalizados).
  */
 data class BotSettings(
-    val activeProfile: BotProfile = BotProfile.INDRIVER,
-    val activeProfileId: String = BotConfig.PROFILE_INDRIVER,
+    val activeProfile: BotProfile = BotProfile.RAPID_FIRE,
+    val activeProfileId: String = BotConfig.PROFILE_RAPID_FIRE,
     val maxPickupKm: Double = BotConfig.DEFAULT_MAX_PICKUP_KM,
+    val minTripKm: Double = 0.0,
+    val maxTripKm: Double = 0.0,
+    val minFare: Double = 0.0,
+    val maxFare: Double = 0.0,
     val ratePer1Km: Double = 0.0,
     val serviceFloorFare: Double = 0.0,
     val inDriverFallbackTripKm: Double = BotConfig.DEFAULT_FALLBACK_TRIP_KM,
     val rejectIntermediateStops: Boolean = true,
     val intermediateStopMultiplier: Double = BotConfig.DEFAULT_INTERMEDIATE_STOP_MULTIPLIER,
-    val minDelayMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
-    val maxDelayMs: Long = BotConfig.MAX_RAPID_COOLDOWN_MS,
+    val minDelayMs: Long = 0L,
+    val maxDelayMs: Long = 0L,
     // Coordenada (X, Y) calibrada opcional como respaldo para el botón Aceptar en pantalla detalle inDriver
     val inDriverAcceptX: Int = 0,
     val inDriverAcceptY: Int = 0,
@@ -164,6 +168,10 @@ object BotConfig {
     private const val KEY_RAPID_PROFILES_JSON = "rapid_profiles_json"
     private const val KEY_MAX_PICKUP_METERS = "max_pickup_meters"
     private const val KEY_MAX_PICKUP_KM = "max_pickup_km"
+    private const val KEY_MIN_TRIP_KM = "min_trip_km"
+    private const val KEY_MAX_TRIP_KM = "max_trip_km"
+    private const val KEY_MIN_FARE = "min_fare"
+    private const val KEY_MAX_FARE = "max_fare"
     private const val KEY_MIN_RATE_PER_KM = "min_rate_per_km"
     private const val KEY_SERVICE_FLOOR_FARE = "service_floor_fare"
     private const val KEY_FALLBACK_TRIP_KM = "indriver_fallback_trip_km"
@@ -234,6 +242,10 @@ object BotConfig {
     fun saveSettings(context: Context, settings: BotSettings) {
         val safeMaxPickupKm = settings.maxPickupKm.takeIf { it.isFinite() && it >= 0.0 }
             ?: DEFAULT_MAX_PICKUP_KM
+        val safeMinTripKm = settings.minTripKm.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val safeMaxTripKm = settings.maxTripKm.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val safeMinFare = settings.minFare.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val safeMaxFare = settings.maxFare.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
         val safeRatePer1Km = settings.ratePer1Km.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val safeServiceFloor = settings.serviceFloorFare.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
         val safeFallbackTripKm = settings.inDriverFallbackTripKm.takeIf { it.isFinite() && it >= 0.0 }
@@ -244,10 +256,8 @@ object BotConfig {
             ?: DEFAULT_INTERMEDIATE_STOP_MULTIPLIER
         val safeMinDelay = settings.minDelayMs.coerceAtLeast(0L)
 
-        val safeProfileId = settings.activeProfileId.trim().ifEmpty {
-            if (settings.activeProfile == BotProfile.RAPID_FIRE) PROFILE_RAPID_FIRE else PROFILE_INDRIVER
-        }
-        val syncedProfile = if (safeProfileId == PROFILE_INDRIVER) BotProfile.INDRIVER else BotProfile.RAPID_FIRE
+        val safeProfileId = PROFILE_RAPID_FIRE
+        val syncedProfile = BotProfile.RAPID_FIRE
         val safeMovil = normalizeMovilConfig(settings.movilConfig)
         val safePemil = normalizePemilConfig(settings.pemilConfig)
         val safeRapidProfiles = normalizeRapidProfiles(settings.rapidProfiles)
@@ -256,6 +266,10 @@ object BotConfig {
             activeProfile = syncedProfile,
             activeProfileId = safeProfileId,
             maxPickupKm = safeMaxPickupKm,
+            minTripKm = safeMinTripKm,
+            maxTripKm = safeMaxTripKm,
+            minFare = safeMinFare,
+            maxFare = safeMaxFare,
             ratePer1Km = safeRatePer1Km,
             serviceFloorFare = safeServiceFloor,
             inDriverFallbackTripKm = safeFallbackTripKm,
@@ -301,6 +315,10 @@ object BotConfig {
             .putString(KEY_PEMIL_CONFIG_JSON, serializePemilConfig(normalized.pemilConfig))
             .putString(KEY_RAPID_PROFILES_JSON, serializeRapidProfiles(normalized.rapidProfiles))
             .putFloat(KEY_MAX_PICKUP_KM, normalized.maxPickupKm.toFloat())
+            .putFloat(KEY_MIN_TRIP_KM, normalized.minTripKm.toFloat())
+            .putFloat(KEY_MAX_TRIP_KM, normalized.maxTripKm.toFloat())
+            .putFloat(KEY_MIN_FARE, normalized.minFare.toFloat())
+            .putFloat(KEY_MAX_FARE, normalized.maxFare.toFloat())
             .putFloat(KEY_MIN_RATE_PER_KM, normalized.ratePer1Km.toFloat())
             .putFloat(KEY_SERVICE_FLOOR_FARE, normalized.serviceFloorFare.toFloat())
             .putFloat(KEY_FALLBACK_TRIP_KM, normalized.inDriverFallbackTripKm.toFloat())
@@ -336,34 +354,24 @@ object BotConfig {
         _settingsFlow.value = normalized
     }
 
-    fun setActiveProfile(context: Context, profile: BotProfile) {
-        val targetId = if (profile == BotProfile.INDRIVER) PROFILE_INDRIVER else PROFILE_PEMIL
-        setActiveProfileId(context, targetId, syncOverlay = true)
+    fun setActiveProfile(context: Context, @Suppress("UNUSED_PARAMETER") profile: BotProfile) {
+        setActiveProfileId(context, PROFILE_RAPID_FIRE, syncOverlay = true)
     }
 
     fun setActiveProfileId(
         context: Context,
-        profileId: String,
+        @Suppress("UNUSED_PARAMETER") profileId: String,
         syncOverlay: Boolean = true,
     ) {
-        val cleanId = profileId.trim().ifEmpty { PROFILE_INDRIVER }
+        val cleanId = PROFILE_RAPID_FIRE
         val current = getSettings(context)
-        val targetBotProfile = if (cleanId == PROFILE_INDRIVER) BotProfile.INDRIVER else BotProfile.RAPID_FIRE
-        val changed = current.activeProfileId != cleanId || current.activeProfile != targetBotProfile
+        val changed = current.activeProfileId != cleanId || current.activeProfile != BotProfile.RAPID_FIRE
         if (changed) {
-            val ensuredMap = if (cleanId !in listOf(PROFILE_INDRIVER, PROFILE_MOVIL, PROFILE_PEMIL) &&
-                !current.rapidProfiles.containsKey(cleanId)
-            ) {
-                current.rapidProfiles + (cleanId to RapidProfileConfig())
-            } else {
-                current.rapidProfiles
-            }
             saveSettings(
                 context,
                 current.copy(
-                    activeProfile = targetBotProfile,
-                    activeProfileId = cleanId,
-                    rapidProfiles = ensuredMap
+                    activeProfile = BotProfile.RAPID_FIRE,
+                    activeProfileId = cleanId
                 )
             )
             InDriverAccessibilityService.onActiveProfileChanged(cleanId)
@@ -516,12 +524,8 @@ object BotConfig {
             }
             else -> defaults.maxPickupKm
         }
-        val legacyProfile = BotProfile.fromStorage(
-            sp.getString(KEY_ACTIVE_PROFILE, defaults.activeProfile.storageValue)
-        )
-        val storedProfileId = sp.getString(KEY_ACTIVE_PROFILE_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
-            ?: if (legacyProfile == BotProfile.RAPID_FIRE) PROFILE_RAPID_FIRE else PROFILE_INDRIVER
-        val syncedBotProfile = if (storedProfileId == PROFILE_INDRIVER) BotProfile.INDRIVER else BotProfile.RAPID_FIRE
+        val storedProfileId = PROFILE_RAPID_FIRE
+        val syncedBotProfile = BotProfile.RAPID_FIRE
 
         val legacyRapid = RapidProfileConfig(
             targetPackage = sp.getString(KEY_RAPID_TARGET_PACKAGE, defaults.rapidTargetPackage).orEmpty(),
@@ -544,6 +548,10 @@ object BotConfig {
             activeProfile = syncedBotProfile,
             activeProfileId = storedProfileId,
             maxPickupKm = storedPickupKm,
+            minTripKm = sp.getFloat(KEY_MIN_TRIP_KM, 0f).toDouble().takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            maxTripKm = sp.getFloat(KEY_MAX_TRIP_KM, 0f).toDouble().takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            minFare = sp.getFloat(KEY_MIN_FARE, 0f).toDouble().takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            maxFare = sp.getFloat(KEY_MAX_FARE, 0f).toDouble().takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
             ratePer1Km = sp.getFloat(KEY_MIN_RATE_PER_KM, 0f)
                 .toDouble()
                 .takeIf { it.isFinite() && it > 0.0 } ?: 0.0,

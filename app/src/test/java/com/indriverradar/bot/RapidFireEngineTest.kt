@@ -72,11 +72,12 @@ class RapidFireEngineTest {
         assertEquals(BotProfile.RAPID_FIRE, BotProfile.fromStorage("rapid_fire"))
 
         val defaults = BotSettings()
-        assertEquals(BotProfile.INDRIVER, defaults.activeProfile)
+        assertEquals(BotProfile.RAPID_FIRE, defaults.activeProfile)
+        assertEquals(BotConfig.PROFILE_RAPID_FIRE, defaults.activeProfileId)
         assertEquals(1.5, defaults.maxPickupKm, 0.001)
         assertEquals(0.0, defaults.ratePer1Km, 0.01)
-        assertEquals(100L, defaults.minDelayMs)
-        assertEquals(120L, defaults.maxDelayMs)
+        assertEquals(0L, defaults.minDelayMs)
+        assertEquals(0L, defaults.maxDelayMs)
         assertEquals(100L, defaults.rapidCooldownMs)
         assertEquals(8L, defaults.rapidGestureDurationMs)
         assertEquals(30_000L, defaults.rapidLockoutCooldownMs)
@@ -136,5 +137,19 @@ class RapidFireEngineTest {
 
         val filteredSettings = fastDefaults.copy(rapidEnableOptionalFilters = true)
         assertFalse(RapidFireEngine.passesOptionalFilters(farOfferTexts, filteredSettings))
+
+        val rangeSettings = BotSettings(
+            rapidEnableOptionalFilters = true,
+            maxPickupKm = 1.5,
+            minTripKm = 2.0,
+            maxTripKm = 8.0,
+            minFare = 8000.0,
+            maxFare = 25000.0
+        )
+        assertTrue(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "4.5 km", "$12.000"), rangeSettings))
+        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "1.5 km", "$12.000"), rangeSettings))
+        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "9.5 km", "$12.000"), rangeSettings))
+        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "4.5 km", "$6.000"), rangeSettings))
+        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "4.5 km", "$30.000"), rangeSettings))
     }
 }

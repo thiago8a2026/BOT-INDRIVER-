@@ -9,21 +9,24 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 /**
  * Servicio de accesibilidad exclusivo para P1000:
- * - Reacción inmediata al aparecer aviso/solicitud o coordenada calibrada (X, Y),
- *   evaluando filtros de rango configurados y respetando retraso mín/máx.
- * - Freno inmediato y enfriamiento tras aceptar/tomar el servicio y bloqueo tras NO DISPONIBLE.
+ * - Al aparecer aviso/burbuja o solicitud (y cumplir recogida máxima si > 0), inicia ráfaga rápida
+ *   de toques usando duración de toque y anti-rebote hasta ganar/asignar el servicio.
+ * - Freno inmediato al ganar/tomar el servicio y bloqueo tras NO DISPONIBLE (30000 ms por defecto).
  */
 class InDriverAccessibilityService : AccessibilityService() {
 
@@ -64,7 +67,13 @@ class InDriverAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastActiveProfileIdObserved: String? = null
 
-    private var rapidDelayJob: Job? = null
+    private var rapidBurstJob: Job? = null
+
+    @Volatile
+    private var latestBurstTargetNode: AccessibilityNodeInfo? = null
+
+    @Volatile
+    private var latestBurstSourceLabel: String = "ALERTA"
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -107,8 +116,9 @@ class InDriverAccessibilityService : AccessibilityService() {
     }
 
     private fun resetActiveModuleRuntimeState() {
-        rapidDelayJob?.cancel()
-        rapidDelayJob = null
+        rapidBurstJob?.cancel()
+        rapidBurstJob = null
+        latestBurstTargetNode = null
         rapidDispatchInFlight = false
         rapidDispatchStartedAtMs = 0L
         highPriorityArmedUntilMs = 0L
@@ -123,18 +133,14 @@ class InDriverAccessibilityService : AccessibilityService() {
         val type = event.eventType
         val now = System.currentTimeMillis()
         val keywords = RapidFireEngine.parseTriggerKeywords(settings.rapidTriggerText)
-        val durationMs = settings.rapidGestureDurationMs.coerceIn(
-            BotConfig.MIN_RAPID_GESTURE_DURATION_MS,
-            BotConfig.MAX_RAPID_GESTURE_DURATION_MS
-        )
 
-        // 1) GATILLO POR NOTIFICACIÓN SUPERIOR (barra superior)
+        // 1) GATILLO POR NOTIFICACIÓN / BURBUJA SUPERIOR
         if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
             val notifTexts = extractNotificationTexts(event)
             if (notifTexts.isEmpty()) return
 
             if (RapidFireEngine.containsUnavailableState(notifTexts)) {
-                activateAgileLockout(now, settings.rapidLockoutCooldownMs)
+                stopBurstAndActivateLockout(now, settings.rapidLockoutCooldownMs)
                 return
             }
 
@@ -142,9 +148,8 @@ class InDriverAccessibilityService : AccessibilityService() {
             if (!RapidFireEngine.isTopServiceAlert(notifTexts, eventPkg, settings.rapidTargetPackage, keywords)) {
                 return
             }
-            if (settings.rapidEnableOptionalFilters &&
-                !RapidFireEngine.passesOptionalFilters(notifTexts, settings)
-            ) {
+            if (!RapidFireEngine.passesPickupFilter(notifTexts, settings)) {
+                cancelActiveBurst()
                 return
             }
 
@@ -153,38 +158,16 @@ class InDriverAccessibilityService : AccessibilityService() {
                 return
             }
 
-            // Nuevo aviso superior válido: limpia retención anterior y arma captura inmediata
-            rapidDelayJob?.cancel()
-            rapidDelayJob = null
+            // Nuevo aviso válido: arma captura inmediata e inicia ráfaga si está en modo coordenada
             postCaptureHoldUntilMs = 0L
             lastRapidSignature = null
             lastAlertFingerprint = alertFingerprint
             highPriorityArmedUntilMs = now + HIGH_PRIORITY_WINDOW_MS
 
             if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs)) return
-            if (!RapidFireEngine.isCooldownElapsed(now, lastRapidShotTimestampMs, settings.rapidCooldownMs)) {
-                return
-            }
 
             if (settings.rapidDirectCoordinateMode && settings.rapidTapX > 0 && settings.rapidTapY > 0) {
-                if (rapidDispatchInFlight && (now - rapidDispatchStartedAtMs) < DISPATCH_IN_FLIGHT_TIMEOUT_MS) {
-                    return
-                }
-                val tapX = settings.rapidTapX.toFloat()
-                val tapY = settings.rapidTapY.toFloat()
-                val delayMs = resolveRapidDelayMs(settings)
-                if (delayMs > 0L) {
-                    if (rapidDelayJob?.isActive == true) return
-                    rapidDelayJob = serviceScope.launch {
-                        delay(delayMs)
-                        val latestNow = System.currentTimeMillis()
-                        if (!serviceActive || !BotConfig.getSettings(this@InDriverAccessibilityService).botEnabled) return@launch
-                        if (latestNow < postCaptureHoldUntilMs || RapidFireEngine.isLockoutActive(latestNow, unavailableLockUntilMs)) return@launch
-                        executeRapidDirectNotifTap(tapX, tapY, durationMs, latestNow)
-                    }
-                } else {
-                    executeRapidDirectNotifTap(tapX, tapY, durationMs, now)
-                }
+                startOrKeepBurst(settings = settings, targetNode = null, sourceLabel = "AVISO")
             } else {
                 reportAsync {
                     BotConfig.updateLastOfferSummary("Aviso superior ARMADO: esperando botón útil")
@@ -199,12 +182,10 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (rapidDispatchInFlight && (now - rapidDispatchStartedAtMs) < DISPATCH_IN_FLIGHT_TIMEOUT_MS) {
+        if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs)) {
+            cancelActiveBurst()
             return
         }
-        rapidDispatchInFlight = false
-
-        if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs)) return
 
         val eventPkg = event.packageName?.toString()
         val root = rootInActiveWindow ?: return
@@ -216,7 +197,6 @@ class InDriverAccessibilityService : AccessibilityService() {
             val headScan = runCatching {
                 RapidFireEngine.scanAlertWindow(
                     root = root,
-                    configuredViewId = settings.rapidTriggerViewId,
                     keywords = keywords,
                     allowGenericClickableFallback = true,
                     collectedTextsOut = headTexts
@@ -224,15 +204,12 @@ class InDriverAccessibilityService : AccessibilityService() {
             }.getOrNull() ?: return
 
             if (headScan.isUnavailable) {
-                activateAgileLockout(now, settings.rapidLockoutCooldownMs)
+                stopBurstAndActivateLockout(now, settings.rapidLockoutCooldownMs)
                 return
             }
 
             if (headScan.isPostCaptureReviewScreen) {
-                rapidDelayJob?.cancel()
-                rapidDelayJob = null
-                highPriorityArmedUntilMs = 0L
-                postCaptureHoldUntilMs = maxOf(postCaptureHoldUntilMs, now + POST_CAPTURE_HOLD_MS)
+                stopBurstOnRideWon(now, "SERVICIO GANADO")
                 return
             }
 
@@ -246,30 +223,14 @@ class InDriverAccessibilityService : AccessibilityService() {
             if (!isAlert && !wasPreArmed) return
             if (now < postCaptureHoldUntilMs) return
 
-            if (settings.rapidEnableOptionalFilters &&
-                !RapidFireEngine.passesOptionalFilters(headTexts, settings)
-            ) {
+            if (!RapidFireEngine.passesPickupFilter(headTexts, settings)) {
+                cancelActiveBurst()
                 return
             }
 
-            val fingerprint = headTexts.joinToString("|").hashCode().toString()
-            if (fingerprint == lastAlertFingerprint && headScan.signature == lastRapidSignature) {
-                return
-            }
-            if (!RapidFireEngine.isCooldownElapsed(now, lastRapidShotTimestampMs, settings.rapidCooldownMs)) {
-                return
-            }
-
-            lastAlertFingerprint = fingerprint
-            dispatchRapidAction(
-                settings = settings,
-                targetNode = headScan.firstUsefulNode,
-                durationMs = durationMs,
-                now = now,
-                signature = headScan.signature,
-                allowCoordinateTap = settings.rapidDirectCoordinateMode,
-                sourceLabel = "HEADS-UP"
-            )
+            lastAlertFingerprint = headTexts.joinToString("|").hashCode().toString()
+            highPriorityArmedUntilMs = maxOf(highPriorityArmedUntilMs, now + HIGH_PRIORITY_WINDOW_MS)
+            startOrKeepBurst(settings = settings, targetNode = headScan.firstUsefulNode, sourceLabel = "HEADS-UP")
             return
         }
 
@@ -284,7 +245,6 @@ class InDriverAccessibilityService : AccessibilityService() {
         val scan = runCatching {
             RapidFireEngine.scanAlertWindow(
                 root = root,
-                configuredViewId = settings.rapidTriggerViewId,
                 keywords = keywords,
                 allowGenericClickableFallback = wasPreArmed,
                 collectedTextsOut = windowTexts
@@ -292,30 +252,19 @@ class InDriverAccessibilityService : AccessibilityService() {
         }.getOrNull() ?: return
 
         if (scan.isUnavailable) {
-            activateAgileLockout(now, settings.rapidLockoutCooldownMs)
+            stopBurstAndActivateLockout(now, settings.rapidLockoutCooldownMs)
             return
         }
 
         if (scan.isPostCaptureReviewScreen) {
-            rapidDelayJob?.cancel()
-            rapidDelayJob = null
-            highPriorityArmedUntilMs = 0L
-            postCaptureHoldUntilMs = maxOf(postCaptureHoldUntilMs, now + POST_CAPTURE_HOLD_MS)
-            lastRapidSignature = scan.signature
+            stopBurstOnRideWon(now, "SERVICIO GANADO")
             return
         }
 
         if (now < postCaptureHoldUntilMs) return
 
-        if (!RapidFireEngine.isCooldownElapsed(now, lastRapidShotTimestampMs, settings.rapidCooldownMs)) {
-            return
-        }
-        if (scan.signature == lastRapidSignature) return
-
-        if (settings.rapidEnableOptionalFilters &&
-            !RapidFireEngine.passesOptionalFilters(windowTexts, settings)
-        ) {
-            lastRapidSignature = scan.signature
+        if (!RapidFireEngine.passesPickupFilter(windowTexts, settings)) {
+            cancelActiveBurst()
             return
         }
 
@@ -325,243 +274,239 @@ class InDriverAccessibilityService : AccessibilityService() {
             configuredTargetPackage = settings.rapidTargetPackage,
             keywords = keywords
         )
-        val allowCoord = settings.rapidDirectCoordinateMode &&
-            (wasPreArmed || hasAlertText || scan.firstUsefulNode != null || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        val canTrigger = wasPreArmed ||
+            hasAlertText ||
+            scan.firstUsefulNode != null ||
+            (settings.rapidDirectCoordinateMode && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        if (!canTrigger) return
 
-        dispatchRapidAction(
+        lastRapidSignature = scan.signature
+        startOrKeepBurst(
             settings = settings,
             targetNode = scan.firstUsefulNode,
-            durationMs = durationMs,
-            now = now,
-            signature = scan.signature,
-            allowCoordinateTap = allowCoord,
             sourceLabel = if (wasPreArmed) "AVISO" else "ALERTA"
         )
     }
 
-    private fun dispatchRapidAction(
+    private fun startOrKeepBurst(
         settings: BotSettings,
         targetNode: AccessibilityNodeInfo?,
-        durationMs: Long,
-        now: Long,
-        signature: String,
-        allowCoordinateTap: Boolean,
         sourceLabel: String,
     ) {
-        val delayMs = resolveRapidDelayMs(settings)
-        if (delayMs > 0L) {
-            if (rapidDelayJob?.isActive == true) return
-            rapidDelayJob = serviceScope.launch {
-                delay(delayMs)
-                val latestNow = System.currentTimeMillis()
-                if (!serviceActive || !BotConfig.getSettings(this@InDriverAccessibilityService).botEnabled) return@launch
-                if (latestNow < postCaptureHoldUntilMs || RapidFireEngine.isLockoutActive(latestNow, unavailableLockUntilMs)) return@launch
-                executeRapidActionNow(settings, targetNode, durationMs, latestNow, signature, allowCoordinateTap, sourceLabel)
-            }
-            return
+        if (targetNode != null) {
+            latestBurstTargetNode = targetNode
         }
-        executeRapidActionNow(settings, targetNode, durationMs, now, signature, allowCoordinateTap, sourceLabel)
-    }
+        latestBurstSourceLabel = sourceLabel
+        if (rapidBurstJob?.isActive == true) return
 
-    private fun resolveRapidDelayMs(settings: BotSettings): Long {
-        val min = settings.minDelayMs.coerceAtLeast(0L)
-        val max = settings.maxDelayMs.coerceAtLeast(min)
-        if (max <= 0L) return 0L
-        return if (min == max) min else kotlin.random.Random.nextLong(min, max + 1L)
-    }
+        rapidBurstJob = serviceScope.launch {
+            val burstStartedAt = System.currentTimeMillis()
+            var shotIndex = 0
+            try {
+                while (isActive &&
+                    serviceActive &&
+                    shotIndex < MAX_BURST_TAPS &&
+                    (System.currentTimeMillis() - burstStartedAt) < BURST_WINDOW_MS
+                ) {
+                    if (!LicenseSessionGuard.isOperationAuthorized()) break
+                    val liveSettings = BotConfig.getSettings(this@InDriverAccessibilityService)
+                        .effectiveRapidSettings(BotConfig.PROFILE_RAPID_FIRE)
+                    if (!liveSettings.botEnabled) break
 
-    private fun executeRapidDirectNotifTap(tapX: Float, tapY: Float, durationMs: Long, now: Long) {
-        if (now < postCaptureHoldUntilMs || rapidDispatchInFlight) return
-        rapidDispatchInFlight = true
-        rapidDispatchStartedAtMs = now
-        lastRapidShotTimestampMs = now
-        postCaptureHoldUntilMs = now + POST_CAPTURE_HOLD_MS
-        highPriorityArmedUntilMs = 0L
+                    val loopNow = System.currentTimeMillis()
+                    if (RapidFireEngine.isLockoutActive(loopNow, unavailableLockUntilMs)) break
+                    if (loopNow < postCaptureHoldUntilMs) break
 
-        val dispatched = RapidFireEngine.dispatchUltraFastTap(
-            service = this,
-            x = tapX,
-            y = tapY,
-            durationMs = durationMs
-        ) { ok ->
-            rapidDispatchInFlight = false
-            if (ok) {
-                postCaptureHoldUntilMs = maxOf(
-                    postCaptureHoldUntilMs,
-                    System.currentTimeMillis() + POST_CAPTURE_HOLD_MS
-                )
-                reportAsync {
-                    val count = BotConfig.incrementAcceptedCount()
-                    BotConfig.updateLastOfferSummary(
-                        "DISPARO AVISO (${tapX.toInt()}, ${tapY.toInt()}) • ${durationMs}ms • Total: $count"
-                    )
-                }
-            } else {
-                highPriorityArmedUntilMs = System.currentTimeMillis() + HIGH_PRIORITY_WINDOW_MS
-                postCaptureHoldUntilMs = 0L
-            }
-        }
-        if (!dispatched) {
-            rapidDispatchInFlight = false
-            postCaptureHoldUntilMs = 0L
-            highPriorityArmedUntilMs = now + HIGH_PRIORITY_WINDOW_MS
-        }
-    }
-
-    private fun executeRapidActionNow(
-        settings: BotSettings,
-        targetNode: AccessibilityNodeInfo?,
-        durationMs: Long,
-        now: Long,
-        signature: String,
-        allowCoordinateTap: Boolean,
-        sourceLabel: String,
-    ) {
-        if (now < postCaptureHoldUntilMs || rapidDispatchInFlight) return
-        if (allowCoordinateTap && settings.rapidTapX > 0 && settings.rapidTapY > 0) {
-            val tapX = settings.rapidTapX.toFloat()
-            val tapY = settings.rapidTapY.toFloat()
-
-            rapidDispatchInFlight = true
-            rapidDispatchStartedAtMs = now
-            lastRapidShotTimestampMs = now
-            lastRapidSignature = signature
-            highPriorityArmedUntilMs = 0L
-            postCaptureHoldUntilMs = now + POST_CAPTURE_HOLD_MS
-
-            val dispatched = RapidFireEngine.dispatchUltraFastTap(
-                service = this,
-                x = tapX,
-                y = tapY,
-                durationMs = durationMs
-            ) { ok ->
-                rapidDispatchInFlight = false
-                if (ok) {
-                    postCaptureHoldUntilMs = maxOf(
-                        postCaptureHoldUntilMs,
-                        System.currentTimeMillis() + POST_CAPTURE_HOLD_MS
-                    )
-                    reportAsync {
-                        val count = BotConfig.incrementAcceptedCount()
-                        BotConfig.updateLastOfferSummary(
-                            "$sourceLabel (${tapX.toInt()}, ${tapY.toInt()}) • ${durationMs}ms • Total: $count"
-                        )
+                    val liveKeywords = RapidFireEngine.parseTriggerKeywords(liveSettings.rapidTriggerText)
+                    val liveRoot = rootInActiveWindow
+                    val livePkg = liveRoot?.packageName?.toString()
+                    if (liveRoot != null &&
+                        (livePkg == SYSTEM_UI_PACKAGE ||
+                            RapidFireEngine.isTargetPackageMatch(liveSettings.rapidTargetPackage, null, livePkg))
+                    ) {
+                        val liveTexts = mutableListOf<String>()
+                        val liveScan = runCatching {
+                            RapidFireEngine.scanAlertWindow(
+                                root = liveRoot,
+                                keywords = liveKeywords,
+                                allowGenericClickableFallback = loopNow < highPriorityArmedUntilMs,
+                                collectedTextsOut = liveTexts
+                            )
+                        }.getOrNull()
+                        if (liveScan != null) {
+                            if (liveScan.isUnavailable) {
+                                stopBurstAndActivateLockout(loopNow, liveSettings.rapidLockoutCooldownMs)
+                                break
+                            }
+                            if (liveScan.isPostCaptureReviewScreen) {
+                                stopBurstOnRideWon(loopNow, "SERVICIO GANADO")
+                                break
+                            }
+                            if (!RapidFireEngine.passesPickupFilter(liveTexts, liveSettings)) {
+                                break
+                            }
+                            if (liveScan.firstUsefulNode != null) {
+                                latestBurstTargetNode = liveScan.firstUsefulNode
+                            }
+                        }
                     }
-                } else if (targetNode != null) {
-                    tryClickNodeOrBoundsFallback(targetNode, durationMs, sourceLabel)
-                } else {
-                    postCaptureHoldUntilMs = 0L
-                }
-            }
-            if (dispatched) return
 
-            rapidDispatchInFlight = false
-            postCaptureHoldUntilMs = 0L
+                    val safeCooldownMs = liveSettings.rapidCooldownMs.coerceIn(
+                        BotConfig.MIN_RAPID_COOLDOWN_MS,
+                        BotConfig.MAX_RAPID_COOLDOWN_MS
+                    )
+                    val elapsedSinceLast = loopNow - lastRapidShotTimestampMs
+                    if (lastRapidShotTimestampMs > 0L && elapsedSinceLast < safeCooldownMs) {
+                        delay(safeCooldownMs - elapsedSinceLast)
+                        val afterWaitNow = System.currentTimeMillis()
+                        if (!isActive ||
+                            !serviceActive ||
+                            afterWaitNow < postCaptureHoldUntilMs ||
+                            RapidFireEngine.isLockoutActive(afterWaitNow, unavailableLockUntilMs) ||
+                            !BotConfig.getSettings(this@InDriverAccessibilityService).botEnabled
+                        ) {
+                            break
+                        }
+                    }
+
+                    val tapped = executeSingleBurstTap(liveSettings, liveKeywords)
+                    if (tapped) {
+                        shotIndex++
+                        lastRapidShotTimestampMs = System.currentTimeMillis()
+                        val durationMs = liveSettings.rapidGestureDurationMs.coerceIn(
+                            BotConfig.MIN_RAPID_GESTURE_DURATION_MS,
+                            BotConfig.MAX_RAPID_GESTURE_DURATION_MS
+                        )
+                        val shotNum = shotIndex
+                        val label = latestBurstSourceLabel
+                        reportAsync {
+                            val count = BotConfig.incrementAcceptedCount()
+                            BotConfig.updateLastOfferSummary("$label RÁFAGA #$shotNum • ${durationMs}ms • Total: $count")
+                        }
+                    } else if (!liveSettings.rapidDirectCoordinateMode && latestBurstTargetNode == null) {
+                        // Esperando que aparezca nodo clickable en ventana objetivo
+                    }
+
+                    delay(safeCooldownMs)
+                }
+            } finally {
+                rapidDispatchInFlight = false
+                FloatingBubbleService.setAutomationPassThrough(false)
+            }
+        }
+    }
+
+    private suspend fun executeSingleBurstTap(
+        settings: BotSettings,
+        keywords: List<String>,
+    ): Boolean {
+        val durationMs = settings.rapidGestureDurationMs.coerceIn(
+            BotConfig.MIN_RAPID_GESTURE_DURATION_MS,
+            BotConfig.MAX_RAPID_GESTURE_DURATION_MS
+        )
+
+        if (settings.rapidDirectCoordinateMode && settings.rapidTapX > 0 && settings.rapidTapY > 0) {
+            return dispatchTapAwaitingCompletion(
+                x = settings.rapidTapX.toFloat(),
+                y = settings.rapidTapY.toFloat(),
+                durationMs = durationMs
+            )
         }
 
-        val node = targetNode ?: return
-        rapidDispatchInFlight = true
-        rapidDispatchStartedAtMs = now
-        lastRapidShotTimestampMs = now
-        lastRapidSignature = signature
-        highPriorityArmedUntilMs = 0L
-        postCaptureHoldUntilMs = now + POST_CAPTURE_HOLD_MS
+        val activeNode = latestBurstTargetNode ?: rootInActiveWindow?.let { root ->
+            RapidFireEngine.scanAlertWindow(
+                root = root,
+                keywords = keywords,
+                allowGenericClickableFallback = System.currentTimeMillis() < highPriorityArmedUntilMs
+            ).firstUsefulNode
+        } ?: return false
 
-        val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(node) }.getOrDefault(false)
+        val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(activeNode) }.getOrDefault(false)
         if (clicked) {
-            rapidDispatchInFlight = false
-            rapidDelayJob?.cancel()
-            rapidDelayJob = null
-            val label = node.text?.toString()?.trim()?.take(22)?.takeIf { it.isNotEmpty() } ?: "Botón"
-            reportAsync {
-                val count = BotConfig.incrementAcceptedCount()
-                BotConfig.updateLastOfferSummary("$sourceLabel ($label) • Total: $count")
-                Log.i(TAG, "Servicio capturado por nodo ($label). Total: $count")
-            }
-            return
+            return true
         }
 
         val coords = RapidFireEngine.resolveNodeCenterOrFallback(
-            node = node,
+            node = activeNode,
             fallbackX = settings.rapidTapX,
             fallbackY = settings.rapidTapY
-        )
-        if (coords == null) {
-            rapidDispatchInFlight = false
-            postCaptureHoldUntilMs = 0L
-            return
-        }
+        ) ?: return false
 
-        val dispatched = RapidFireEngine.dispatchUltraFastTap(
-            service = this,
+        return dispatchTapAwaitingCompletion(
             x = coords.first,
             y = coords.second,
             durationMs = durationMs
-        ) { ok ->
-            rapidDispatchInFlight = false
-            if (ok) {
-                postCaptureHoldUntilMs = maxOf(
-                    postCaptureHoldUntilMs,
-                    System.currentTimeMillis() + POST_CAPTURE_HOLD_MS
-                )
-                reportAsync {
-                    val count = BotConfig.incrementAcceptedCount()
-                    BotConfig.updateLastOfferSummary(
-                        "$sourceLabel (${coords.first.toInt()}, ${coords.second.toInt()}) • ${durationMs}ms • Total: $count"
-                    )
-                }
-            } else {
-                postCaptureHoldUntilMs = 0L
-            }
-        }
-        if (!dispatched) {
-            rapidDispatchInFlight = false
-            postCaptureHoldUntilMs = 0L
-        }
+        )
     }
 
-    private fun tryClickNodeOrBoundsFallback(
-        node: AccessibilityNodeInfo,
+    private suspend fun dispatchTapAwaitingCompletion(
+        x: Float,
+        y: Float,
         durationMs: Long,
-        sourceLabel: String,
-    ) {
-        val clicked = runCatching { RapidFireEngine.tryClickNodeOrAncestor(node) }.getOrDefault(false)
-        if (clicked) {
-            reportAsync {
-                val count = BotConfig.incrementAcceptedCount()
-                BotConfig.updateLastOfferSummary("$sourceLabel Fallback Nodo • Total: $count")
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        if (now < postCaptureHoldUntilMs || RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs)) {
+            return false
+        }
+        val completion = CompletableDeferred<Boolean>()
+        rapidDispatchInFlight = true
+        rapidDispatchStartedAtMs = now
+        FloatingBubbleService.setAutomationPassThrough(true)
+        return try {
+            val dispatched = RapidFireEngine.dispatchUltraFastTap(
+                service = this,
+                x = x,
+                y = y,
+                durationMs = durationMs
+            ) { ok ->
+                completion.complete(ok)
             }
-            return
-        }
-        val bounds = RapidFireEngine.resolveNodeCenterOrFallback(node, fallbackX = 0, fallbackY = 0) ?: run {
-            postCaptureHoldUntilMs = 0L
-            return
-        }
-        RapidFireEngine.dispatchUltraFastTap(this, bounds.first, bounds.second, durationMs) { ok ->
-            if (ok) {
-                postCaptureHoldUntilMs = maxOf(
-                    postCaptureHoldUntilMs,
-                    System.currentTimeMillis() + POST_CAPTURE_HOLD_MS
-                )
-                reportAsync {
-                    val count = BotConfig.incrementAcceptedCount()
-                    BotConfig.updateLastOfferSummary("$sourceLabel Fallback Gesto • Total: $count")
-                }
+            if (!dispatched) {
+                false
             } else {
-                postCaptureHoldUntilMs = 0L
+                withTimeoutOrNull(durationMs + 80L) { completion.await() } ?: true
             }
+        } finally {
+            rapidDispatchInFlight = false
+            FloatingBubbleService.setAutomationPassThrough(false)
         }
     }
 
-    private fun activateAgileLockout(now: Long, lockoutMs: Long) {
+    private fun cancelActiveBurst() {
+        rapidBurstJob?.cancel()
+        rapidBurstJob = null
+        latestBurstTargetNode = null
+        rapidDispatchInFlight = false
+        FloatingBubbleService.setAutomationPassThrough(false)
+    }
+
+    private fun stopBurstOnRideWon(now: Long, reason: String) {
+        rapidBurstJob?.cancel()
+        rapidBurstJob = null
+        latestBurstTargetNode = null
+        rapidDispatchInFlight = false
+        highPriorityArmedUntilMs = 0L
+        postCaptureHoldUntilMs = maxOf(postCaptureHoldUntilMs, now + POST_CAPTURE_HOLD_MS)
+        lastRapidSignature = "POST_REVIEW"
+        FloatingBubbleService.setAutomationPassThrough(false)
+        reportAsync {
+            BotConfig.updateLastOfferSummary("$reason • Freno inmediato")
+            Log.i(TAG, "$reason • Ráfaga detenida de inmediato")
+        }
+    }
+
+    private fun stopBurstAndActivateLockout(now: Long, lockoutMs: Long) {
         val safeLockout = lockoutMs.coerceAtLeast(BotConfig.MIN_RAPID_LOCKOUT_MS)
-        rapidDelayJob?.cancel()
-        rapidDelayJob = null
+        rapidBurstJob?.cancel()
+        rapidBurstJob = null
+        latestBurstTargetNode = null
+        rapidDispatchInFlight = false
         unavailableLockUntilMs = now + safeLockout
         highPriorityArmedUntilMs = 0L
         postCaptureHoldUntilMs = 0L
         lastRapidSignature = null
         lastAlertFingerprint = null
+        FloatingBubbleService.setAutomationPassThrough(false)
         reportAsync {
             BotConfig.updateLastOfferSummary("NO DISPONIBLE • Bloqueo ${safeLockout}ms")
             Log.w(TAG, "Estado NO DISPONIBLE detectado. Bloqueo ${safeLockout}ms")
@@ -764,8 +709,9 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val MANUAL_SWIPE_DURATION_MS = 300L
         private const val DEFAULT_MANUAL_SWIPE_Y_RATIO = 0.84f
         private const val HIGH_PRIORITY_WINDOW_MS = 4000L
+        private const val BURST_WINDOW_MS = 4000L
+        private const val MAX_BURST_TAPS = 35
         private const val POST_CAPTURE_HOLD_MS = 2500L
-        private const val DISPATCH_IN_FLIGHT_TIMEOUT_MS = 180L
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
 
         @Volatile
@@ -777,6 +723,12 @@ class InDriverAccessibilityService : AccessibilityService() {
             activeInstance?.get()?.let { svc ->
                 svc.lastActiveProfileIdObserved = newProfileId
                 svc.resetActiveModuleRuntimeState()
+            }
+        }
+
+        fun onBotEnabledChanged(enabled: Boolean) {
+            if (!enabled) {
+                activeInstance?.get()?.resetActiveModuleRuntimeState()
             }
         }
 

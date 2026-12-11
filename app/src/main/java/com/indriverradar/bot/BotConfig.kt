@@ -375,6 +375,7 @@ object BotConfig {
         val current = getSettings(context)
         if (current.botEnabled == enabled) return
         saveSettings(context, current.copy(botEnabled = enabled))
+        InDriverAccessibilityService.onBotEnabledChanged(enabled)
     }
 
     fun updateLiveRatePer1Km(context: Context, ratePerKm: Double) {

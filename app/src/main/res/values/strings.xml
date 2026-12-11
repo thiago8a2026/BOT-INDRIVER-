@@ -25,14 +25,7 @@
     <string name="section_bot_master">Control General del Bot</string>
     <string name="switch_bot_enabled">Activar Bot automático (ON / OFF)</string>
 
-    <string name="section_params_title">Filtros y Retraso P1000</string>
     <string name="hint_max_pickup">Recogida máxima (km, 0=off)</string>
-    <string name="hint_min_trip">Trayecto mínimo (km, 0=off)</string>
-    <string name="hint_max_trip">Trayecto máximo (km, 0=off)</string>
-    <string name="hint_min_fare">Tarifa mínima ($, 0=off)</string>
-    <string name="hint_max_fare">Tarifa máxima ($, 0=off)</string>
-    <string name="hint_min_delay">Retraso mínimo (ms, 0=instant)</string>
-    <string name="hint_max_delay">Retraso máximo (ms, 0=instant)</string>
 
     <string name="btn_save_config">Guardar Configuración</string>
     <string name="btn_open_accessibility">Abrir Ajustes de Accesibilidad</string>
@@ -53,9 +46,7 @@
     <string name="section_rapid_title">Configuración P1000</string>
     <string name="hint_rapid_package">Package name app P1000</string>
     <string name="hint_rapid_trigger_text">Texto del aviso o botón (ej. SERVICIO DISPONIBLE, Aceptar)</string>
-    <string name="hint_rapid_trigger_id">ID de vista opcional (ej. btn_accept)</string>
     <string name="switch_rapid_direct_mode">Disparo directo por coordenada (X, Y)</string>
-    <string name="switch_rapid_optional_filters">Activar filtros de rango (recogida, trayecto, tarifa)</string>
     <string name="hint_rapid_x">Coordenada X (px)</string>
     <string name="hint_rapid_y">Coordenada Y (px)</string>
     <string name="hint_rapid_duration">Duración toque (5-10 ms)</string>

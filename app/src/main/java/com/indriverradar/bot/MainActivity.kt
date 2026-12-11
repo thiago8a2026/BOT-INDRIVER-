@@ -47,18 +47,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchBotEnabled: MaterialSwitch
 
     private lateinit var etMaxPickupKm: TextInputEditText
-    private lateinit var etMinTripKm: TextInputEditText
-    private lateinit var etMaxTripKm: TextInputEditText
-    private lateinit var etMinFare: TextInputEditText
-    private lateinit var etMaxFare: TextInputEditText
-    private lateinit var etMinDelayMs: TextInputEditText
-    private lateinit var etMaxDelayMs: TextInputEditText
 
     private lateinit var etRapidTargetPackage: TextInputEditText
     private lateinit var etRapidTriggerText: TextInputEditText
-    private lateinit var etRapidTriggerViewId: TextInputEditText
     private lateinit var switchRapidDirectMode: MaterialSwitch
-    private lateinit var switchRapidOptionalFilters: MaterialSwitch
     private lateinit var etRapidTapX: TextInputEditText
     private lateinit var etRapidTapY: TextInputEditText
     private lateinit var etRapidGestureDurationMs: TextInputEditText
@@ -163,18 +155,10 @@ class MainActivity : AppCompatActivity() {
         switchBotEnabled = findViewById(R.id.switchBotEnabled)
 
         etMaxPickupKm = findViewById(R.id.etMaxPickupKm)
-        etMinTripKm = findViewById(R.id.etMinTripKm)
-        etMaxTripKm = findViewById(R.id.etMaxTripKm)
-        etMinFare = findViewById(R.id.etMinFare)
-        etMaxFare = findViewById(R.id.etMaxFare)
-        etMinDelayMs = findViewById(R.id.etMinDelayMs)
-        etMaxDelayMs = findViewById(R.id.etMaxDelayMs)
 
         etRapidTargetPackage = findViewById(R.id.etRapidTargetPackage)
         etRapidTriggerText = findViewById(R.id.etRapidTriggerText)
-        etRapidTriggerViewId = findViewById(R.id.etRapidTriggerViewId)
         switchRapidDirectMode = findViewById(R.id.switchRapidDirectMode)
-        switchRapidOptionalFilters = findViewById(R.id.switchRapidOptionalFilters)
         etRapidTapX = findViewById(R.id.etRapidTapX)
         etRapidTapY = findViewById(R.id.etRapidTapY)
         etRapidGestureDurationMs = findViewById(R.id.etRapidGestureDurationMs)
@@ -210,19 +194,11 @@ class MainActivity : AppCompatActivity() {
         updatingSwitchProgrammatically = false
 
         etMaxPickupKm.setText(formatRate(settings.maxPickupKm))
-        etMinTripKm.setText(formatRate(settings.minTripKm))
-        etMaxTripKm.setText(formatRate(settings.maxTripKm))
-        etMinFare.setText(formatRate(settings.minFare))
-        etMaxFare.setText(formatRate(settings.maxFare))
-        etMinDelayMs.setText(settings.minDelayMs.toString())
-        etMaxDelayMs.setText(settings.maxDelayMs.toString())
 
         val rapid = settings.rapidConfigFor(BotConfig.PROFILE_RAPID_FIRE)
         etRapidTargetPackage.setText(rapid.targetPackage)
         etRapidTriggerText.setText(rapid.triggerText)
-        etRapidTriggerViewId.setText(rapid.triggerViewId)
         switchRapidDirectMode.isChecked = rapid.directCoordinateMode
-        switchRapidOptionalFilters.isChecked = rapid.enableOptionalFilters
         etRapidTapX.setText(rapid.tapX.toString())
         etRapidTapY.setText(rapid.tapY.toString())
         etRapidGestureDurationMs.setText(rapid.gestureDurationMs.toString())
@@ -339,9 +315,6 @@ class MainActivity : AppCompatActivity() {
                         if (switchRapidDirectMode.isChecked != activeRapid.directCoordinateMode) {
                             switchRapidDirectMode.isChecked = activeRapid.directCoordinateMode
                         }
-                        if (switchRapidOptionalFilters.isChecked != activeRapid.enableOptionalFilters) {
-                            switchRapidOptionalFilters.isChecked = activeRapid.enableOptionalFilters
-                        }
                         val xText = activeRapid.tapX.toString()
                         if (!etRapidTapX.hasFocus() && etRapidTapX.text?.toString() != xText) {
                             etRapidTapX.setText(xText)
@@ -404,47 +377,17 @@ class MainActivity : AppCompatActivity() {
         return if (parsed.isFinite() && parsed >= 0.0) parsed else null
     }
 
-    private fun parseOptionalNonNegativeLong(input: TextInputEditText): Long? {
-        val raw = input.text?.toString()?.trim().orEmpty()
-        if (raw.isEmpty()) return 0L
-        val parsed = raw.toLongOrNull() ?: return null
-        return if (parsed >= 0L) parsed else null
-    }
-
     private fun saveFormConfiguration() {
         val current = BotConfig.getSettings(this)
         val maxPickupKm = parseOptionalNonNegativeDouble(etMaxPickupKm)
-        val minTripKm = parseOptionalNonNegativeDouble(etMinTripKm)
-        val maxTripKm = parseOptionalNonNegativeDouble(etMaxTripKm)
-        val minFare = parseOptionalNonNegativeDouble(etMinFare)
-        val maxFare = parseOptionalNonNegativeDouble(etMaxFare)
-        val minDelayMs = parseOptionalNonNegativeLong(etMinDelayMs)
-        val maxDelayMs = parseOptionalNonNegativeLong(etMaxDelayMs)
-
-        if (maxPickupKm == null || minTripKm == null || maxTripKm == null ||
-            minFare == null || maxFare == null || minDelayMs == null || maxDelayMs == null
-        ) {
-            Toast.makeText(this, "Revisa los valores numéricos de filtros y retraso (>= 0).", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (maxTripKm > 0.0 && minTripKm > maxTripKm) {
-            Toast.makeText(this, "El trayecto mínimo no puede ser mayor que el máximo.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (maxFare > 0.0 && minFare > maxFare) {
-            Toast.makeText(this, "La tarifa mínima no puede ser mayor que la máxima.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (minDelayMs > maxDelayMs) {
-            Toast.makeText(this, "El retraso mínimo no puede ser mayor que el máximo.", Toast.LENGTH_LONG).show()
+        if (maxPickupKm == null) {
+            Toast.makeText(this, "Revisa la recogida máxima en km (>= 0).", Toast.LENGTH_SHORT).show()
             return
         }
 
         val targetPackage = etRapidTargetPackage.text?.toString()?.trim().orEmpty()
         val triggerText = etRapidTriggerText.text?.toString()?.trim().orEmpty()
-        val triggerViewId = etRapidTriggerViewId.text?.toString()?.trim().orEmpty()
         val directMode = switchRapidDirectMode.isChecked
-        val enableOptionalFilters = switchRapidOptionalFilters.isChecked
         val tapX = etRapidTapX.text?.toString()?.trim()?.toIntOrNull()
         val tapY = etRapidTapY.text?.toString()?.trim()?.toIntOrNull()
         val durationMs = etRapidGestureDurationMs.text?.toString()?.trim()?.toLongOrNull()
@@ -468,14 +411,14 @@ class MainActivity : AppCompatActivity() {
         val rapidCfg = RapidProfileConfig(
             targetPackage = targetPackage,
             triggerText = triggerText,
-            triggerViewId = triggerViewId,
+            triggerViewId = "",
             directCoordinateMode = directMode,
             tapX = tapX,
             tapY = tapY,
             gestureDurationMs = durationMs,
             cooldownMs = cooldownMs,
             lockoutCooldownMs = lockoutCooldownMs,
-            enableOptionalFilters = enableOptionalFilters,
+            enableOptionalFilters = maxPickupKm > 0.0,
         )
         BotConfig.saveSettings(
             this,
@@ -483,12 +426,12 @@ class MainActivity : AppCompatActivity() {
                 activeProfile = BotProfile.RAPID_FIRE,
                 activeProfileId = BotConfig.PROFILE_RAPID_FIRE,
                 maxPickupKm = maxPickupKm,
-                minTripKm = minTripKm,
-                maxTripKm = maxTripKm,
-                minFare = minFare,
-                maxFare = maxFare,
-                minDelayMs = minDelayMs,
-                maxDelayMs = maxDelayMs,
+                minTripKm = 0.0,
+                maxTripKm = 0.0,
+                minFare = 0.0,
+                maxFare = 0.0,
+                minDelayMs = 0L,
+                maxDelayMs = 0L,
                 botEnabled = switchBotEnabled.isChecked,
             )
         )

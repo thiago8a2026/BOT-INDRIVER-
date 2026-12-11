@@ -126,36 +126,24 @@ class RapidFireEngineTest {
     }
 
     @Test
-    fun `optional filters never block valid alerts when switch is off`() {
+    fun `pickup filter enforces maxPickupKm only when greater than zero and detects post-win screens`() {
         val farOfferTexts = listOf("3.5 km recogida", "2.0 km viaje", "$3.000")
-        val fastDefaults = BotSettings(
+        val offSettings = BotSettings(
             activeProfile = BotProfile.RAPID_FIRE,
-            rapidEnableOptionalFilters = false,
-            maxPickupKm = 0.5
+            maxPickupKm = 0.0
         )
-        assertTrue(RapidFireEngine.passesOptionalFilters(farOfferTexts, fastDefaults))
+        assertTrue(RapidFireEngine.passesPickupFilter(farOfferTexts, offSettings))
 
-        val filteredSettings = fastDefaults.copy(rapidEnableOptionalFilters = true)
-        assertFalse(RapidFireEngine.passesOptionalFilters(farOfferTexts, filteredSettings))
-
-        val rangeSettings = BotSettings(
-            rapidEnableOptionalFilters = true,
-            maxPickupKm = 1.5,
-            minTripKm = 2.0,
-            maxTripKm = 8.0,
-            minFare = 8000.0,
-            maxFare = 25000.0
-        )
-        assertTrue(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "4.5 km", "$12.000"), rangeSettings))
-        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "1.5 km", "$12.000"), rangeSettings))
-        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "9.5 km", "$12.000"), rangeSettings))
-        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "4.5 km", "$6.000"), rangeSettings))
-        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("1.2 km", "4.5 km", "$30.000"), rangeSettings))
-        assertFalse(RapidFireEngine.passesOptionalFilters(listOf("2.2 km recogida"), rangeSettings))
-        assertTrue(RapidFireEngine.passesOptionalFilters(listOf("900 m recogida", "3.5 km viaje"), rangeSettings))
+        val limitSettings = offSettings.copy(maxPickupKm = 1.5)
+        assertFalse(RapidFireEngine.passesPickupFilter(farOfferTexts, limitSettings))
+        assertFalse(RapidFireEngine.passesPickupFilter(listOf("2.2 km recogida"), limitSettings))
+        assertTrue(RapidFireEngine.passesPickupFilter(listOf("1.2 km recogida"), limitSettings))
+        assertTrue(RapidFireEngine.passesPickupFilter(listOf("900 m recogida", "3.5 km viaje"), limitSettings))
+        assertTrue(RapidFireEngine.passesPickupFilter(listOf("NUEVO SERVICIO"), limitSettings))
 
         assertTrue(RapidFireEngine.isPostCaptureText("Confirmar Servicio"))
         assertTrue(RapidFireEngine.isPostCaptureText("Servicio asignado • En camino"))
+        assertTrue(RapidFireEngine.isPostCaptureText("Servicio tomado"))
         assertFalse(RapidFireEngine.isPostCaptureText("SERVICIO DISPONIBLE • Aceptar"))
     }
 }

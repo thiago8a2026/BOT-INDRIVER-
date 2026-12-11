@@ -34,7 +34,7 @@ object RapidFireEngine {
     private const val UNAVAILABLE_TEXT = "NO DISPONIBLE"
 
     private val postCaptureRegex = Regex(
-        """\b(?:confirmar\s+servicio|servicio\s+(?:asignado|aceptado|tomado|en\s+curso)|en\s+camino|finalizar\s+servicio|cancelar\s+servicio|iniciar\s+viaje)\b""",
+        """\b(?:confirmar\s+servicio|servicio\s+(?:asignado|aceptado|tomado|en\s+curso|confirmado)|en\s+camino|finalizar\s+servicio|cancelar\s+servicio|iniciar\s+viaje|viaje\s+iniciado|has\s+ganado|asignado\s+a\s+ti)\b""",
         RegexOption.IGNORE_CASE
     )
     private val distanceRegex = Regex(
@@ -158,7 +158,7 @@ object RapidFireEngine {
      */
     fun scanAlertWindow(
         root: AccessibilityNodeInfo,
-        configuredViewId: String,
+        configuredViewId: String = "",
         keywords: List<String>,
         allowGenericClickableFallback: Boolean = false,
         collectedTextsOut: MutableList<String>? = null,
@@ -252,75 +252,23 @@ object RapidFireEngine {
     }
 
     /**
-     * Evalúa filtros de rango (recogida máxima, trayecto mín/máx, tarifa mín/máx) cuando están activos.
-     * Si el interruptor está desactivado (`false`), nunca bloquea avisos válidos.
+     * Evalúa únicamente la distancia de recogida máxima cuando `maxPickupKm > 0` (`0=off`).
      */
-    fun passesOptionalFilters(collectedTexts: List<String>, settings: BotSettings): Boolean {
-        if (!settings.rapidEnableOptionalFilters) return true
+    fun passesPickupFilter(collectedTexts: List<String>, settings: BotSettings): Boolean {
+        if (!settings.maxPickupKm.isFinite() || settings.maxPickupKm <= 0.0) return true
         val parsed = OfferParser.parseFromTexts(collectedTexts)
         if (parsed != null) {
-            if (settings.maxPickupKm.isFinite() && settings.maxPickupKm > 0.0 &&
-                parsed.pickupKm > settings.maxPickupKm + 1e-6
-            ) {
-                return false
-            }
-            if (!parsed.isPickupOnlyPreview && parsed.tripKm > 0.0) {
-                if (settings.minTripKm.isFinite() && settings.minTripKm > 0.0 &&
-                    parsed.tripKm < settings.minTripKm - 1e-6
-                ) {
-                    return false
-                }
-                if (settings.maxTripKm.isFinite() && settings.maxTripKm > 0.0 &&
-                    parsed.tripKm > settings.maxTripKm + 1e-6
-                ) {
-                    return false
-                }
-            }
-            if (settings.minFare.isFinite() && settings.minFare > 0.0 &&
-                parsed.fare < settings.minFare - 1e-6
-            ) {
-                return false
-            }
-            if (settings.maxFare.isFinite() && settings.maxFare > 0.0 &&
-                parsed.fare > settings.maxFare + 1e-6
-            ) {
-                return false
-            }
-            return true
+            return parsed.pickupKm <= settings.maxPickupKm + 1e-6
         }
-        val distancesKm = extractDistancesKmFromTexts(collectedTexts)
-        if (distancesKm.isNotEmpty()) {
-            val pickupKm = distancesKm[0]
-            if (settings.maxPickupKm.isFinite() && settings.maxPickupKm > 0.0 &&
-                pickupKm > settings.maxPickupKm + 1e-6
-            ) {
-                return false
-            }
-            if (distancesKm.size >= 2 && distancesKm[1] > 0.0) {
-                val tripKm = distancesKm[1]
-                if (settings.minTripKm.isFinite() && settings.minTripKm > 0.0 &&
-                    tripKm < settings.minTripKm - 1e-6
-                ) {
-                    return false
-                }
-                if (settings.maxTripKm.isFinite() && settings.maxTripKm > 0.0 &&
-                    tripKm > settings.maxTripKm + 1e-6
-                ) {
-                    return false
-                }
-            }
-        }
-        val fareOnly = OfferParser.extractFareFromTexts(collectedTexts)
-        if (fareOnly != null) {
-            if (settings.minFare.isFinite() && settings.minFare > 0.0 && fareOnly < settings.minFare - 1e-6) {
-                return false
-            }
-            if (settings.maxFare.isFinite() && settings.maxFare > 0.0 && fareOnly > settings.maxFare + 1e-6) {
-                return false
-            }
+        val pickupKm = extractDistancesKmFromTexts(collectedTexts).firstOrNull()
+        if (pickupKm != null && pickupKm > settings.maxPickupKm + 1e-6) {
+            return false
         }
         return true
     }
+
+    fun passesOptionalFilters(collectedTexts: List<String>, settings: BotSettings): Boolean =
+        passesPickupFilter(collectedTexts, settings)
 
     private fun extractDistancesKmFromTexts(texts: List<String>): List<Double> {
         val out = mutableListOf<Double>()

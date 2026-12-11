@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.LinearLayout
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -47,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchBotEnabled: MaterialSwitch
 
     private lateinit var etMaxPickupKm: TextInputEditText
+    private lateinit var rgRapidArrivalMinutes: RadioGroup
 
     private lateinit var etRapidTargetPackage: TextInputEditText
     private lateinit var etRapidTriggerText: TextInputEditText
@@ -155,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         switchBotEnabled = findViewById(R.id.switchBotEnabled)
 
         etMaxPickupKm = findViewById(R.id.etMaxPickupKm)
+        rgRapidArrivalMinutes = findViewById(R.id.rgRapidArrivalMinutes)
 
         etRapidTargetPackage = findViewById(R.id.etRapidTargetPackage)
         etRapidTriggerText = findViewById(R.id.etRapidTriggerText)
@@ -196,6 +199,13 @@ class MainActivity : AppCompatActivity() {
         etMaxPickupKm.setText(formatRate(settings.maxPickupKm))
 
         val rapid = settings.rapidConfigFor(BotConfig.PROFILE_RAPID_FIRE)
+        rgRapidArrivalMinutes.check(
+            when (rapid.arrivalMinutes) {
+                5 -> R.id.rbArrival5
+                7 -> R.id.rbArrival7
+                else -> R.id.rbArrival3
+            }
+        )
         etRapidTargetPackage.setText(rapid.targetPackage)
         etRapidTriggerText.setText(rapid.triggerText)
         switchRapidDirectMode.isChecked = rapid.directCoordinateMode
@@ -408,6 +418,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val arrivalMinutes = when (rgRapidArrivalMinutes.checkedRadioButtonId) {
+            R.id.rbArrival5 -> 5
+            R.id.rbArrival7 -> 7
+            else -> 3
+        }
         val rapidCfg = RapidProfileConfig(
             targetPackage = targetPackage,
             triggerText = triggerText,
@@ -419,6 +434,7 @@ class MainActivity : AppCompatActivity() {
             cooldownMs = cooldownMs,
             lockoutCooldownMs = lockoutCooldownMs,
             enableOptionalFilters = maxPickupKm > 0.0,
+            arrivalMinutes = arrivalMinutes,
         )
         BotConfig.saveSettings(
             this,
@@ -432,6 +448,7 @@ class MainActivity : AppCompatActivity() {
                 maxFare = 0.0,
                 minDelayMs = 0L,
                 maxDelayMs = 0L,
+                rapidArrivalMinutes = arrivalMinutes,
                 botEnabled = switchBotEnabled.isChecked,
             )
         )

@@ -82,6 +82,11 @@ class RapidFireEngineTest {
         assertEquals(8L, defaults.rapidGestureDurationMs)
         assertEquals(30_000L, defaults.rapidLockoutCooldownMs)
         assertEquals(30_000L, BotConfig.INDRIVER_UNAVAILABLE_LOCKOUT_MS)
+        assertEquals(3, defaults.rapidArrivalMinutes)
+        assertEquals(3, BotConfig.normalizeArrivalMinutes(3))
+        assertEquals(5, BotConfig.normalizeArrivalMinutes(5))
+        assertEquals(7, BotConfig.normalizeArrivalMinutes(7))
+        assertEquals(3, BotConfig.normalizeArrivalMinutes(4))
         assertTrue(defaults.counterOfferEnabled)
         assertEquals(25, defaults.counterOfferMaxMarginPercent)
         assertFalse(defaults.rapidEnableOptionalFilters)
@@ -116,6 +121,7 @@ class RapidFireEngineTest {
             )
         )
         assertTrue(RapidFireEngine.containsUnavailableState(listOf("Aviso", "NO DISPONIBLE ahora")))
+        assertTrue(RapidFireEngine.containsUnavailableState(listOf("QUEDAS BANEADO POR 30 SEGUNDOS")))
     }
 
     @Test
@@ -126,7 +132,7 @@ class RapidFireEngineTest {
     }
 
     @Test
-    fun `pickup filter enforces maxPickupKm only when greater than zero and detects post-win screens`() {
+    fun `pickup filter enforces maxPickupKm and matches P1000 confirm, active ride, and standby screens`() {
         val farOfferTexts = listOf("3.5 km recogida", "2.0 km viaje", "$3.000")
         val offSettings = BotSettings(
             activeProfile = BotProfile.RAPID_FIRE,
@@ -141,9 +147,21 @@ class RapidFireEngineTest {
         assertTrue(RapidFireEngine.passesPickupFilter(listOf("900 m recogida", "3.5 km viaje"), limitSettings))
         assertTrue(RapidFireEngine.passesPickupFilter(listOf("NUEVO SERVICIO"), limitSettings))
 
-        assertTrue(RapidFireEngine.isPostCaptureText("Confirmar Servicio"))
+        assertTrue(RapidFireEngine.isConfirmServiceText("Confirmar Servicio"))
+        assertFalse(RapidFireEngine.isPostCaptureText("Confirmar Servicio"))
+        assertTrue(RapidFireEngine.isPostCaptureText("Recoger al Cliente"))
         assertTrue(RapidFireEngine.isPostCaptureText("Servicio asignado • En camino"))
         assertTrue(RapidFireEngine.isPostCaptureText("Servicio tomado"))
         assertFalse(RapidFireEngine.isPostCaptureText("SERVICIO DISPONIBLE • Aceptar"))
+
+        assertEquals(3, RapidFireEngine.parseArrivalMinuteOption("3", null))
+        assertEquals(5, RapidFireEngine.parseArrivalMinuteOption("5 min", null))
+        assertEquals(7, RapidFireEngine.parseArrivalMinuteOption(null, "7 minutos"))
+        assertEquals(null, RapidFireEngine.parseArrivalMinuteOption("Calle 35", null))
+        assertEquals(null, RapidFireEngine.parseArrivalMinuteOption("3.5 km", null))
+
+        assertTrue(RapidFireEngine.isAvailableListTexts(listOf("Servicios Disponibles", "DISPONIBLE")))
+        assertFalse(RapidFireEngine.isAvailableListTexts(listOf("SERVICIO DISPONIBLE", "Aceptar")))
+        assertFalse(RapidFireEngine.isAvailableListTexts(listOf("Servicios Disponibles", "NO DISPONIBLE")))
     }
 }

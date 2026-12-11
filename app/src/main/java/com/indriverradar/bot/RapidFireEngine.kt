@@ -8,33 +8,49 @@ import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * Resultado ligero de una única pasada rápida sobre el aviso superior o ventana inicial.
- * Sin lógica, validación ni dependencia de tiempos de llegada en pantalla posterior.
+ * Resultado ligero de una única pasada rápida sobre el aviso, lista disponible o pantalla Confirmar Servicio.
  */
 data class FastCaptureScan(
     val isUnavailable: Boolean,
     val isPostCaptureReviewScreen: Boolean,
     val firstUsefulNode: AccessibilityNodeInfo?,
     val signature: String,
+    val isConfirmServiceScreen: Boolean = false,
+    val isAvailableListScreen: Boolean = false,
 )
 
 /**
- * Motor de disparo ultrarrápido por aviso superior / alerta inicial:
- * - Detecta el aviso superior ("DRIVER TU TAXI BGA" / "SERVICIO DISPONIBLE" o etiqueta de la app objetivo).
- * - Dispara en milisegundos sobre el primer botón útil o coordenada (X, Y) configurada.
- * - Ignora pantallas posteriores de revisión manual ("Confirmar Servicio") para no perseguir el flujo.
- * - Maneja bloqueo ágil configurable tras "NO DISPONIBLE" (por defecto 4000 ms).
+ * Motor de disparo ultrarrápido exclusivo para P1000:
+ * - Detecta el aviso superior / banner y entra en ráfaga sin demoras.
+ * - En "Confirmar Servicio", prioriza el botón de tiempo de llegada configurado (3, 5 o 7 min).
+ * - Freno inmediato en pantalla de servicio activo ("Recoger al Cliente", "Servicio asignado", etc.).
+ * - Detecta "NO DISPONIBLE" / "QUEDAS BANEADO POR 30 SEGUNDOS" para aplicar el bloqueo configurado.
  */
 object RapidFireEngine {
 
-    private const val MAX_TREE_NODES = 100
+    private const val MAX_TREE_NODES = 120
     private const val PRE_TRIGGER_APP_TITLE = "DRIVER TU TAXI BGA"
     private const val PRE_TRIGGER_AVAILABLE = "SERVICIO DISPONIBLE"
     private const val NEW_SERVICE_HINT = "NUEVO SERVICIO"
-    private const val UNAVAILABLE_TEXT = "NO DISPONIBLE"
 
+    private val unavailableRegex = Regex(
+        """\b(?:no\s+disponible|quedas\s+baneado|baneado\s+por)\b""",
+        RegexOption.IGNORE_CASE
+    )
     private val postCaptureRegex = Regex(
-        """\b(?:confirmar\s+servicio|servicio\s+(?:asignado|aceptado|tomado|en\s+curso|confirmado)|en\s+camino|finalizar\s+servicio|cancelar\s+servicio|iniciar\s+viaje|viaje\s+iniciado|has\s+ganado|asignado\s+a\s+ti)\b""",
+        """\b(?:recoger\s+(?:al\s+)?cliente|cliente\s+a\s+bordo|ir\s+al\s+punto|llegu[eé]\s+al\s+punto|servicio\s+(?:asignado|aceptado|tomado|en\s+curso|confirmado)|en\s+camino|finalizar\s+servicio|iniciar\s+viaje|viaje\s+iniciado|has\s+ganado|asignado\s+a\s+ti)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val cancelServiceRegex = Regex("""\bcancelar\s+servicio\b""", RegexOption.IGNORE_CASE)
+    private val confirmServiceRegex = Regex("""\bconfirmar\s+servicio\b""", RegexOption.IGNORE_CASE)
+    private val availableListRegex = Regex("""\bservicios\s+disponibles\b""", RegexOption.IGNORE_CASE)
+    private val standaloneAvailableRegex = Regex("""^\s*disponible\s*$""", RegexOption.IGNORE_CASE)
+    private val arrivalMinuteRegex = Regex(
+        """^\s*(3|5|7)\s*(?:min(?:utos?|s)?|m|')?\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val negativeActionRegex = Regex(
+        """\b(?:cancelar|rechazar|cerrar|no\s+aceptar|salir)\b""",
         RegexOption.IGNORE_CASE
     )
     private val distanceRegex = Regex(
@@ -46,6 +62,56 @@ object RapidFireEngine {
         val raw = text?.trim().orEmpty()
         if (raw.isEmpty()) return false
         return postCaptureRegex.containsMatchIn(raw)
+    }
+
+    fun isConfirmServiceText(text: String?): Boolean {
+        val raw = text?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        return confirmServiceRegex.containsMatchIn(raw)
+    }
+
+    fun containsUnavailableText(text: String?): Boolean {
+        val raw = text?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        return unavailableRegex.containsMatchIn(raw)
+    }
+
+    fun parseArrivalMinuteOption(text: String?, desc: String?): Int? {
+        val t = text?.trim().orEmpty()
+        if (t.isNotEmpty()) {
+            arrivalMinuteRegex.matchEntire(t)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        }
+        val d = desc?.trim().orEmpty()
+        if (d.isNotEmpty()) {
+            arrivalMinuteRegex.matchEntire(d)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    fun isNegativeActionNode(text: String?, desc: String?): Boolean {
+        val combined = "${text.orEmpty()} ${desc.orEmpty()}".trim()
+        return combined.isNotEmpty() && negativeActionRegex.containsMatchIn(combined)
+    }
+
+    fun isAvailableListTexts(texts: List<String>): Boolean {
+        if (texts.isEmpty()) return false
+        var hasListHeaderOrStatus = false
+        for (item in texts) {
+            val trimmed = item.trim()
+            if (trimmed.isEmpty()) continue
+            if (containsUnavailableText(trimmed) || isConfirmServiceText(trimmed) || isPostCaptureText(trimmed)) {
+                return false
+            }
+            if (trimmed.contains(PRE_TRIGGER_AVAILABLE, ignoreCase = true) ||
+                trimmed.contains(NEW_SERVICE_HINT, ignoreCase = true)
+            ) {
+                return false
+            }
+            if (availableListRegex.containsMatchIn(trimmed) || standaloneAvailableRegex.matches(trimmed)) {
+                hasListHeaderOrStatus = true
+            }
+        }
+        return hasListHeaderOrStatus
     }
 
     fun isTargetPackageMatch(
@@ -77,7 +143,7 @@ object RapidFireEngine {
 
         for (item in texts) {
             if (item.isBlank()) continue
-            if (item.contains(UNAVAILABLE_TEXT, ignoreCase = true)) return false
+            if (containsUnavailableText(item)) return false
 
             if (!hasBrand && item.contains(PRE_TRIGGER_APP_TITLE, ignoreCase = true)) {
                 hasBrand = true
@@ -99,10 +165,7 @@ object RapidFireEngine {
     }
 
     fun containsUnavailableState(texts: List<String>): Boolean {
-        for (item in texts) {
-            if (item.contains(UNAVAILABLE_TEXT, ignoreCase = true)) return true
-        }
-        return false
+        return texts.any { containsUnavailableText(it) }
     }
 
     fun isLockoutActive(nowMs: Long, lockoutUntilMs: Long): Boolean = nowMs < lockoutUntilMs
@@ -130,6 +193,8 @@ object RapidFireEngine {
         configuredViewId: String,
         keywords: List<String>,
     ): Boolean {
+        if (isNegativeActionNode(nodeText, nodeContentDesc)) return false
+
         val targetId = configuredViewId.trim()
         if (targetId.isNotEmpty() && !nodeViewId.isNullOrBlank()) {
             val idMatches = nodeViewId.equals(targetId, ignoreCase = true) ||
@@ -151,24 +216,32 @@ object RapidFireEngine {
     }
 
     /**
-     * Escaneo de una sola pasada sobre el aviso/ventana inicial:
-     * - Si aparece "NO DISPONIBLE", aborta de inmediato para aplicar el bloqueo ágil.
-     * - Si aparece "Confirmar Servicio", la marca como vista posterior de revisión manual para NO perseguirla.
-     * - Localiza el primer botón útil (por ID, etiqueta configurada o primer nodo clickable en alerta armada).
+     * Escaneo de una sola pasada sobre el aviso, lista disponible o "Confirmar Servicio":
+     * - Si aparece "NO DISPONIBLE" o ban de 30s, aborta de inmediato para aplicar bloqueo.
+     * - Si aparece la pantalla activa ("Recoger al Cliente" / "Servicio asignado"), frena de inmediato.
+     * - En "Confirmar Servicio", prioriza el botón de llegada configurado (3, 5 o 7 min).
      */
     fun scanAlertWindow(
         root: AccessibilityNodeInfo,
         configuredViewId: String = "",
         keywords: List<String>,
+        preferredArrivalMinutes: Int = BotConfig.DEFAULT_RAPID_ARRIVAL_MINUTES,
         allowGenericClickableFallback: Boolean = false,
         collectedTextsOut: MutableList<String>? = null,
     ): FastCaptureScan {
+        val safePreferredMinutes = BotConfig.normalizeArrivalMinutes(preferredArrivalMinutes)
         val queue = ArrayDeque<AccessibilityNodeInfo>(32)
         queue.add(root)
         var visited = 0
 
+        var preferredArrivalNode: AccessibilityNodeInfo? = null
+        var fallbackArrivalNode: AccessibilityNodeInfo? = null
         var matchedNode: AccessibilityNodeInfo? = null
         var firstClickableNode: AccessibilityNodeInfo? = null
+        var sawConfirmService = false
+        var sawCancelService = false
+        var sawAvailableListHeader = false
+        var sawAlertHint = false
         var rollingHash = 17
 
         while (queue.isNotEmpty() && visited < MAX_TREE_NODES) {
@@ -183,7 +256,7 @@ object RapidFireEngine {
                 collectedTextsOut?.add(text)
                 rollingHash = 31 * rollingHash + text.hashCode()
 
-                if (text.contains(UNAVAILABLE_TEXT, ignoreCase = true)) {
+                if (containsUnavailableText(text)) {
                     return FastCaptureScan(
                         isUnavailable = true,
                         isPostCaptureReviewScreen = false,
@@ -200,10 +273,25 @@ object RapidFireEngine {
                         signature = "POST_REVIEW"
                     )
                 }
+
+                if (isConfirmServiceText(text)) sawConfirmService = true
+                if (cancelServiceRegex.containsMatchIn(text)) sawCancelService = true
+                if (availableListRegex.containsMatchIn(text) || standaloneAvailableRegex.matches(text)) {
+                    sawAvailableListHeader = true
+                }
+                if (text.contains(PRE_TRIGGER_AVAILABLE, ignoreCase = true) ||
+                    text.contains(NEW_SERVICE_HINT, ignoreCase = true)
+                ) {
+                    sawAlertHint = true
+                }
             }
 
             if (!desc.isNullOrEmpty()) {
-                if (desc.contains(UNAVAILABLE_TEXT, ignoreCase = true)) {
+                if (text.isNullOrEmpty()) {
+                    collectedTextsOut?.add(desc)
+                    rollingHash = 31 * rollingHash + desc.hashCode()
+                }
+                if (containsUnavailableText(desc)) {
                     return FastCaptureScan(
                         isUnavailable = true,
                         isPostCaptureReviewScreen = false,
@@ -219,6 +307,30 @@ object RapidFireEngine {
                         signature = "POST_REVIEW"
                     )
                 }
+                if (isConfirmServiceText(desc)) sawConfirmService = true
+                if (cancelServiceRegex.containsMatchIn(desc)) sawCancelService = true
+                if (availableListRegex.containsMatchIn(desc) || standaloneAvailableRegex.matches(desc)) {
+                    sawAvailableListHeader = true
+                }
+                if (desc.contains(PRE_TRIGGER_AVAILABLE, ignoreCase = true) ||
+                    desc.contains(NEW_SERVICE_HINT, ignoreCase = true)
+                ) {
+                    sawAlertHint = true
+                }
+            }
+
+            val negativeNode = isNegativeActionNode(text, desc)
+            val arrivalMinutesOption = if (!negativeNode && current.isEnabled) {
+                parseArrivalMinuteOption(text, desc)
+            } else {
+                null
+            }
+            if (arrivalMinutesOption != null) {
+                if (arrivalMinutesOption == safePreferredMinutes && preferredArrivalNode == null) {
+                    preferredArrivalNode = current
+                } else if (fallbackArrivalNode == null) {
+                    fallbackArrivalNode = current
+                }
             }
 
             if (matchedNode == null &&
@@ -229,6 +341,7 @@ object RapidFireEngine {
 
             if (allowGenericClickableFallback &&
                 firstClickableNode == null &&
+                !negativeNode &&
                 current != root &&
                 current.isClickable &&
                 current.isEnabled
@@ -242,12 +355,32 @@ object RapidFireEngine {
             }
         }
 
-        val usefulNode = matchedNode ?: if (allowGenericClickableFallback) firstClickableNode else null
+        if (sawCancelService && !sawConfirmService) {
+            return FastCaptureScan(
+                isUnavailable = false,
+                isPostCaptureReviewScreen = true,
+                firstUsefulNode = null,
+                signature = "POST_REVIEW"
+            )
+        }
+
+        val arrivalNode = if (sawConfirmService) {
+            preferredArrivalNode ?: fallbackArrivalNode
+        } else {
+            null
+        }
+        val usefulNode = arrivalNode
+            ?: matchedNode
+            ?: if (allowGenericClickableFallback) firstClickableNode else null
+        val isAvailableList = !sawConfirmService && !sawAlertHint && sawAvailableListHeader
+
         return FastCaptureScan(
             isUnavailable = false,
             isPostCaptureReviewScreen = false,
             firstUsefulNode = usefulNode,
-            signature = "ALERT_$rollingHash"
+            signature = if (sawConfirmService) "CONFIRM_$rollingHash" else "ALERT_$rollingHash",
+            isConfirmServiceScreen = sawConfirmService,
+            isAvailableListScreen = isAvailableList,
         )
     }
 

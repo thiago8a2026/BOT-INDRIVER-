@@ -26,6 +26,10 @@
     <string name="switch_bot_enabled">Activar Bot automático (ON / OFF)</string>
 
     <string name="hint_max_pickup">Recogida máxima (km, 0=off)</string>
+    <string name="label_arrival_minutes">Tiempo de llegada (Confirmar Servicio):</string>
+    <string name="arrival_3_min">3 min</string>
+    <string name="arrival_5_min">5 min</string>
+    <string name="arrival_7_min">7 min</string>
 
     <string name="btn_save_config">Guardar Configuración</string>
     <string name="btn_open_accessibility">Abrir Ajustes de Accesibilidad</string>

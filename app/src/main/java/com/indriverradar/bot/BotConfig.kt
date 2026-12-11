@@ -36,6 +36,7 @@ data class RapidProfileConfig(
     val cooldownMs: Long = BotConfig.DEFAULT_RAPID_COOLDOWN_MS,
     val lockoutCooldownMs: Long = BotConfig.DEFAULT_RAPID_LOCKOUT_MS,
     val enableOptionalFilters: Boolean = false,
+    val arrivalMinutes: Int = BotConfig.DEFAULT_RAPID_ARRIVAL_MINUTES,
 )
 
 /**
@@ -78,6 +79,8 @@ data class BotSettings(
     val rapidLockoutCooldownMs: Long = BotConfig.DEFAULT_RAPID_LOCKOUT_MS,
     // Filtros opcionales DESACTIVADOS por defecto para no bloquear avisos válidos
     val rapidEnableOptionalFilters: Boolean = false,
+    // Tiempo de llegada preferido en Confirmar Servicio (3, 5 o 7 min)
+    val rapidArrivalMinutes: Int = BotConfig.DEFAULT_RAPID_ARRIVAL_MINUTES,
 ) {
     fun rapidConfigFor(profileId: String = activeProfileId): RapidProfileConfig {
         return rapidProfiles[profileId] ?: RapidProfileConfig(
@@ -91,6 +94,7 @@ data class BotSettings(
             cooldownMs = rapidCooldownMs,
             lockoutCooldownMs = rapidLockoutCooldownMs,
             enableOptionalFilters = rapidEnableOptionalFilters,
+            arrivalMinutes = rapidArrivalMinutes,
         )
     }
 
@@ -107,6 +111,7 @@ data class BotSettings(
             rapidCooldownMs = cfg.cooldownMs,
             rapidLockoutCooldownMs = cfg.lockoutCooldownMs,
             rapidEnableOptionalFilters = cfg.enableOptionalFilters,
+            rapidArrivalMinutes = cfg.arrivalMinutes,
         )
     }
 }
@@ -130,6 +135,7 @@ object BotConfig {
 
     const val MIN_RAPID_LOCKOUT_MS = 1000L
     const val DEFAULT_RAPID_LOCKOUT_MS = 30_000L
+    const val DEFAULT_RAPID_ARRIVAL_MINUTES = 3
     const val INDRIVER_UNAVAILABLE_LOCKOUT_MS = 30_000L
     const val DEFAULT_MAX_PICKUP_KM = 1.5
     const val DEFAULT_FALLBACK_TRIP_KM = 2.0
@@ -182,6 +188,7 @@ object BotConfig {
     private const val KEY_RAPID_COOLDOWN_MS = "rapid_cooldown_ms"
     private const val KEY_RAPID_LOCKOUT_COOLDOWN_MS = "rapid_lockout_cooldown_ms"
     private const val KEY_RAPID_ENABLE_OPTIONAL_FILTERS = "rapid_enable_optional_filters"
+    private const val KEY_RAPID_ARRIVAL_MINUTES = "rapid_arrival_minutes"
 
     private val _settingsFlow = MutableStateFlow(BotSettings())
     val settingsFlow: StateFlow<BotSettings> = _settingsFlow.asStateFlow()
@@ -275,6 +282,7 @@ object BotConfig {
                 MAX_RAPID_COOLDOWN_MS
             ),
             rapidLockoutCooldownMs = settings.rapidLockoutCooldownMs.coerceAtLeast(MIN_RAPID_LOCKOUT_MS),
+            rapidArrivalMinutes = normalizeArrivalMinutes(settings.rapidArrivalMinutes),
         )
         prefs(context).edit()
             .putBoolean(KEY_TIMINGS_V3_MIGRATED, true)
@@ -310,6 +318,7 @@ object BotConfig {
             .putLong(KEY_RAPID_COOLDOWN_MS, normalized.rapidCooldownMs)
             .putLong(KEY_RAPID_LOCKOUT_COOLDOWN_MS, normalized.rapidLockoutCooldownMs)
             .putBoolean(KEY_RAPID_ENABLE_OPTIONAL_FILTERS, normalized.rapidEnableOptionalFilters)
+            .putInt(KEY_RAPID_ARRIVAL_MINUTES, normalized.rapidArrivalMinutes)
             .apply()
 
         initialized = true
@@ -364,6 +373,7 @@ object BotConfig {
                 rapidCooldownMs = config.cooldownMs,
                 rapidLockoutCooldownMs = config.lockoutCooldownMs,
                 rapidEnableOptionalFilters = config.enableOptionalFilters,
+                rapidArrivalMinutes = normalizeArrivalMinutes(config.arrivalMinutes),
             )
         } else {
             current.copy(rapidProfiles = updatedMap)
@@ -494,6 +504,7 @@ object BotConfig {
             lockoutCooldownMs = sp.getLong(KEY_RAPID_LOCKOUT_COOLDOWN_MS, defaults.rapidLockoutCooldownMs)
                 .coerceAtLeast(MIN_RAPID_LOCKOUT_MS),
             enableOptionalFilters = sp.getBoolean(KEY_RAPID_ENABLE_OPTIONAL_FILTERS, defaults.rapidEnableOptionalFilters),
+            arrivalMinutes = normalizeArrivalMinutes(sp.getInt(KEY_RAPID_ARRIVAL_MINUTES, DEFAULT_RAPID_ARRIVAL_MINUTES)),
         )
         val parsedRapidMap = deserializeRapidProfiles(sp.getString(KEY_RAPID_PROFILES_JSON, null), legacyRapid)
 
@@ -547,8 +558,12 @@ object BotConfig {
             rapidCooldownMs = legacyRapid.cooldownMs,
             rapidLockoutCooldownMs = legacyRapid.lockoutCooldownMs,
             rapidEnableOptionalFilters = legacyRapid.enableOptionalFilters,
+            rapidArrivalMinutes = legacyRapid.arrivalMinutes,
         )
     }
+
+    fun normalizeArrivalMinutes(minutes: Int): Int =
+        if (minutes == 3 || minutes == 5 || minutes == 7) minutes else DEFAULT_RAPID_ARRIVAL_MINUTES
 
     private fun normalizeRapidProfile(cfg: RapidProfileConfig): RapidProfileConfig {
         return cfg.copy(
@@ -563,6 +578,7 @@ object BotConfig {
             ),
             cooldownMs = cfg.cooldownMs.coerceIn(MIN_RAPID_COOLDOWN_MS, MAX_RAPID_COOLDOWN_MS),
             lockoutCooldownMs = cfg.lockoutCooldownMs.coerceAtLeast(MIN_RAPID_LOCKOUT_MS),
+            arrivalMinutes = normalizeArrivalMinutes(cfg.arrivalMinutes),
         )
     }
 
@@ -588,6 +604,7 @@ object BotConfig {
                     put("cd", cfg.cooldownMs)
                     put("lock", cfg.lockoutCooldownMs)
                     put("opt", cfg.enableOptionalFilters)
+                    put("arr", normalizeArrivalMinutes(cfg.arrivalMinutes))
                 }
             )
         }
@@ -619,6 +636,7 @@ object BotConfig {
                         cooldownMs = obj.optLong("cd", DEFAULT_RAPID_COOLDOWN_MS),
                         lockoutCooldownMs = obj.optLong("lock", DEFAULT_RAPID_LOCKOUT_MS),
                         enableOptionalFilters = obj.optBoolean("opt", false),
+                        arrivalMinutes = obj.optInt("arr", DEFAULT_RAPID_ARRIVAL_MINUTES),
                     )
                 )
             }

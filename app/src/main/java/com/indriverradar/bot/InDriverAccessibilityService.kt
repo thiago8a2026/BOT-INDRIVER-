@@ -65,6 +65,18 @@ class InDriverAccessibilityService : AccessibilityService() {
     private var unavailableLockUntilMs: Long = 0L
 
     @Volatile
+    private var activeRideTaken: Boolean = false
+
+    @Volatile
+    private var wasUnavailableLockedOut: Boolean = false
+
+    @Volatile
+    private var lastActiveRideCheckMs: Long = 0L
+
+    @Volatile
+    private var latestBurstOnConfirmScreen: Boolean = false
+
+    @Volatile
     private var lastActiveProfileIdObserved: String? = null
 
     private var rapidBurstJob: Job? = null
@@ -119,11 +131,15 @@ class InDriverAccessibilityService : AccessibilityService() {
         rapidBurstJob?.cancel()
         rapidBurstJob = null
         latestBurstTargetNode = null
+        latestBurstOnConfirmScreen = false
         rapidDispatchInFlight = false
         rapidDispatchStartedAtMs = 0L
         highPriorityArmedUntilMs = 0L
         postCaptureHoldUntilMs = 0L
         unavailableLockUntilMs = 0L
+        activeRideTaken = false
+        wasUnavailableLockedOut = false
+        lastActiveRideCheckMs = 0L
         lastRapidSignature = null
         lastAlertFingerprint = null
         FloatingBubbleService.setAutomationPassThrough(false)
@@ -144,6 +160,11 @@ class InDriverAccessibilityService : AccessibilityService() {
                 return
             }
 
+            if (notifTexts.any { RapidFireEngine.isPostCaptureText(it) }) {
+                stopBurstOnRideWon(now, "SERVICIO GANADO")
+                return
+            }
+
             val eventPkg = event.packageName?.toString()
             if (!RapidFireEngine.isTopServiceAlert(notifTexts, eventPkg, settings.rapidTargetPackage, keywords)) {
                 return
@@ -158,13 +179,34 @@ class InDriverAccessibilityService : AccessibilityService() {
                 return
             }
 
+            if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs)) return
+
+            if (activeRideTaken) {
+                if (now < postCaptureHoldUntilMs) return
+                val activeRoot = rootInActiveWindow
+                if (activeRoot != null) {
+                    val activeScan = runCatching {
+                        RapidFireEngine.scanAlertWindow(
+                            root = activeRoot,
+                            keywords = keywords,
+                            preferredArrivalMinutes = settings.rapidArrivalMinutes,
+                            allowGenericClickableFallback = false
+                        )
+                    }.getOrNull()
+                    if (activeScan?.isPostCaptureReviewScreen == true) {
+                        return
+                    }
+                }
+                activeRideTaken = false
+            }
+
             // Nuevo aviso válido: arma captura inmediata e inicia ráfaga si está en modo coordenada
+            wasUnavailableLockedOut = false
             postCaptureHoldUntilMs = 0L
             lastRapidSignature = null
             lastAlertFingerprint = alertFingerprint
+            latestBurstOnConfirmScreen = false
             highPriorityArmedUntilMs = now + HIGH_PRIORITY_WINDOW_MS
-
-            if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs)) return
 
             if (settings.rapidDirectCoordinateMode && settings.rapidTapX > 0 && settings.rapidTapY > 0) {
                 startOrKeepBurst(settings = settings, targetNode = null, sourceLabel = "AVISO")
@@ -187,17 +229,30 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
+        if (activeRideTaken &&
+            type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            (now - lastActiveRideCheckMs) < ACTIVE_RIDE_SCAN_THROTTLE_MS
+        ) {
+            return
+        }
+        if (activeRideTaken) {
+            lastActiveRideCheckMs = now
+        }
+
         val eventPkg = event.packageName?.toString()
         val root = rootInActiveWindow ?: return
         val rootPkg = root.packageName?.toString()
 
         // 2) GATILLO POR BANNER HEADS-UP EN SYSTEMUI
         if (eventPkg == SYSTEM_UI_PACKAGE && rootPkg == SYSTEM_UI_PACKAGE) {
+            if (activeRideTaken) return
+
             val headTexts = mutableListOf<String>()
             val headScan = runCatching {
                 RapidFireEngine.scanAlertWindow(
                     root = root,
                     keywords = keywords,
+                    preferredArrivalMinutes = settings.rapidArrivalMinutes,
                     allowGenericClickableFallback = true,
                     collectedTextsOut = headTexts
                 )
@@ -230,11 +285,12 @@ class InDriverAccessibilityService : AccessibilityService() {
 
             lastAlertFingerprint = headTexts.joinToString("|").hashCode().toString()
             highPriorityArmedUntilMs = maxOf(highPriorityArmedUntilMs, now + HIGH_PRIORITY_WINDOW_MS)
+            latestBurstOnConfirmScreen = headScan.isConfirmServiceScreen
             startOrKeepBurst(settings = settings, targetNode = headScan.firstUsefulNode, sourceLabel = "HEADS-UP")
             return
         }
 
-        // 3) GATILLO DIRECTO EN AVISO/SERVICIO DE LA APP OBJETIVO
+        // 3) GATILLO DIRECTO EN AVISO/CONFIRMACIÓN/LISTA DE LA APP OBJETIVO
         if (!RapidFireEngine.isTargetPackageMatch(settings.rapidTargetPackage, eventPkg, rootPkg)) {
             return
         }
@@ -246,7 +302,8 @@ class InDriverAccessibilityService : AccessibilityService() {
             RapidFireEngine.scanAlertWindow(
                 root = root,
                 keywords = keywords,
-                allowGenericClickableFallback = wasPreArmed,
+                preferredArrivalMinutes = settings.rapidArrivalMinutes,
+                allowGenericClickableFallback = wasPreArmed && !activeRideTaken,
                 collectedTextsOut = windowTexts
             )
         }.getOrNull() ?: return
@@ -258,6 +315,21 @@ class InDriverAccessibilityService : AccessibilityService() {
 
         if (scan.isPostCaptureReviewScreen) {
             stopBurstOnRideWon(now, "SERVICIO GANADO")
+            return
+        }
+
+        if (scan.isAvailableListScreen) {
+            if (activeRideTaken || wasUnavailableLockedOut) {
+                resumeCleanInAvailableList()
+            }
+            if (!wasPreArmed && scan.firstUsefulNode == null) {
+                cancelActiveBurst()
+                return
+            }
+        }
+
+        if (activeRideTaken) {
+            cancelActiveBurst()
             return
         }
 
@@ -274,17 +346,23 @@ class InDriverAccessibilityService : AccessibilityService() {
             configuredTargetPackage = settings.rapidTargetPackage,
             keywords = keywords
         )
-        val canTrigger = wasPreArmed ||
+        val canTrigger = scan.isConfirmServiceScreen ||
+            (wasPreArmed && !scan.isAvailableListScreen) ||
             hasAlertText ||
-            scan.firstUsefulNode != null ||
-            (settings.rapidDirectCoordinateMode && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            scan.firstUsefulNode != null
         if (!canTrigger) return
 
+        latestBurstOnConfirmScreen = scan.isConfirmServiceScreen
         lastRapidSignature = scan.signature
+        val sourceLabel = when {
+            scan.isConfirmServiceScreen -> "CONFIRMAR ${settings.rapidArrivalMinutes}m"
+            wasPreArmed -> "AVISO"
+            else -> "ALERTA"
+        }
         startOrKeepBurst(
             settings = settings,
             targetNode = scan.firstUsefulNode,
-            sourceLabel = if (wasPreArmed) "AVISO" else "ALERTA"
+            sourceLabel = sourceLabel
         )
     }
 
@@ -314,6 +392,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                     if (!liveSettings.botEnabled) break
 
                     val loopNow = System.currentTimeMillis()
+                    if (activeRideTaken) break
                     if (RapidFireEngine.isLockoutActive(loopNow, unavailableLockUntilMs)) break
                     if (loopNow < postCaptureHoldUntilMs) break
 
@@ -329,6 +408,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                             RapidFireEngine.scanAlertWindow(
                                 root = liveRoot,
                                 keywords = liveKeywords,
+                                preferredArrivalMinutes = liveSettings.rapidArrivalMinutes,
                                 allowGenericClickableFallback = loopNow < highPriorityArmedUntilMs,
                                 collectedTextsOut = liveTexts
                             )
@@ -342,9 +422,16 @@ class InDriverAccessibilityService : AccessibilityService() {
                                 stopBurstOnRideWon(loopNow, "SERVICIO GANADO")
                                 break
                             }
+                            if (liveScan.isAvailableListScreen &&
+                                loopNow >= highPriorityArmedUntilMs &&
+                                liveScan.firstUsefulNode == null
+                            ) {
+                                break
+                            }
                             if (!RapidFireEngine.passesPickupFilter(liveTexts, liveSettings)) {
                                 break
                             }
+                            latestBurstOnConfirmScreen = liveScan.isConfirmServiceScreen
                             if (liveScan.firstUsefulNode != null) {
                                 latestBurstTargetNode = liveScan.firstUsefulNode
                             }
@@ -361,6 +448,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                         val afterWaitNow = System.currentTimeMillis()
                         if (!isActive ||
                             !serviceActive ||
+                            activeRideTaken ||
                             afterWaitNow < postCaptureHoldUntilMs ||
                             RapidFireEngine.isLockoutActive(afterWaitNow, unavailableLockUntilMs) ||
                             !BotConfig.getSettings(this@InDriverAccessibilityService).botEnabled
@@ -400,10 +488,41 @@ class InDriverAccessibilityService : AccessibilityService() {
         settings: BotSettings,
         keywords: List<String>,
     ): Boolean {
+        if (activeRideTaken) return false
         val durationMs = settings.rapidGestureDurationMs.coerceIn(
             BotConfig.MIN_RAPID_GESTURE_DURATION_MS,
             BotConfig.MAX_RAPID_GESTURE_DURATION_MS
         )
+
+        if (latestBurstOnConfirmScreen) {
+            val confirmNode = latestBurstTargetNode ?: rootInActiveWindow?.let { root ->
+                RapidFireEngine.scanAlertWindow(
+                    root = root,
+                    keywords = keywords,
+                    preferredArrivalMinutes = settings.rapidArrivalMinutes,
+                    allowGenericClickableFallback = false
+                ).firstUsefulNode
+            }
+            if (confirmNode != null) {
+                val clickedConfirm = runCatching {
+                    RapidFireEngine.tryClickNodeOrAncestor(confirmNode)
+                }.getOrDefault(false)
+                if (clickedConfirm) return true
+
+                val confirmCoords = RapidFireEngine.resolveNodeCenterOrFallback(
+                    node = confirmNode,
+                    fallbackX = settings.rapidTapX,
+                    fallbackY = settings.rapidTapY
+                )
+                if (confirmCoords != null) {
+                    return dispatchTapAwaitingCompletion(
+                        x = confirmCoords.first,
+                        y = confirmCoords.second,
+                        durationMs = durationMs
+                    )
+                }
+            }
+        }
 
         if (settings.rapidDirectCoordinateMode && settings.rapidTapX > 0 && settings.rapidTapY > 0) {
             return dispatchTapAwaitingCompletion(
@@ -417,6 +536,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             RapidFireEngine.scanAlertWindow(
                 root = root,
                 keywords = keywords,
+                preferredArrivalMinutes = settings.rapidArrivalMinutes,
                 allowGenericClickableFallback = System.currentTimeMillis() < highPriorityArmedUntilMs
             ).firstUsefulNode
         } ?: return false
@@ -476,6 +596,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         rapidBurstJob?.cancel()
         rapidBurstJob = null
         latestBurstTargetNode = null
+        latestBurstOnConfirmScreen = false
         rapidDispatchInFlight = false
         FloatingBubbleService.setAutomationPassThrough(false)
     }
@@ -484,13 +605,16 @@ class InDriverAccessibilityService : AccessibilityService() {
         rapidBurstJob?.cancel()
         rapidBurstJob = null
         latestBurstTargetNode = null
+        latestBurstOnConfirmScreen = false
         rapidDispatchInFlight = false
         highPriorityArmedUntilMs = 0L
+        activeRideTaken = true
+        lastActiveRideCheckMs = now
         postCaptureHoldUntilMs = maxOf(postCaptureHoldUntilMs, now + POST_CAPTURE_HOLD_MS)
         lastRapidSignature = "POST_REVIEW"
         FloatingBubbleService.setAutomationPassThrough(false)
         reportAsync {
-            BotConfig.updateLastOfferSummary("$reason • Freno inmediato")
+            BotConfig.updateLastOfferSummary("$reason • Freno inmediato (viaje activo)")
             Log.i(TAG, "$reason • Ráfaga detenida de inmediato")
         }
     }
@@ -500,8 +624,11 @@ class InDriverAccessibilityService : AccessibilityService() {
         rapidBurstJob?.cancel()
         rapidBurstJob = null
         latestBurstTargetNode = null
+        latestBurstOnConfirmScreen = false
         rapidDispatchInFlight = false
         unavailableLockUntilMs = now + safeLockout
+        wasUnavailableLockedOut = true
+        activeRideTaken = false
         highPriorityArmedUntilMs = 0L
         postCaptureHoldUntilMs = 0L
         lastRapidSignature = null
@@ -509,7 +636,20 @@ class InDriverAccessibilityService : AccessibilityService() {
         FloatingBubbleService.setAutomationPassThrough(false)
         reportAsync {
             BotConfig.updateLastOfferSummary("NO DISPONIBLE • Bloqueo ${safeLockout}ms")
-            Log.w(TAG, "Estado NO DISPONIBLE detectado. Bloqueo ${safeLockout}ms")
+            Log.w(TAG, "Estado NO DISPONIBLE / ban detectado. Bloqueo ${safeLockout}ms")
+        }
+    }
+
+    private fun resumeCleanInAvailableList() {
+        activeRideTaken = false
+        wasUnavailableLockedOut = false
+        unavailableLockUntilMs = 0L
+        postCaptureHoldUntilMs = 0L
+        lastRapidSignature = null
+        lastAlertFingerprint = null
+        latestBurstOnConfirmScreen = false
+        reportAsync {
+            BotConfig.updateLastOfferSummary("Servicios Disponibles • Listo para capturar")
         }
     }
 
@@ -712,6 +852,7 @@ class InDriverAccessibilityService : AccessibilityService() {
         private const val BURST_WINDOW_MS = 4000L
         private const val MAX_BURST_TAPS = 35
         private const val POST_CAPTURE_HOLD_MS = 2500L
+        private const val ACTIVE_RIDE_SCAN_THROTTLE_MS = 400L
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
 
         @Volatile

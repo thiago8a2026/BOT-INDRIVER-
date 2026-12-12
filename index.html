@@ -497,8 +497,8 @@
           aplicación en Android ingresa tu código en <em>"Ingresa tu Código de Acceso"</em> y pulsa <em>"Activar / Entrar"</em>.
         </div>
 
-        <a id="btnDownloadApk" href="#" class="btn btn-download" target="_blank" rel="noopener noreferrer" download>
-          Descargar APK Android
+        <a id="btnDownloadApk" href="https://github.com/thiago8a2026/BOT-INDRIVER-/releases/download/V1.0.0/ANTHI-V1.0.0.apk" class="btn btn-download" target="_blank" rel="noopener noreferrer" download="ANTHI-V1.0.0.apk">
+          Descargar APK ANTHI (Bot Driver)
         </a>
 
         <div id="publicErrorBox" class="alert-box" role="alert"></div>
@@ -718,13 +718,7 @@
     // ÚNICO CORREO ADMINISTRADOR EN LA WEB
     const ADMIN_EMAIL = "cm2026enero@gmail.com";
 
-    const GITHUB_REPO = "ANTHI-DRIVER/ANTHI";
-    const FALLBACK_APK_DOWNLOAD_URL = `https://github.com/${GITHUB_REPO}/releases/latest/download/ANTHI-V1.0.0.apk`;
-    const GITHUB_LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
-    const GITHUB_RELEASES_LIST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`;
-    let resolvedApkDownloadUrl = FALLBACK_APK_DOWNLOAD_URL;
-    let apkUrlFetchPromise = null;
-    let apkUrlFetchedAt = 0;
+    const APK_DOWNLOAD_URL = "https://github.com/thiago8a2026/BOT-INDRIVER-/releases/download/V1.0.0/ANTHI-V1.0.0.apk";
 
     const authStatusPill = document.getElementById("authStatusPill");
     const authStatusText = document.getElementById("authStatusText");
@@ -848,74 +842,7 @@
       applyPortalConfig(DEFAULT_PORTAL_CONFIG);
     }
 
-    function pickNewestApkAssetUrl(release) {
-      if (!release || !Array.isArray(release.assets)) return "";
-      const apkAssets = release.assets
-        .filter((asset) =>
-          asset &&
-          typeof asset.name === "string" &&
-          asset.name.toLowerCase().endsWith(".apk") &&
-          typeof asset.browser_download_url === "string" &&
-          asset.browser_download_url.startsWith("https://")
-        )
-        .sort((a, b) => Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0));
-      return apkAssets[0]?.browser_download_url || "";
-    }
-
-    async function fetchLatestApkDownloadUrl(forceRefresh = false) {
-      const now = Date.now();
-      if (!forceRefresh && apkUrlFetchedAt > 0 && now - apkUrlFetchedAt < 60000) {
-        return resolvedApkDownloadUrl;
-      }
-      if (apkUrlFetchPromise) {
-        return apkUrlFetchPromise;
-      }
-      apkUrlFetchPromise = (async () => {
-        try {
-          const headers = { Accept: "application/vnd.github+json" };
-          const latestResp = await fetch(GITHUB_LATEST_RELEASE_API, { headers, cache: "no-store" });
-          if (latestResp.ok) {
-            const latestRelease = await latestResp.json();
-            const latestAssetUrl = pickNewestApkAssetUrl(latestRelease);
-            if (latestAssetUrl) {
-              resolvedApkDownloadUrl = latestAssetUrl;
-              apkUrlFetchedAt = Date.now();
-              btnDownloadApk.href = resolvedApkDownloadUrl;
-              return resolvedApkDownloadUrl;
-            }
-          }
-
-          const listResp = await fetch(GITHUB_RELEASES_LIST_API, { headers, cache: "no-store" });
-          if (listResp.ok) {
-            const releases = await listResp.json();
-            if (Array.isArray(releases)) {
-              const nonDraftReleases = releases
-                .filter((rel) => rel && !rel.draft)
-                .sort((a, b) => Date.parse(b.published_at || b.created_at || 0) - Date.parse(a.published_at || a.created_at || 0));
-              for (const rel of nonDraftReleases) {
-                const assetUrl = pickNewestApkAssetUrl(rel);
-                if (assetUrl) {
-                  resolvedApkDownloadUrl = assetUrl;
-                  apkUrlFetchedAt = Date.now();
-                  btnDownloadApk.href = resolvedApkDownloadUrl;
-                  return resolvedApkDownloadUrl;
-                }
-              }
-            }
-          }
-        } catch (_) {
-          // Respaldo controlado si GitHub Releases no responde
-        } finally {
-          apkUrlFetchPromise = null;
-        }
-        btnDownloadApk.href = resolvedApkDownloadUrl || FALLBACK_APK_DOWNLOAD_URL;
-        return btnDownloadApk.href;
-      })();
-      return apkUrlFetchPromise;
-    }
-
-    btnDownloadApk.href = FALLBACK_APK_DOWNLOAD_URL;
-    fetchLatestApkDownloadUrl();
+    btnDownloadApk.href = APK_DOWNLOAD_URL;
 
     adminDurationSelect.addEventListener("change", () => {
       if (adminDurationSelect.value !== "custom") {
@@ -1066,11 +993,8 @@
 
       btnWebCheckToken.disabled = true;
       try {
-        const [snap, latestApkUrl] = await Promise.all([
-          getDoc(doc(db, "tokens", code)),
-          fetchLatestApkDownloadUrl(true)
-        ]);
-        btnDownloadApk.href = latestApkUrl || resolvedApkDownloadUrl || FALLBACK_APK_DOWNLOAD_URL;
+        const snap = await getDoc(doc(db, "tokens", code));
+        btnDownloadApk.href = APK_DOWNLOAD_URL;
         if (!snap.exists()) {
           webTokenLookupResult.className = "token-result-box invalid";
           webTokenLookupResult.textContent = `El código ${code} no existe.`;

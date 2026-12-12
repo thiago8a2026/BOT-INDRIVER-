@@ -162,4 +162,8 @@ jobs:
         with:
           tag_name: V1.0.0
           name: V1.0.0
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          make_latest: "true"
           files: dist/ANTHI-V1.0.0.apk

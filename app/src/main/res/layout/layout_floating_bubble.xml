@@ -7,17 +7,17 @@
     android:background="@drawable/bg_bubble_pill"
     android:elevation="8dp"
     android:orientation="vertical"
-    android:paddingStart="6dp"
-    android:paddingTop="5dp"
-    android:paddingEnd="6dp"
-    android:paddingBottom="5dp">
+    android:paddingStart="8dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="6dp">
 
-    <!-- Barra superior de marca con el nuevo logo BOT DRIVER -->
+    <!-- Barra superior de marca BOT DRIVER + estado sincronizado ACC: ACTIVO / INACTIVO -->
     <LinearLayout
         android:id="@+id/layoutBubbleBrandHeader"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="3dp"
+        android:layout_marginBottom="4dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="2dp"
@@ -50,9 +50,26 @@
             android:textColor="@color/radar_lime"
             android:textSize="9sp"
             android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnBubbleAccStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="26dp"
+            android:layout_marginStart="8dp"
+            android:backgroundTint="@color/status_off_red"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingStart="7dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="0dp"
+            android:text="@string/bubble_acc_inactive"
+            android:textColor="@android:color/white"
+            android:textSize="8sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- 1. Barra principal compacta del bot (siempre visible sin saturar ni recortar bordes) -->
+    <!-- Barra principal de la burbuja general sin punteros -->
     <LinearLayout
         android:id="@+id/layoutBubbleMainRow"
         android:layout_width="wrap_content"
@@ -66,32 +83,18 @@
             android:layout_height="36dp"
             android:backgroundTint="@color/status_off_red"
             android:minWidth="64dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
             android:text="@string/bubble_paused"
             android:textColor="@android:color/white"
             android:textSize="9sp"
             android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnBubbleSecondary"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginStart="3dp"
-            android:backgroundTint="@color/radar_surface_elevated"
-            android:minWidth="0dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:text="@string/bubble_coord_off"
-            android:textColor="@color/text_primary"
-            android:textSize="8sp"
-            android:textStyle="bold" />
-
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="5dp"
-            android:layout_marginEnd="3dp"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="4dp"
             android:orientation="vertical">
 
             <TextView
@@ -99,7 +102,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxWidth="84dp"
+                android:maxWidth="96dp"
                 android:singleLine="true"
                 android:text="@string/bubble_title_rapid"
                 android:textColor="@color/text_primary"
@@ -111,30 +114,12 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxWidth="84dp"
+                android:maxWidth="96dp"
                 android:singleLine="true"
-                android:text="Disparos: 0"
+                android:text="Alertas: 0"
                 android:textColor="@color/radar_cyan"
                 android:textSize="9sp" />
         </LinearLayout>
-
-        <ImageButton
-            android:id="@+id/btnBubbleSwipePointer"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/cd_swipe_pointer"
-            android:src="@drawable/ic_swipe_left"
-            app:tint="@color/radar_lime" />
-
-        <ImageButton
-            android:id="@+id/btnBubblePickPoint"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/cd_target_crosshair"
-            android:src="@android:drawable/ic_menu_mylocation"
-            app:tint="@color/radar_cyan" />
 
         <ImageButton
             android:id="@+id/btnBubbleClose"
@@ -145,155 +130,5 @@
             android:src="@android:drawable/ic_menu_close_clear_cancel"
             app:tint="@color/text_secondary" />
     </LinearLayout>
-
-    <!-- 2. Panel colapsable con listas desplegables (Perfiles y Punteros) -->
-    <ScrollView
-        android:id="@+id/scrollPointerDrawer"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:fadeScrollbars="false"
-        android:scrollbars="vertical"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:id="@+id/layoutPointerDrawer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <!-- Sección colapsable: Punteros (X↔, Y↕, TAP) + Bloqueo -->
-            <TextView
-                android:id="@+id/btnSectionPointersHeader"
-                android:layout_width="match_parent"
-                android:layout_height="32dp"
-                android:layout_marginTop="6dp"
-                android:background="@color/radar_surface_elevated"
-                android:ellipsize="end"
-                android:gravity="center_vertical"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:singleLine="true"
-                android:text="Punteros (0/3) • MOVER ▾"
-                android:textColor="@color/radar_lime"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:id="@+id/layoutPointerControls"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="vertical">
-
-                <!-- Fila 1: Horizontal + Dirección -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/btnPtrHorizToggle"
-                        android:layout_width="0dp"
-                        android:layout_height="30dp"
-                        android:layout_weight="1"
-                        android:background="@color/radar_surface_elevated"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:text="@string/pointer_label_horizontal"
-                        android:textColor="@color/text_primary"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/btnPtrHorizDir"
-                        android:layout_width="38dp"
-                        android:layout_height="30dp"
-                        android:layout_marginStart="4dp"
-                        android:background="@color/radar_surface_elevated"
-                        android:gravity="center"
-                        android:text="←"
-                        android:textColor="@color/radar_cyan"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Fila 2: Vertical + Dirección -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/btnPtrVertToggle"
-                        android:layout_width="0dp"
-                        android:layout_height="30dp"
-                        android:layout_weight="1"
-                        android:background="@color/radar_surface_elevated"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:text="@string/pointer_label_vertical"
-                        android:textColor="@color/text_primary"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/btnPtrVertDir"
-                        android:layout_width="38dp"
-                        android:layout_height="30dp"
-                        android:layout_marginStart="4dp"
-                        android:background="@color/radar_surface_elevated"
-                        android:gravity="center"
-                        android:text="↑"
-                        android:textColor="@color/radar_cyan"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Fila 3: Tap Rápido + Bloqueo -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/btnPtrTapToggle"
-                        android:layout_width="0dp"
-                        android:layout_height="30dp"
-                        android:layout_weight="1"
-                        android:background="@color/radar_surface_elevated"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:text="@string/pointer_label_tap"
-                        android:textColor="@color/text_primary"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/btnPtrLockToggle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="30dp"
-                        android:layout_marginStart="4dp"
-                        android:background="@color/radar_cyan"
-                        android:gravity="center"
-                        android:minWidth="86dp"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp"
-                        android:text="@string/pointer_mode_move"
-                        android:textColor="@color/radar_bg"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
-    </ScrollView>
 
 </LinearLayout>

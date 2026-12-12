@@ -1,8 +1,6 @@
 package com.indriverradar.bot
 
 import android.Manifest
-import android.accessibilityservice.AccessibilityServiceInfo
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -10,9 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
-import android.view.accessibility.AccessibilityManager
 import android.widget.LinearLayout
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -30,14 +26,10 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Pantalla principal de configuración de InDriverRadarBot.
- * Permite editar los parámetros en SharedPreferences, consultar el estado de permisos
- * y controlar la burbuja flotante ON/OFF.
+ * Pantalla principal de configuración de BOT DRIVER para el flujo DRIVER TU TAXI BGA sin punteros.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -47,19 +39,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLastOffer: TextView
     private lateinit var switchBotEnabled: MaterialSwitch
 
-    private lateinit var etMaxPickupKm: TextInputEditText
-    private lateinit var rgRapidArrivalMinutes: RadioGroup
-
     private lateinit var etRapidTargetPackage: TextInputEditText
     private lateinit var etRapidTriggerText: TextInputEditText
-    private lateinit var switchRapidDirectMode: MaterialSwitch
-    private lateinit var etRapidTapX: TextInputEditText
-    private lateinit var etRapidTapY: TextInputEditText
-    private lateinit var etRapidGestureDurationMs: TextInputEditText
-    private lateinit var etRapidCooldownMs: TextInputEditText
     private lateinit var etRapidLockoutCooldownMs: TextInputEditText
-    private lateinit var btnPickRapidPoint: MaterialButton
-    private lateinit var btnTestRapidShot: MaterialButton
 
     private lateinit var btnSaveConfig: MaterialButton
     private lateinit var btnAccessibilitySettings: MaterialButton
@@ -80,24 +62,14 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var licenseRepository: LicenseRepository
     private var manualLicenseSwitchOpen = false
-
     private var updatingSwitchProgrammatically = false
-    private var pendingOpenTargetPicker = false
-    private var testShotJob: Job? = null
 
     private val overlayPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
         refreshSystemPermissionIndicators()
         if (Settings.canDrawOverlays(this)) {
-            if (pendingOpenTargetPicker) {
-                pendingOpenTargetPicker = false
-                openOnScreenCoordinatePicker()
-            } else {
-                launchBubbleWithChecks()
-            }
-        } else {
-            pendingOpenTargetPicker = false
+            launchBubbleWithChecks()
         }
     }
 
@@ -156,19 +128,9 @@ class MainActivity : AppCompatActivity() {
         tvLastOffer = findViewById(R.id.tvLastOffer)
         switchBotEnabled = findViewById(R.id.switchBotEnabled)
 
-        etMaxPickupKm = findViewById(R.id.etMaxPickupKm)
-        rgRapidArrivalMinutes = findViewById(R.id.rgRapidArrivalMinutes)
-
         etRapidTargetPackage = findViewById(R.id.etRapidTargetPackage)
         etRapidTriggerText = findViewById(R.id.etRapidTriggerText)
-        switchRapidDirectMode = findViewById(R.id.switchRapidDirectMode)
-        etRapidTapX = findViewById(R.id.etRapidTapX)
-        etRapidTapY = findViewById(R.id.etRapidTapY)
-        etRapidGestureDurationMs = findViewById(R.id.etRapidGestureDurationMs)
-        etRapidCooldownMs = findViewById(R.id.etRapidCooldownMs)
         etRapidLockoutCooldownMs = findViewById(R.id.etRapidLockoutCooldownMs)
-        btnPickRapidPoint = findViewById(R.id.btnPickRapidPoint)
-        btnTestRapidShot = findViewById(R.id.btnTestRapidShot)
 
         btnSaveConfig = findViewById(R.id.btnSaveConfig)
         btnAccessibilitySettings = findViewById(R.id.btnAccessibilitySettings)
@@ -196,23 +158,9 @@ class MainActivity : AppCompatActivity() {
         switchBotEnabled.isChecked = settings.botEnabled
         updatingSwitchProgrammatically = false
 
-        etMaxPickupKm.setText(formatRate(settings.maxPickupKm))
-
         val rapid = settings.rapidConfigFor(BotConfig.PROFILE_RAPID_FIRE)
-        rgRapidArrivalMinutes.check(
-            when (rapid.arrivalMinutes) {
-                5 -> R.id.rbArrival5
-                7 -> R.id.rbArrival7
-                else -> R.id.rbArrival3
-            }
-        )
         etRapidTargetPackage.setText(rapid.targetPackage)
         etRapidTriggerText.setText(rapid.triggerText)
-        switchRapidDirectMode.isChecked = rapid.directCoordinateMode
-        etRapidTapX.setText(rapid.tapX.toString())
-        etRapidTapY.setText(rapid.tapY.toString())
-        etRapidGestureDurationMs.setText(rapid.gestureDurationMs.toString())
-        etRapidCooldownMs.setText(rapid.cooldownMs.toString())
         etRapidLockoutCooldownMs.setText(rapid.lockoutCooldownMs.toString())
     }
 
@@ -280,14 +228,6 @@ class MainActivity : AppCompatActivity() {
             saveFormConfiguration()
         }
 
-        btnPickRapidPoint.setOnClickListener {
-            openOnScreenCoordinatePicker()
-        }
-
-        btnTestRapidShot.setOnClickListener {
-            startTestShotCountdown()
-        }
-
         btnAccessibilitySettings.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -321,18 +261,11 @@ class MainActivity : AppCompatActivity() {
                             switchBotEnabled.isChecked = settings.botEnabled
                             updatingSwitchProgrammatically = false
                         }
-                        val activeRapid = settings.rapidConfigFor(BotConfig.PROFILE_RAPID_FIRE)
-                        if (switchRapidDirectMode.isChecked != activeRapid.directCoordinateMode) {
-                            switchRapidDirectMode.isChecked = activeRapid.directCoordinateMode
-                        }
-                        val xText = activeRapid.tapX.toString()
-                        if (!etRapidTapX.hasFocus() && etRapidTapX.text?.toString() != xText) {
-                            etRapidTapX.setText(xText)
-                        }
-                        val yText = activeRapid.tapY.toString()
-                        if (!etRapidTapY.hasFocus() && etRapidTapY.text?.toString() != yText) {
-                            etRapidTapY.setText(yText)
-                        }
+                    }
+                }
+                launch {
+                    BotConfig.accessibilityConnectedFlow.collect {
+                        refreshSystemPermissionIndicators()
                     }
                 }
                 launch {
@@ -380,75 +313,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun parseOptionalNonNegativeDouble(input: TextInputEditText): Double? {
-        val raw = input.text?.toString()?.trim().orEmpty()
-        if (raw.isEmpty()) return 0.0
-        val parsed = OfferParser.parseLocalizedNumber(raw) ?: return null
-        return if (parsed.isFinite() && parsed >= 0.0) parsed else null
-    }
-
     private fun saveFormConfiguration() {
         val current = BotConfig.getSettings(this)
-        val maxPickupKm = parseOptionalNonNegativeDouble(etMaxPickupKm)
-        if (maxPickupKm == null) {
-            Toast.makeText(this, "Revisa la recogida máxima en km (>= 0).", Toast.LENGTH_SHORT).show()
-            return
-        }
-
         val targetPackage = etRapidTargetPackage.text?.toString()?.trim().orEmpty()
         val triggerText = etRapidTriggerText.text?.toString()?.trim().orEmpty()
-        val directMode = switchRapidDirectMode.isChecked
-        val tapX = etRapidTapX.text?.toString()?.trim()?.toIntOrNull()
-        val tapY = etRapidTapY.text?.toString()?.trim()?.toIntOrNull()
-        val durationMs = etRapidGestureDurationMs.text?.toString()?.trim()?.toLongOrNull()
-        val cooldownMs = etRapidCooldownMs.text?.toString()?.trim()?.toLongOrNull()
+            .ifEmpty { "SERVICIO DISPONIBLE,NUEVO SERVICIO,DRIVER TU TAXI BGA" }
         val lockoutCooldownMs = etRapidLockoutCooldownMs.text?.toString()?.trim()?.toLongOrNull()
 
-        if (tapX == null || tapY == null || durationMs == null || cooldownMs == null ||
-            lockoutCooldownMs == null || tapX <= 0 || tapY <= 0 ||
-            durationMs !in BotConfig.MIN_RAPID_GESTURE_DURATION_MS..BotConfig.MAX_RAPID_GESTURE_DURATION_MS ||
-            cooldownMs !in BotConfig.MIN_RAPID_COOLDOWN_MS..BotConfig.MAX_RAPID_COOLDOWN_MS ||
-            lockoutCooldownMs < BotConfig.MIN_RAPID_LOCKOUT_MS
-        ) {
+        if (lockoutCooldownMs == null || lockoutCooldownMs < BotConfig.DEFAULT_RAPID_LOCKOUT_MS) {
             Toast.makeText(
                 this,
-                "Revisa X/Y (> 0), toque (${BotConfig.MIN_RAPID_GESTURE_DURATION_MS}-${BotConfig.MAX_RAPID_GESTURE_DURATION_MS} ms), anti-rebote (${BotConfig.MIN_RAPID_COOLDOWN_MS}-${BotConfig.MAX_RAPID_COOLDOWN_MS} ms) y bloqueo (>= ${BotConfig.MIN_RAPID_LOCKOUT_MS} ms).",
+                "La pausa tras rechazo o baneo debe ser >= ${BotConfig.DEFAULT_RAPID_LOCKOUT_MS} ms (30 s).",
                 Toast.LENGTH_LONG
             ).show()
             return
         }
 
-        val arrivalMinutes = when (rgRapidArrivalMinutes.checkedRadioButtonId) {
-            R.id.rbArrival5 -> 5
-            R.id.rbArrival7 -> 7
-            else -> 3
-        }
-        val rapidCfg = RapidProfileConfig(
+        val rapidCfg = current.rapidConfigFor(BotConfig.PROFILE_RAPID_FIRE).copy(
             targetPackage = targetPackage,
             triggerText = triggerText,
             triggerViewId = "",
-            directCoordinateMode = directMode,
-            tapX = tapX,
-            tapY = tapY,
-            gestureDurationMs = durationMs,
-            cooldownMs = cooldownMs,
+            directCoordinateMode = false,
             lockoutCooldownMs = lockoutCooldownMs,
-            enableOptionalFilters = maxPickupKm > 0.0,
-            arrivalMinutes = arrivalMinutes,
+            enableOptionalFilters = false,
         )
         BotConfig.saveSettings(
             this,
             current.copy(
                 activeProfile = BotProfile.RAPID_FIRE,
                 activeProfileId = BotConfig.PROFILE_RAPID_FIRE,
-                maxPickupKm = maxPickupKm,
+                maxPickupKm = 0.0,
                 minTripKm = 0.0,
                 maxTripKm = 0.0,
                 minFare = 0.0,
                 maxFare = 0.0,
                 minDelayMs = 0L,
                 maxDelayMs = 0L,
-                rapidArrivalMinutes = arrivalMinutes,
                 botEnabled = switchBotEnabled.isChecked,
             )
         )
@@ -457,7 +357,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun notifySaveOutcome(botEnabled: Boolean) {
-        if (botEnabled && !isAccessibilityServiceEnabled()) {
+        if (botEnabled && !BotConfig.isAccessibilityServiceEnabled(this)) {
             Toast.makeText(
                 this,
                 "Configuración guardada. Activa el Servicio de Accesibilidad para usar el bot.",
@@ -465,58 +365,6 @@ class MainActivity : AppCompatActivity() {
             ).show()
         } else {
             Toast.makeText(this, "Configuración guardada correctamente.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun startTestShotCountdown() {
-        if (!isAccessibilityServiceEnabled() || !InDriverAccessibilityService.isConnected()) {
-            Toast.makeText(
-                this,
-                "Activa primero el Servicio de Accesibilidad para calibrar el disparo.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-
-        val tapX = etRapidTapX.text?.toString()?.trim()?.toIntOrNull()
-        val tapY = etRapidTapY.text?.toString()?.trim()?.toIntOrNull()
-        val durationMs = etRapidGestureDurationMs.text?.toString()?.trim()?.toLongOrNull()
-            ?.coerceIn(BotConfig.MIN_RAPID_GESTURE_DURATION_MS, BotConfig.MAX_RAPID_GESTURE_DURATION_MS)
-            ?: BotConfig.DEFAULT_RAPID_GESTURE_DURATION_MS
-        if (tapX == null || tapY == null || tapX <= 0 || tapY <= 0) {
-            Toast.makeText(this, "Ingresa coordenadas X e Y válidas (> 0).", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        testShotJob?.cancel()
-        testShotJob = lifecycleScope.launch {
-            btnTestRapidShot.isEnabled = false
-            try {
-                for (seconds in 3 downTo 1) {
-                    btnTestRapidShot.text = "Disparando en ${seconds}s..."
-                    delay(1000L)
-                }
-                val dispatched = InDriverAccessibilityService.triggerTestTap(tapX, tapY, durationMs) { ok ->
-                    runOnUiThread {
-                        val msg = if (ok) {
-                            "Disparo de prueba ejecutado en ($tapX, $tapY) [${durationMs}ms]."
-                        } else {
-                            "El gesto de prueba fue cancelado por el sistema."
-                        }
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                    }
-                }
-                if (!dispatched) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "No se pudo despachar el gesto de prueba.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            } finally {
-                btnTestRapidShot.text = getString(R.string.btn_test_rapid_shot)
-                btnTestRapidShot.isEnabled = true
-            }
         }
     }
 
@@ -576,37 +424,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openOnScreenCoordinatePicker() {
-        if (!Settings.canDrawOverlays(this)) {
-            pendingOpenTargetPicker = true
-            Toast.makeText(
-                this,
-                "Concede el permiso Overlay para abrir la mira sobre la app objetivo.",
-                Toast.LENGTH_LONG
-            ).show()
-            openOverlayPermissionSettings(launchBubbleOnReturn = true)
-            return
-        }
-
-        val intent = Intent(this, FloatingBubbleService::class.java).apply {
-            action = FloatingBubbleService.ACTION_OPEN_TARGET_PICKER
-        }
-        try {
-            ContextCompat.startForegroundService(this, intent)
-            Toast.makeText(
-                this,
-                "Arrastra la mira sobre el botón Aceptar objetivo y pulsa 'Fijar (X, Y)'.",
-                Toast.LENGTH_LONG
-            ).show()
-        } catch (e: Exception) {
-            Toast.makeText(
-                this,
-                "No se pudo abrir el selector de punto: ${e.localizedMessage ?: "error del sistema"}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
     private fun startBubbleService() {
         val intent = Intent(this, FloatingBubbleService::class.java)
         try {
@@ -622,7 +439,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshSystemPermissionIndicators() {
-        val accessibilityActive = isAccessibilityServiceEnabled()
+        val accessibilityActive = BotConfig.syncAccessibilityState(this)
         tvAccessibilityStatus.text = getString(
             if (accessibilityActive) R.string.status_active else R.string.status_inactive
         )
@@ -643,24 +460,5 @@ class MainActivity : AppCompatActivity() {
                 if (overlayGranted) R.color.status_on_green else R.color.status_warn_amber
             )
         )
-    }
-
-    private fun isAccessibilityServiceEnabled(): Boolean {
-        val manager = getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-            ?: return false
-        val enabledServices = manager.getEnabledAccessibilityServiceList(
-            AccessibilityServiceInfo.FEEDBACK_ALL_MASK
-        )
-        val fullName = "$packageName/${InDriverAccessibilityService::class.java.name}"
-        val shortName = "$packageName/.InDriverAccessibilityService"
-        return enabledServices.any {
-            it.id == fullName ||
-                it.id == shortName ||
-                it.resolveInfo?.serviceInfo?.name == InDriverAccessibilityService::class.java.name
-        }
-    }
-
-    private fun formatRate(rate: Double): String {
-        return if (rate % 1.0 == 0.0) rate.toLong().toString() else rate.toString()
     }
 }

@@ -1,14 +1,30 @@
 package com.indriverradar.bot
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.ActivityOptions
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Build
+import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 import org.json.JSONObject
+
+data class DriverServiceAlertState(
+    val active: Boolean = false,
+    val packageName: String = "",
+    val title: String = "",
+    val message: String = "",
+    val contentIntent: PendingIntent? = null,
+    val detectedAtMs: Long = 0L,
+    val alertId: Long = 0L,
+)
 
 /**
  * Perfiles de automatización disponibles sin mezclar configuraciones.
@@ -197,11 +213,25 @@ object BotConfig {
     private val _accessibilityConnectedFlow = MutableStateFlow(false)
     val accessibilityConnectedFlow: StateFlow<Boolean> = _accessibilityConnectedFlow.asStateFlow()
 
+    private val _notificationListenerConnectedFlow = MutableStateFlow(false)
+    val notificationListenerConnectedFlow: StateFlow<Boolean> = _notificationListenerConnectedFlow.asStateFlow()
+
+    private val _activeServiceAlertFlow = MutableStateFlow(DriverServiceAlertState())
+    val activeServiceAlertFlow: StateFlow<DriverServiceAlertState> = _activeServiceAlertFlow.asStateFlow()
+
+    private val _lastDetectedDriverPackageFlow = MutableStateFlow("")
+    val lastDetectedDriverPackageFlow: StateFlow<String> = _lastDetectedDriverPackageFlow.asStateFlow()
+
+    private val _alertLockoutUntilFlow = MutableStateFlow(0L)
+    val alertLockoutUntilFlow: StateFlow<Long> = _alertLockoutUntilFlow.asStateFlow()
+
     private val _lastOfferSummaryFlow = MutableStateFlow("Última alerta: sin lecturas aún")
     val lastOfferSummaryFlow: StateFlow<String> = _lastOfferSummaryFlow.asStateFlow()
 
     @Volatile
     private var initialized = false
+
+    private const val KEY_LAST_DRIVER_PKG = "last_detected_driver_pkg"
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -213,6 +243,7 @@ object BotConfig {
                     val sp = prefs(context)
                     migrateLegacyTimingsIfNeeded(sp)
                     _settingsFlow.value = readFromPrefs(sp)
+                    _lastDetectedDriverPackageFlow.value = sp.getString(KEY_LAST_DRIVER_PKG, "").orEmpty()
                     initialized = true
                 }
             }
@@ -452,6 +483,130 @@ object BotConfig {
                 it.id == shortName ||
                 it.resolveInfo?.serviceInfo?.name == InDriverAccessibilityService::class.java.name
         }
+    }
+
+    fun setNotificationListenerConnected(connected: Boolean) {
+        _notificationListenerConnectedFlow.value = connected
+    }
+
+    fun syncNotificationListenerState(context: Context): Boolean {
+        val enabled = isNotificationListenerEnabled(context) || DriverNotificationListenerService.isConnected()
+        _notificationListenerConnectedFlow.value = enabled
+        return enabled
+    }
+
+    fun isNotificationListenerEnabled(context: Context): Boolean {
+        val enabledListeners = runCatching {
+            Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+        }.getOrNull().orEmpty()
+        if (enabledListeners.isBlank()) return false
+        val cn = ComponentName(context, DriverNotificationListenerService::class.java)
+        val fullName = cn.flattenToString()
+        val shortName = cn.flattenToShortString()
+        return enabledListeners.split(':').any { entry ->
+            val trimmed = entry.trim()
+            trimmed.equals(fullName, ignoreCase = true) ||
+                trimmed.equals(shortName, ignoreCase = true) ||
+                ComponentName.unflattenFromString(trimmed) == cn
+        }
+    }
+
+    fun setLastDetectedDriverPackage(context: Context, packageName: String) {
+        val clean = packageName.trim()
+        if (clean.isEmpty() || clean == context.packageName) return
+        if (_lastDetectedDriverPackageFlow.value != clean) {
+            _lastDetectedDriverPackageFlow.value = clean
+            prefs(context).edit().putString(KEY_LAST_DRIVER_PKG, clean).apply()
+        }
+    }
+
+    fun resolveTargetPackage(context: Context): String {
+        val configured = getSettings(context).rapidTargetPackage.trim()
+        if (configured.isNotEmpty()) return configured
+        val alertPkg = _activeServiceAlertFlow.value.packageName.trim()
+        if (alertPkg.isNotEmpty()) return alertPkg
+        return _lastDetectedDriverPackageFlow.value.trim()
+    }
+
+    fun publishServiceAlert(
+        packageName: String,
+        title: String,
+        message: String,
+        contentIntent: PendingIntent?,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val nextId = _activeServiceAlertFlow.value.alertId + 1L
+        _activeServiceAlertFlow.value = DriverServiceAlertState(
+            active = true,
+            packageName = packageName.trim(),
+            title = title.trim(),
+            message = message.trim(),
+            contentIntent = contentIntent,
+            detectedAtMs = nowMs,
+            alertId = nextId
+        )
+    }
+
+    fun clearActiveServiceAlert() {
+        val current = _activeServiceAlertFlow.value
+        if (current.active) {
+            _activeServiceAlertFlow.value = current.copy(active = false)
+        }
+    }
+
+    fun activateAlertLockout(
+        lockoutMs: Long,
+        reason: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Long {
+        val safeLockout = lockoutMs.coerceAtLeast(DEFAULT_RAPID_LOCKOUT_MS)
+        val until = maxOf(_alertLockoutUntilFlow.value, nowMs + safeLockout)
+        _alertLockoutUntilFlow.value = until
+        val seconds = (safeLockout / 1000L).coerceAtLeast(1L)
+        _lastOfferSummaryFlow.value = "$reason • Pausa automática ${seconds}s"
+        return until
+    }
+
+    fun isAlertLockoutActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return nowMs < _alertLockoutUntilFlow.value
+    }
+
+    fun launchDriverAppOrIntent(
+        context: Context,
+        contentIntent: PendingIntent? = _activeServiceAlertFlow.value.contentIntent,
+        explicitPackageName: String = "",
+    ): Boolean {
+        if (contentIntent != null) {
+            val sent = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val opts = ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    contentIntent.send(context, 0, null, null, null, null, opts.toBundle())
+                } else {
+                    contentIntent.send()
+                }
+                true
+            }.getOrDefault(false)
+            if (sent) return true
+        }
+
+        val targetPkg = explicitPackageName.trim()
+            .ifEmpty { resolveTargetPackage(context) }
+        if (targetPkg.isEmpty()) return false
+
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(targetPkg)
+            ?: return false
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
+        return runCatching {
+            context.startActivity(launchIntent)
+            true
+        }.getOrDefault(false)
     }
 
     fun updateLastOfferSummary(summary: String) {

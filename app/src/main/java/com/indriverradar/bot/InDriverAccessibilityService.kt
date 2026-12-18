@@ -114,7 +114,7 @@ class InDriverAccessibilityService : AccessibilityService() {
                 return
             }
 
-            if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs)) return
+            if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs) || BotConfig.isAlertLockoutActive(now)) return
 
             val eventPkg = event.packageName?.toString()
             if (!RapidFireEngine.isTopServiceAlert(notifTexts, eventPkg, settings.rapidTargetPackage, keywords)) {
@@ -155,7 +155,7 @@ class InDriverAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs)) {
+        if (RapidFireEngine.isLockoutActive(now, unavailableLockUntilMs) || BotConfig.isAlertLockoutActive(now)) {
             return
         }
 
@@ -302,18 +302,15 @@ class InDriverAccessibilityService : AccessibilityService() {
     }
 
     private fun activateLockout(now: Long, lockoutMs: Long, reason: String) {
-        val safeLockout = lockoutMs.coerceAtLeast(BotConfig.DEFAULT_RAPID_LOCKOUT_MS)
-        unavailableLockUntilMs = now + safeLockout
+        val until = BotConfig.activateAlertLockout(lockoutMs, reason, now)
+        unavailableLockUntilMs = until
         highPriorityArmedUntilMs = 0L
         postOpenHoldUntilMs = 0L
         lastAlertFingerprint = null
         lastOpenedSignature = null
-        val seconds = (safeLockout / 1000L).coerceAtLeast(1L)
         lastObservedStatusTag = "LOCKOUT_$now"
-        reportAsync {
-            BotConfig.updateLastOfferSummary("$reason • Pausa automática ${seconds}s")
-            Log.w(TAG, "$reason. Pausa automática ${safeLockout}ms")
-        }
+        BotConfig.clearActiveServiceAlert()
+        Log.w(TAG, "$reason. Pausa automática ${until - now}ms")
     }
 
     private fun updateStatusIfChanged(tag: String, summary: String) {

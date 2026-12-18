@@ -1,20 +1,22 @@
 <resources>
     <string name="app_name">BOT DRIVER</string>
-    <string name="accessibility_service_label">BOT DRIVER Accesibilidad</string>
-    <string name="accessibility_service_description">Detecta avisos de SERVICIO DISPONIBLE y Confirmar Servicio en DRIVER TU TAXI BGA sin punteros, respetando la decisión manual de tiempo o rechazo y la pausa de 30 segundos.</string>
+    <string name="notification_listener_label">BOT DRIVER Alertas de Servicio</string>
+    <string name="accessibility_service_label">BOT DRIVER Accesibilidad (Opcional)</string>
+    <string name="accessibility_service_description">Opcional: complementa la lectura en pantalla de DRIVER TU TAXI BGA sin punteros, respetando la decisión manual y la pausa de 30 segundos.</string>
 
-    <string name="header_subtitle">Detección inteligente para DRIVER TU TAXI BGA sin punteros.</string>
+    <string name="header_subtitle">Detección de alertas para DRIVER TU TAXI BGA sin punteros.</string>
     <string name="brand_word_bot">BOT</string>
     <string name="brand_word_driver">DRIVER</string>
     <string name="cd_bot_driver_logo">Logo BOT DRIVER</string>
 
     <string name="splash_welcome_title">Bienvenido a BOT DRIVER</string>
-    <string name="splash_subtitle">Detección inteligente para DRIVER TU TAXI BGA sin punteros.</string>
+    <string name="splash_subtitle">Detección de alertas para DRIVER TU TAXI BGA sin punteros.</string>
     <string name="splash_whatsapp_info">Para información y código de ingreso, contacta a nuestro WhatsApp:</string>
     <string name="splash_nequi_highlight">Nequi: 320 9217138 (Andrez Lesmes)</string>
     <string name="splash_voucher_note">Envía el voucher al WhatsApp para recibir tu código de acceso.</string>
     <string name="section_status_title">Estado del Sistema</string>
-    <string name="label_accessibility_status">Accesibilidad:</string>
+    <string name="label_notification_listener_status">Notificaciones (Listener):</string>
+    <string name="label_accessibility_status">Accesibilidad (Opcional):</string>
     <string name="label_overlay_status">Permiso Overlay:</string>
     <string name="label_accepted_session">Alertas detectadas:</string>
     <string name="status_active">ACTIVO</string>
@@ -23,10 +25,11 @@
     <string name="status_pending">PENDIENTE</string>
 
     <string name="section_bot_master">Control General del Bot</string>
-    <string name="switch_bot_enabled">Activar detección automática (ON / OFF)</string>
+    <string name="switch_bot_enabled">Activar detección y salto automático (ON / OFF)</string>
 
     <string name="btn_save_config">Guardar Configuración</string>
-    <string name="btn_open_accessibility">Abrir Ajustes de Accesibilidad</string>
+    <string name="btn_open_notification_listener">Activar Escucha de Notificaciones</string>
+    <string name="btn_open_accessibility">Abrir Accesibilidad (Opcional)</string>
     <string name="btn_open_overlay">Permitir Mostrar sobre Apps (Overlay)</string>
     <string name="btn_start_bubble">Iniciar Burbuja Flotante</string>
     <string name="btn_stop_bubble">Detener Burbuja Flotante</string>
@@ -36,16 +39,20 @@
     <string name="bubble_armed">ACTIVO</string>
     <string name="bubble_paused">PAUSADO</string>
     <string name="bubble_title_rapid">TU TAXI BGA</string>
+    <string name="bubble_notif_active">NOTIF: ACTIVO</string>
+    <string name="bubble_notif_inactive">NOTIF: INACTIVO</string>
     <string name="bubble_acc_active">ACC: ACTIVO</string>
     <string name="bubble_acc_inactive">ACC: INACTIVO</string>
+    <string name="bubble_jump_app">IR A TU TAXI BGA</string>
+    <string name="bubble_jump_alert_now">¡SERVICIO! IR AHORA</string>
     <string name="bubble_shots_format">Alertas: %1$d</string>
     <string name="bubble_close_cd">Cerrar burbuja</string>
 
     <string name="section_rapid_title">Configuración DRIVER TU TAXI BGA</string>
     <string name="hint_rapid_package">Package name app DRIVER TU TAXI BGA (opcional)</string>
     <string name="hint_rapid_trigger_text">Texto de aviso entrante (ej. SERVICIO DISPONIBLE)</string>
-    <string name="hint_rapid_lockout_cooldown">Pausa tras rechazo o baneo 30s (ms)</string>
-    <string name="flow_manual_control_note">Sin punteros ni ráfagas: abre la alerta entrante, deja libres los botones 3 / 5 / 7 y RECHAZAR SERVICIO, y pausa 30 s tras rechazo o baneo.</string>
+    <string name="hint_rapid_lockout_cooldown">Anti-rebote tras salto, rechazo o baneo 30s (ms)</string>
+    <string name="flow_manual_control_note">Sin punteros y sin exigir Accesibilidad: escucha notificaciones de DRIVER TU TAXI BGA, intenta traer la app al frente y avisa en la burbuja con anti-rebote de 30 s.</string>
 
     <string name="notif_channel_name">Control Flotante BOT DRIVER</string>
     <string name="notif_channel_desc">Mantiene activo el control flotante sobre la pantalla.</string>

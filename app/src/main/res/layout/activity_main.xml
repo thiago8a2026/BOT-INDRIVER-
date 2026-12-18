@@ -220,6 +220,28 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:text="@string/label_notification_listener_status"
+                        android:textColor="@color/text_secondary" />
+
+                    <TextView
+                        android:id="@+id/tvNotificationListenerStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/status_inactive"
+                        android:textColor="@color/status_off_red"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
                         android:text="@string/label_accessibility_status"
                         android:textColor="@color/text_secondary" />
 
@@ -408,6 +430,14 @@
         </com.google.android.material.card.MaterialCardView>
 
         <!-- Accesos a Permisos y Burbuja Flotante -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnNotificationListenerSettings"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginBottom="10dp"
+            android:text="@string/btn_open_notification_listener" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnAccessibilitySettings"
             style="@style/Widget.Material3.Button.OutlinedButton"

@@ -12,7 +12,7 @@
     android:paddingEnd="8dp"
     android:paddingBottom="6dp">
 
-    <!-- Barra superior de marca BOT DRIVER + estado sincronizado ACC: ACTIVO / INACTIVO -->
+    <!-- Barra superior de marca + estados sincronizados NOTIF y ACC -->
     <LinearLayout
         android:id="@+id/layoutBubbleBrandHeader"
         android:layout_width="wrap_content"
@@ -52,16 +52,33 @@
             android:textStyle="bold" />
 
         <Button
-            android:id="@+id/btnBubbleAccStatus"
+            android:id="@+id/btnBubbleNotifStatus"
             android:layout_width="wrap_content"
-            android:layout_height="26dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="24dp"
+            android:layout_marginStart="6dp"
             android:backgroundTint="@color/status_off_red"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingStart="7dp"
+            android:paddingStart="6dp"
             android:paddingTop="0dp"
-            android:paddingEnd="7dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="0dp"
+            android:text="@string/bubble_notif_inactive"
+            android:textColor="@android:color/white"
+            android:textSize="8sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnBubbleAccStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_marginStart="4dp"
+            android:backgroundTint="@color/status_off_red"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingStart="6dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="6dp"
             android:paddingBottom="0dp"
             android:text="@string/bubble_acc_inactive"
             android:textColor="@android:color/white"
@@ -102,7 +119,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxWidth="96dp"
+                android:maxWidth="104dp"
                 android:singleLine="true"
                 android:text="@string/bubble_title_rapid"
                 android:textColor="@color/text_primary"
@@ -114,7 +131,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxWidth="96dp"
+                android:maxWidth="104dp"
                 android:singleLine="true"
                 android:text="Alertas: 0"
                 android:textColor="@color/radar_cyan"
@@ -130,5 +147,24 @@
             android:src="@android:drawable/ic_menu_close_clear_cancel"
             app:tint="@color/text_secondary" />
     </LinearLayout>
+
+    <!-- Botón directo para pasar al frente a DRIVER TU TAXI BGA -->
+    <Button
+        android:id="@+id/btnBubbleJumpApp"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:layout_marginTop="4dp"
+        android:backgroundTint="@color/radar_cyan"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingStart="8dp"
+        android:paddingTop="0dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="0dp"
+        android:text="@string/bubble_jump_app"
+        android:textColor="@color/radar_bg"
+        android:textSize="9sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
 </LinearLayout>

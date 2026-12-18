@@ -167,6 +167,61 @@ object RapidFireEngine {
         return hasAvailable || (hasBrand && hasKeyword)
     }
 
+    /**
+     * Evalúa notificaciones entrantes recibidas por NotificationListenerService para disparar
+     * el salto automático hacia "DRIVER TU TAXI BGA".
+     * Acepta textos como "SERVICIO DISPONIBLE", "Confirmar Servicio" o "NUEVO SERVICIO"
+     * y bloquea explícitamente avisos de rechazo, baneo ("QUEDAS BANEADO") o "NO DISPONIBLE".
+     */
+    fun isIncomingNotificationServiceAlert(
+        texts: List<String>,
+        notificationPackage: String?,
+        appLabel: String?,
+        configuredTargetPackage: String,
+        keywords: List<String>,
+    ): Boolean {
+        if (texts.isEmpty()) return false
+        val pkg = notificationPackage?.trim().orEmpty()
+        val configured = configuredTargetPackage.trim()
+        val fromConfiguredPkg = configured.isNotEmpty() && pkg.equals(configured, ignoreCase = true)
+        val labelMatchesBrand = appLabel?.contains(PRE_TRIGGER_APP_TITLE, ignoreCase = true) == true ||
+            appLabel?.contains("TU TAXI BGA", ignoreCase = true) == true
+
+        var hasBrand = labelMatchesBrand
+        var hasServiceTrigger = false
+        var hasActiveRideOnly = false
+
+        for (item in texts) {
+            if (item.isBlank()) continue
+            if (isLockoutTriggerText(item)) return false
+
+            if (!hasBrand && (
+                    item.contains(PRE_TRIGGER_APP_TITLE, ignoreCase = true) ||
+                        item.contains("TU TAXI BGA", ignoreCase = true)
+                    )
+            ) {
+                hasBrand = true
+            }
+
+            if (item.contains(PRE_TRIGGER_AVAILABLE, ignoreCase = true) ||
+                item.contains(NEW_SERVICE_HINT, ignoreCase = true) ||
+                isConfirmServiceText(item) ||
+                keywords.any { kw -> item.contains(kw, ignoreCase = true) }
+            ) {
+                hasServiceTrigger = true
+            }
+
+            if (isActiveRideText(item)) {
+                hasActiveRideOnly = true
+            }
+        }
+
+        if (hasActiveRideOnly && !hasServiceTrigger) return false
+        if (fromConfiguredPkg && hasServiceTrigger) return true
+        if (hasBrand && hasServiceTrigger) return true
+        return hasServiceTrigger
+    }
+
     fun containsUnavailableState(texts: List<String>): Boolean {
         return texts.any { isLockoutTriggerText(it) }
     }

@@ -14,9 +14,16 @@
     <!-- Notificación del servicio en primer plano en Android 13+ -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Visibilidad explícita del paquete objetivo inDriver -->
+    <!-- Vibración corta al detectar alerta de servicio en la burbuja flotante -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Visibilidad de la app objetivo DRIVER TU TAXI BGA para salto directo sin QUERY_ALL_PACKAGES -->
     <queries>
         <package android:name="sinet.startup.inDriver" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -46,7 +53,7 @@
             android:label="@string/app_name"
             android:theme="@style/Theme.InDriverRadarBot" />
 
-        <!-- Servicio de burbuja flotante (Overlay ON/OFF) -->
+        <!-- Servicio de burbuja flotante (Overlay ON/OFF y aviso de alerta) -->
         <service
             android:name=".FloatingBubbleService"
             android:enabled="true"
@@ -54,10 +61,22 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Control flotante ON/OFF para automatización de ofertas de viaje" />
+                android:value="Control flotante ON/OFF para alertas de servicios de conducción" />
         </service>
 
-        <!-- Servicio de accesibilidad para lectura y aceptación automática en inDriver -->
+        <!-- Listener de notificaciones para detectar alertas de DRIVER TU TAXI BGA sin Accesibilidad -->
+        <service
+            android:name=".DriverNotificationListenerService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Servicio de accesibilidad opcional -->
         <service
             android:name=".InDriverAccessibilityService"
             android:exported="true"

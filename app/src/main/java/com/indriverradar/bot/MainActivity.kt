@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var tvNotificationListenerStatus: TextView
     private lateinit var tvAccessibilityStatus: TextView
     private lateinit var tvOverlayStatus: TextView
     private lateinit var tvAcceptedCount: TextView
@@ -44,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etRapidLockoutCooldownMs: TextInputEditText
 
     private lateinit var btnSaveConfig: MaterialButton
+    private lateinit var btnNotificationListenerSettings: MaterialButton
     private lateinit var btnAccessibilitySettings: MaterialButton
     private lateinit var btnOverlaySettings: MaterialButton
     private lateinit var btnToggleBubble: MaterialButton
@@ -122,6 +124,7 @@ class MainActivity : AppCompatActivity() {
 
         layoutBotWorkspace = findViewById(R.id.layoutBotWorkspace)
 
+        tvNotificationListenerStatus = findViewById(R.id.tvNotificationListenerStatus)
         tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)
         tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
         tvAcceptedCount = findViewById(R.id.tvAcceptedCount)
@@ -133,6 +136,7 @@ class MainActivity : AppCompatActivity() {
         etRapidLockoutCooldownMs = findViewById(R.id.etRapidLockoutCooldownMs)
 
         btnSaveConfig = findViewById(R.id.btnSaveConfig)
+        btnNotificationListenerSettings = findViewById(R.id.btnNotificationListenerSettings)
         btnAccessibilitySettings = findViewById(R.id.btnAccessibilitySettings)
         btnOverlaySettings = findViewById(R.id.btnOverlaySettings)
         btnToggleBubble = findViewById(R.id.btnToggleBubble)
@@ -228,6 +232,10 @@ class MainActivity : AppCompatActivity() {
             saveFormConfiguration()
         }
 
+        btnNotificationListenerSettings.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+
         btnAccessibilitySettings.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -261,6 +269,11 @@ class MainActivity : AppCompatActivity() {
                             switchBotEnabled.isChecked = settings.botEnabled
                             updatingSwitchProgrammatically = false
                         }
+                    }
+                }
+                launch {
+                    BotConfig.notificationListenerConnectedFlow.collect {
+                        refreshSystemPermissionIndicators()
                     }
                 }
                 launch {
@@ -357,10 +370,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun notifySaveOutcome(botEnabled: Boolean) {
-        if (botEnabled && !BotConfig.isAccessibilityServiceEnabled(this)) {
+        if (botEnabled && !BotConfig.isNotificationListenerEnabled(this)) {
             Toast.makeText(
                 this,
-                "Configuración guardada. Activa el Servicio de Accesibilidad para usar el bot.",
+                "Configuración guardada. Activa la Escucha de Notificaciones para detectar alertas.",
                 Toast.LENGTH_LONG
             ).show()
         } else {
@@ -439,6 +452,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshSystemPermissionIndicators() {
+        val notifActive = BotConfig.syncNotificationListenerState(this)
+        tvNotificationListenerStatus.text = getString(
+            if (notifActive) R.string.status_active else R.string.status_inactive
+        )
+        tvNotificationListenerStatus.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (notifActive) R.color.status_on_green else R.color.status_off_red
+            )
+        )
+
         val accessibilityActive = BotConfig.syncAccessibilityState(this)
         tvAccessibilityStatus.text = getString(
             if (accessibilityActive) R.string.status_active else R.string.status_inactive

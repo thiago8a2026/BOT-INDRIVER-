@@ -11,10 +11,16 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -32,15 +38,20 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Servicio en primer plano que muestra únicamente la burbuja flotante general (sin punteros aparte)
- * con interruptor ACTIVO/PAUSADO y el indicador sincronizado ACC: ACTIVO / ACC: INACTIVO.
+ * Servicio en primer plano que muestra la burbuja flotante general (sin punteros):
+ * - Control ACTIVO/PAUSADO y acceso directo a ajustes de Notificaciones (NOTIF) y Accesibilidad (ACC).
+ * - Al llegar una alerta de servicio, parpadea cambiando de color con sonido/vibración corta
+ *   y habilita un botón directo para saltar al instante a "DRIVER TU TAXI BGA".
  */
 class FloatingBubbleService : Service() {
 
@@ -51,7 +62,9 @@ class FloatingBubbleService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
 
     private var btnToggle: Button? = null
+    private var btnNotifStatus: Button? = null
     private var btnAccStatus: Button? = null
+    private var btnJumpApp: Button? = null
     private var tvTitle: TextView? = null
     private var tvCounter: TextView? = null
 
@@ -60,6 +73,10 @@ class FloatingBubbleService : Service() {
         BotConfig.syncAccessibilityState(this)
     }
 
+    private var lastHandledAlertId: Long = 0L
+    private var alertFlashJob: Job? = null
+    private var isAlertFlashHighlighted: Boolean = false
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -67,6 +84,7 @@ class FloatingBubbleService : Service() {
     override fun onCreate() {
         super.onCreate()
         BotConfig.init(this)
+        val initialNotifActive = BotConfig.syncNotificationListenerState(this)
         val initialAccActive = BotConfig.syncAccessibilityState(this)
         LicenseSessionGuard.ensureStarted(this)
         createNotificationChannel()
@@ -74,6 +92,7 @@ class FloatingBubbleService : Service() {
         startForegroundWithType(
             botEnabled = initialSettings.botEnabled,
             acceptedCount = BotConfig.acceptedCountFlow.value,
+            notifActive = initialNotifActive,
             accActive = initialAccActive
         )
 
@@ -120,21 +139,53 @@ class FloatingBubbleService : Service() {
             }
         }
 
-        // Sincroniza burbuja, estado ACC real y notificación en tiempo real
+        // Sincroniza burbuja, permisos NOTIF/ACC y alertas entrantes en tiempo real
         serviceScope.launch {
             combine(
                 BotConfig.settingsFlow,
                 BotConfig.acceptedCountFlow,
-                BotConfig.accessibilityConnectedFlow
-            ) { settings, acceptedCount, accConnected ->
-                Triple(settings, acceptedCount, accConnected)
-            }.collect { (settings, count, accConnected) ->
-                val effectiveAcc = accConnected || BotConfig.isAccessibilityServiceEnabled(this@FloatingBubbleService)
-                updateBubbleUi(settings, count, effectiveAcc)
-                updateNotification(settings.botEnabled, count, effectiveAcc)
+                BotConfig.notificationListenerConnectedFlow,
+                BotConfig.accessibilityConnectedFlow,
+                BotConfig.activeServiceAlertFlow
+            ) { settings, acceptedCount, notifConnected, accConnected, alertState ->
+                BubbleRenderSnapshot(
+                    settings = settings,
+                    acceptedCount = acceptedCount,
+                    notifActive = notifConnected || BotConfig.isNotificationListenerEnabled(this@FloatingBubbleService),
+                    accActive = accConnected || BotConfig.isAccessibilityServiceEnabled(this@FloatingBubbleService),
+                    alertState = alertState
+                )
+            }.collect { snapshot ->
+                if (snapshot.alertState.active && snapshot.alertState.alertId != lastHandledAlertId) {
+                    lastHandledAlertId = snapshot.alertState.alertId
+                    triggerIncomingAlertFeedback()
+                } else if (!snapshot.alertState.active) {
+                    stopAlertFlash()
+                }
+                updateBubbleUi(
+                    settings = snapshot.settings,
+                    acceptedCount = snapshot.acceptedCount,
+                    notifActive = snapshot.notifActive,
+                    accActive = snapshot.accActive,
+                    alertState = snapshot.alertState
+                )
+                updateNotification(
+                    botEnabled = snapshot.settings.botEnabled,
+                    acceptedCount = snapshot.acceptedCount,
+                    notifActive = snapshot.notifActive,
+                    accActive = snapshot.accActive
+                )
             }
         }
     }
+
+    private data class BubbleRenderSnapshot(
+        val settings: BotSettings,
+        val acceptedCount: Int,
+        val notifActive: Boolean,
+        val accActive: Boolean,
+        val alertState: DriverServiceAlertState,
+    )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!LicenseSessionGuard.isOperationAuthorized()) {
@@ -146,6 +197,7 @@ class FloatingBubbleService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        BotConfig.syncNotificationListenerState(this)
         BotConfig.syncAccessibilityState(this)
         ensureBubbleOnMainThread()
         return START_STICKY
@@ -174,7 +226,9 @@ class FloatingBubbleService : Service() {
         val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_floating_bubble, null)
 
         btnToggle = view.findViewById(R.id.btnBubbleToggle)
+        btnNotifStatus = view.findViewById(R.id.btnBubbleNotifStatus)
         btnAccStatus = view.findViewById(R.id.btnBubbleAccStatus)
+        btnJumpApp = view.findViewById(R.id.btnBubbleJumpApp)
         tvTitle = view.findViewById(R.id.tvBubbleTitle)
         tvCounter = view.findViewById(R.id.tvBubbleCounter)
         val btnClose = view.findViewById<ImageButton>(R.id.btnBubbleClose)
@@ -236,7 +290,9 @@ class FloatingBubbleService : Service() {
                         } else {
                             when (v.id) {
                                 R.id.btnBubbleToggle,
-                                R.id.btnBubbleAccStatus -> v.performClick()
+                                R.id.btnBubbleNotifStatus,
+                                R.id.btnBubbleAccStatus,
+                                R.id.btnBubbleJumpApp -> v.performClick()
                                 else -> openMainApp()
                             }
                         }
@@ -249,15 +305,34 @@ class FloatingBubbleService : Service() {
 
         view.setOnTouchListener(dragTouchListener)
         btnToggle?.setOnTouchListener(dragTouchListener)
+        btnNotifStatus?.setOnTouchListener(dragTouchListener)
         btnAccStatus?.setOnTouchListener(dragTouchListener)
+        btnJumpApp?.setOnTouchListener(dragTouchListener)
 
         btnToggle?.setOnClickListener {
             val current = BotConfig.getSettings(this).botEnabled
             BotConfig.setBotEnabled(this, !current)
         }
 
+        btnNotifStatus?.setOnClickListener {
+            openNotificationListenerSettings()
+        }
+
         btnAccStatus?.setOnClickListener {
             openAccessibilitySettings()
+        }
+
+        btnJumpApp?.setOnClickListener {
+            stopAlertFlash()
+            BotConfig.clearActiveServiceAlert()
+            val launched = BotConfig.launchDriverAppOrIntent(this)
+            if (!launched) {
+                Toast.makeText(
+                    this,
+                    "Configura el package name o espera una notificación de DRIVER TU TAXI BGA.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
 
         btnClose.setOnClickListener {
@@ -265,8 +340,15 @@ class FloatingBubbleService : Service() {
         }
 
         val currentSettings = BotConfig.getSettings(this)
+        val notifActive = BotConfig.syncNotificationListenerState(this)
         val accActive = BotConfig.syncAccessibilityState(this)
-        updateBubbleUi(currentSettings, BotConfig.acceptedCountFlow.value, accActive)
+        updateBubbleUi(
+            settings = currentSettings,
+            acceptedCount = BotConfig.acceptedCountFlow.value,
+            notifActive = notifActive,
+            accActive = accActive,
+            alertState = BotConfig.activeServiceAlertFlow.value
+        )
 
         try {
             windowManager?.addView(view, params)
@@ -281,6 +363,97 @@ class FloatingBubbleService : Service() {
                 Toast.LENGTH_LONG
             ).show()
             stopSelf()
+        }
+    }
+
+    private fun triggerIncomingAlertFeedback() {
+        playShortAlertTone()
+        vibrateShort()
+        startAlertFlash()
+    }
+
+    private fun playShortAlertTone() {
+        runCatching {
+            val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+            toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 180)
+            mainHandler.postDelayed({ runCatching { toneGen.release() } }, 280L)
+        }
+    }
+
+    private fun vibrateShort() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                val vibrator = vm?.defaultVibrator
+                vibrator?.vibrate(VibrationEffect.createOneShot(180L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator?.vibrate(VibrationEffect.createOneShot(180L, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(180L)
+                }
+            }
+        }
+    }
+
+    private fun startAlertFlash() {
+        alertFlashJob?.cancel()
+        alertFlashJob = serviceScope.launch {
+            var ticks = 0
+            while (isActive && ticks < ALERT_FLASH_TICKS) {
+                isAlertFlashHighlighted = (ticks % 2 == 0)
+                applyAlertVisualHighlight(
+                    highlighted = isAlertFlashHighlighted,
+                    alertActive = BotConfig.activeServiceAlertFlow.value.active
+                )
+                ticks++
+                delay(ALERT_FLASH_INTERVAL_MS)
+            }
+            isAlertFlashHighlighted = false
+            applyAlertVisualHighlight(
+                highlighted = false,
+                alertActive = BotConfig.activeServiceAlertFlow.value.active
+            )
+        }
+    }
+
+    private fun stopAlertFlash() {
+        alertFlashJob?.cancel()
+        alertFlashJob = null
+        isAlertFlashHighlighted = false
+        applyAlertVisualHighlight(highlighted = false, alertActive = false)
+    }
+
+    private fun applyAlertVisualHighlight(highlighted: Boolean, alertActive: Boolean) {
+        val view = bubbleView ?: return
+        val density = resources.displayMetrics.density
+        if (highlighted || alertActive) {
+            val strokeColor = ContextCompat.getColor(
+                this,
+                if (highlighted) R.color.radar_lime else R.color.status_warn_amber
+            )
+            val fillColor = if (highlighted) 0xEE1E2D12.toInt() else 0xEE221E0E.toInt()
+            view.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 20f * density
+                setColor(fillColor)
+                setStroke((2.5f * density).toInt(), strokeColor)
+            }
+            btnJumpApp?.let { jumpBtn ->
+                jumpBtn.backgroundTintList = ColorStateList.valueOf(strokeColor)
+                jumpBtn.setTextColor(ContextCompat.getColor(this, R.color.radar_bg))
+            }
+        } else {
+            view.setBackgroundResource(R.drawable.bg_bubble_pill)
+            btnJumpApp?.let { jumpBtn ->
+                jumpBtn.backgroundTintList = ColorStateList.valueOf(
+                    ContextCompat.getColor(this, R.color.radar_cyan)
+                )
+                jumpBtn.setTextColor(ContextCompat.getColor(this, R.color.radar_bg))
+            }
         }
     }
 
@@ -305,6 +478,21 @@ class FloatingBubbleService : Service() {
         }
     }
 
+    private fun openNotificationListenerSettings() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        }.onFailure {
+            Toast.makeText(
+                this,
+                "No se pudieron abrir los ajustes de Notificaciones.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private fun openAccessibilitySettings() {
         runCatching {
             val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
@@ -323,14 +511,22 @@ class FloatingBubbleService : Service() {
     private fun updateBubbleUi(
         settings: BotSettings,
         acceptedCount: Int,
+        notifActive: Boolean,
         accActive: Boolean,
+        alertState: DriverServiceAlertState,
     ) {
         val button = btnToggle ?: return
+        val notifButton = btnNotifStatus
         val accButton = btnAccStatus
+        val jumpButton = btnJumpApp
         val title = tvTitle
         val counter = tvCounter ?: return
 
-        title?.text = getString(R.string.bubble_title_rapid)
+        title?.text = if (alertState.active && alertState.title.isNotEmpty()) {
+            alertState.title
+        } else {
+            getString(R.string.bubble_title_rapid)
+        }
 
         if (settings.botEnabled) {
             button.text = getString(R.string.bubble_armed)
@@ -344,16 +540,43 @@ class FloatingBubbleService : Service() {
             )
         }
 
+        if (notifButton != null) {
+            notifButton.text = getString(
+                if (notifActive) R.string.bubble_notif_active else R.string.bubble_notif_inactive
+            )
+            notifButton.backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(
+                    this,
+                    if (notifActive) R.color.status_on_green else R.color.status_off_red
+                )
+            )
+        }
+
         if (accButton != null) {
             accButton.text = getString(
                 if (accActive) R.string.bubble_acc_active else R.string.bubble_acc_inactive
             )
-            val accBg = ContextCompat.getColor(
-                this,
-                if (accActive) R.color.status_on_green else R.color.status_off_red
+            accButton.backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(
+                    this,
+                    if (accActive) R.color.status_on_green else R.color.radar_surface_elevated
+                )
             )
-            accButton.backgroundTintList = ColorStateList.valueOf(accBg)
         }
+
+        if (jumpButton != null) {
+            val targetPkg = BotConfig.resolveTargetPackage(this)
+            val showJump = alertState.active || alertState.contentIntent != null || targetPkg.isNotEmpty()
+            jumpButton.visibility = if (showJump) View.VISIBLE else View.GONE
+            jumpButton.text = getString(
+                if (alertState.active) R.string.bubble_jump_alert_now else R.string.bubble_jump_app
+            )
+        }
+
+        applyAlertVisualHighlight(
+            highlighted = isAlertFlashHighlighted,
+            alertActive = alertState.active
+        )
 
         counter.text = getString(R.string.bubble_shots_format, acceptedCount)
 
@@ -364,8 +587,13 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun startForegroundWithType(botEnabled: Boolean, acceptedCount: Int, accActive: Boolean) {
-        val notification = buildNotification(botEnabled, acceptedCount, accActive)
+    private fun startForegroundWithType(
+        botEnabled: Boolean,
+        acceptedCount: Int,
+        notifActive: Boolean,
+        accActive: Boolean,
+    ) {
+        val notification = buildNotification(botEnabled, acceptedCount, notifActive, accActive)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -377,14 +605,27 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun updateNotification(botEnabled: Boolean, acceptedCount: Int, accActive: Boolean) {
+    private fun updateNotification(
+        botEnabled: Boolean,
+        acceptedCount: Int,
+        notifActive: Boolean,
+        accActive: Boolean,
+    ) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         runCatching {
-            manager.notify(NOTIFICATION_ID, buildNotification(botEnabled, acceptedCount, accActive))
+            manager.notify(
+                NOTIFICATION_ID,
+                buildNotification(botEnabled, acceptedCount, notifActive, accActive)
+            )
         }
     }
 
-    private fun buildNotification(botEnabled: Boolean, acceptedCount: Int, accActive: Boolean): Notification {
+    private fun buildNotification(
+        botEnabled: Boolean,
+        acceptedCount: Int,
+        notifActive: Boolean,
+        accActive: Boolean,
+    ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -395,11 +636,13 @@ class FloatingBubbleService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val notifLabel = getString(if (notifActive) R.string.bubble_notif_active else R.string.bubble_notif_inactive)
         val accLabel = getString(if (accActive) R.string.bubble_acc_active else R.string.bubble_acc_inactive)
+        val statusPair = "$notifLabel • $accLabel"
         val contentText = if (botEnabled) {
-            getString(R.string.notif_text_rapid_armed, acceptedCount, accLabel)
+            getString(R.string.notif_text_rapid_armed, acceptedCount, statusPair)
         } else {
-            getString(R.string.notif_text_rapid_paused, acceptedCount, accLabel)
+            getString(R.string.notif_text_rapid_paused, acceptedCount, statusPair)
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -429,6 +672,8 @@ class FloatingBubbleService : Service() {
     }
 
     override fun onDestroy() {
+        alertFlashJob?.cancel()
+        alertFlashJob = null
         accessibilityManager?.removeAccessibilityStateChangeListener(accessibilityStateListener)
         accessibilityManager = null
         BotConfig.setBubbleRunning(false)
@@ -444,5 +689,7 @@ class FloatingBubbleService : Service() {
     companion object {
         private const val CHANNEL_ID = "indriver_radar_bubble_channel"
         private const val NOTIFICATION_ID = 4001
+        private const val ALERT_FLASH_TICKS = 16
+        private const val ALERT_FLASH_INTERVAL_MS = 350L
     }
 }

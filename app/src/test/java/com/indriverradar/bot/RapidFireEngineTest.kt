@@ -114,4 +114,46 @@ class RapidFireEngineTest {
         assertTrue(RapidFireEngine.isLockoutActive(nowMs = 15_000L, lockoutUntilMs = 40_000L))
         assertFalse(RapidFireEngine.isLockoutActive(nowMs = 40_000L, lockoutUntilMs = 40_000L))
     }
+
+    @Test
+    fun `notification listener matches SERVICIO DISPONIBLE and Confirmar Servicio while ignoring bans and ongoing ride notifications`() {
+        val keywords = RapidFireEngine.parseTriggerKeywords("SERVICIO DISPONIBLE,NUEVO SERVICIO,DRIVER TU TAXI BGA")
+
+        assertTrue(
+            RapidFireEngine.isIncomingNotificationServiceAlert(
+                texts = listOf("DRIVER TU TAXI BGA", "SERVICIO DISPONIBLE • PRUEBAS PORVENIR"),
+                notificationPackage = "com.tutaxibga.driver",
+                appLabel = "DRIVER TU TAXI BGA",
+                configuredTargetPackage = "",
+                keywords = keywords
+            )
+        )
+        assertTrue(
+            RapidFireEngine.isIncomingNotificationServiceAlert(
+                texts = listOf("Confirmar Servicio", "Tienes un servicio nuevo"),
+                notificationPackage = "com.tutaxibga.driver",
+                appLabel = "DRIVER TU TAXI BGA",
+                configuredTargetPackage = "",
+                keywords = keywords
+            )
+        )
+        assertFalse(
+            RapidFireEngine.isIncomingNotificationServiceAlert(
+                texts = listOf("QUEDAS BANEADO POR 30 SEGUNDOS", "NO DISPONIBLE"),
+                notificationPackage = "com.tutaxibga.driver",
+                appLabel = "DRIVER TU TAXI BGA",
+                configuredTargetPackage = "",
+                keywords = keywords
+            )
+        )
+        assertFalse(
+            RapidFireEngine.isIncomingNotificationServiceAlert(
+                texts = listOf("En camino", "Recoger al Cliente"),
+                notificationPackage = "com.tutaxibga.driver",
+                appLabel = "DRIVER TU TAXI BGA",
+                configuredTargetPackage = "",
+                keywords = keywords
+            )
+        )
+    }
 }
